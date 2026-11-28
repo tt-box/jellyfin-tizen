@@ -3,7 +3,7 @@
     <access origin="*" subdomains="true"></access>
     <tizen:application id="AprZAARz4r.Jellyfin" package="AprZAARz4r" required_version="7.0"/>
     <author href="http://jellyfin.org" email="apps@jellyfin.org">Jellyfin</author>
-    <content src="index.html"/>
+    <content src="www/index.html"/>
     <description>Jellyfin for Samsung Smart TV (Tizen).</description>
     <feature name="http://tizen.org/feature/screen.size.all"/>
     <icon src="icon.png"/>

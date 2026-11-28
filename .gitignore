@@ -1,4 +1,11 @@
 *.wgt
-www
-.*
-node_modules
+/www/
+/node_modules/
+
+# Tizen Studio files
+/.buildResult/
+/.metadata/
+/.project
+/.tproject
+/.settings/
+/.sign/

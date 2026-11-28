@@ -19,8 +19,18 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request replaces its running build
+concurrency:
+  group: build-${{ github.event_name }}-${{ github.ref }}-${{ inputs.ref || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
-  TIZEN_STUDIO_VER: 6.1
+  TIZEN_STUDIO_VER: '6.1'
+  # SHA-256 of web-cli_Tizen_Studio_6.1_ubuntu-64.bin: update it with TIZEN_STUDIO_VER
+  TIZEN_STUDIO_SHA256: 7f33fe09eda4eb5d50463cf997e8f676d455060720470070ae1932994413aaf4
+  # Jellyfin Web is built for the oldest supported TV browser (Tizen 7 = Chromium 94),
+  # not for old desktop browsers: less polyfills and transpiled code to parse at startup
+  WEB_BROWSERSLIST: chrome >= 94
 
 jobs:
   # Builds www/ without any secret: npm runs third-party install scripts here
@@ -42,6 +52,19 @@ jobs:
           ref: ${{ steps.web.outputs.ref }}
           path: jellyfin-web
 
+      - name: Jellyfin Web cache key
+        id: web-key
+        run: |
+          sha=$(git -C jellyfin-web rev-parse HEAD)
+          options=$(echo "$WEB_BROWSERSLIST" | sha256sum | cut -c1-12)
+          echo "key=jellyfin-web-dist-$sha-node26-$options" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v6
+        id: web-cache
+        with:
+          path: jellyfin-web/dist
+          key: ${{ steps.web-key.outputs.key }}
+
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -49,16 +72,18 @@ jobs:
           cache-dependency-path: jellyfin-web/package-lock.json
 
       - name: Build Jellyfin Web
+        if: steps.web-cache.outputs.cache-hit != 'true'
         working-directory: jellyfin-web
         run: |
           npm ci --no-audit
-          USE_SYSTEM_FONTS=1 npm run build:production
+          BROWSERSLIST="$WEB_BROWSERSLIST" USE_SYSTEM_FONTS=1 npm run build:production
 
       - name: Build Jellyfin Tizen
         working-directory: jellyfin-tizen
         run: |
           JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit
           npm run typecheck
+          npm test
 
       - name: Check app version
         working-directory: jellyfin-tizen
@@ -92,15 +117,39 @@ jobs:
           name: app
           path: app
 
-      - name: Install Tizen CLI
+      - name: Install expect
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q expect
+
+      # Restored and saved right after the install, before any certificate is in these directories
+      - uses: actions/cache/restore@v6
+        id: tizen-cache
+        with:
+          path: |
+            ~/tizen-studio
+            ~/tizen-studio-data
+          key: tizen-cli-${{ env.TIZEN_STUDIO_VER }}-${{ env.TIZEN_STUDIO_SHA256 }}
+
+      - name: Install Tizen CLI
+        if: steps.tizen-cache.outputs.cache-hit != 'true'
+        run: |
           curl -fsSL -o tizen.bin "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
+          echo "$TIZEN_STUDIO_SHA256  tizen.bin" | sha256sum -c -
           chmod +x tizen.bin
           ./tizen.bin --accept-license "$HOME/tizen-studio"
           rm tizen.bin
-          echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache/save@v6
+        if: steps.tizen-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/tizen-studio
+            ~/tizen-studio-data
+          key: ${{ steps.tizen-cache.outputs.cache-primary-key }}
+
+      - name: Add Tizen CLI to the PATH
+        run: echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
 
       - name: Package WGT
         env:
@@ -134,6 +183,7 @@ jobs:
           # Without a keyring the CLI cannot read the .pwd files: store the passwords inline.
           python3 - <<'PY'
           import os, re
+          from xml.sax.saxutils import escape
           p = os.path.expanduser("~/tizen-studio-data/profile/profiles.xml")
           x = open(p).read()
           def fix(m):
@@ -144,7 +194,9 @@ jobs:
                   pw = os.environ["DIST_PASSWORD"]
               else:
                   return item
-              return re.sub(r'password="[^"]*"', lambda _: f'password="{pw}"', item)
+              # XML attribute: a password with & < > or " must not break the file
+              value = escape(pw, {'"': "&quot;"})
+              return re.sub(r'password="[^"]*"', lambda _: f'password="{value}"', item)
           x = re.sub(r'<profileitem [^>]*/>', fix, x)
           open(p, "w").write(x)
           PY

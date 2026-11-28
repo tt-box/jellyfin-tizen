@@ -1,6 +1,6 @@
 /**
  * Builds the www/ directory from a jellyfin-web dist:
- *  - copies the jellyfin-web assets (optionally without unused fonts),
+ *  - copies the jellyfin-web assets, without the files the TV never loads,
  *  - injects the Tizen specific tags into index.html.
  *
  * src/tizen.ts is compiled into www/ by `tsc` afterwards (see package.json).
@@ -8,66 +8,32 @@
  * Runs directly with Node.js (native TypeScript type stripping).
  */
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseHTML } from 'linkedom';
 
-// Allow overriding of jellyfin-web directory
-const WEB_DIR = path.resolve(process.env.JELLYFIN_WEB_DIR || 'node_modules/jellyfin-web/dist');
-const OUT_DIR = path.resolve('www');
-const DISCARD_UNUSED_FONTS = !!process.env.DISCARD_UNUSED_FONTS;
-
 // script-src stays open: the server URL is only known at runtime and server plugins load their own scripts.
 // blob: is needed by the comics reader and the log download.
-const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob: file: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self' http: https:;";
+export const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob: file: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self' http: https:;";
 
-console.info('Using jellyfin-web from', WEB_DIR);
+// Files of the jellyfin-web dist that the TV (Chromium 94+) never loads, relative to the dist
+const UNUSED_ASSETS = [
+    // Subtitle renderer for browsers without WebAssembly
+    /^libraries\/subtitles-octopus-worker-legacy\./,
+    // Icon font fallbacks: the CSS lists woff2 first
+    /^MaterialIcons-Regular\.[^/]*\.(eot|ttf|woff)$/,
+    // Service workers are not used in the app (appMode)
+    /^serviceworker\.js$/
+];
 
-if (!existsSync(path.join(WEB_DIR, 'index.html'))) {
-    throw new Error(`No index.html found in ${WEB_DIR}. Build jellyfin-web first or set JELLYFIN_WEB_DIR.`);
+/** Whether a dist file (path relative to the dist, any separator) is left out of the app */
+export function isUnusedAsset(relativePath: string): boolean {
+    const file = relativePath.split(path.sep).join('/');
+    return file === 'index.html' || UNUSED_ASSETS.some((pattern) => pattern.test(file));
 }
 
-// Search the main bundles for the fonts they use
-async function findUsedFonts(): Promise<Set<string>> {
-    const used = new Set<string>();
-    const entries = await readdir(WEB_DIR);
-
-    for (const entry of entries.filter((name) => /^main.*\.js$/.test(name))) {
-        const content = await readFile(path.join(WEB_DIR, entry), 'utf8');
-
-        for (const [match] of content.matchAll(/[a-z0-9._-]*\.woff2/gi)) {
-            if (!used.has(match) && existsSync(path.join(WEB_DIR, match))) {
-                console.debug(`Found font ${match}`);
-                used.add(match);
-            }
-        }
-    }
-
-    return used;
-}
-
-// Copy unmodified assets
-async function copyAssets(usedFonts: Set<string> | null): Promise<void> {
-    const index = path.join(WEB_DIR, 'index.html');
-
-    await cp(WEB_DIR, OUT_DIR, {
-        recursive: true,
-        filter: (src) => {
-            if (src === index) return false;
-
-            // Only top-level fonts are filtered, as the gulp build did
-            if (usedFonts && path.dirname(src) === WEB_DIR && src.endsWith('.woff2')) {
-                return usedFonts.has(path.basename(src));
-            }
-
-            return true;
-        }
-    });
-}
-
-// Add required tags to index.html
-async function modifyIndex(): Promise<void> {
-    const html = await readFile(path.join(WEB_DIR, 'index.html'), 'utf8');
+/** Adds the Tizen tags to the jellyfin-web index.html */
+export function transformIndex(html: string): string {
     const { document } = parseHTML(html);
 
     // inject CSP meta tag
@@ -127,15 +93,33 @@ async function modifyIndex(): Promise<void> {
     tizen.setAttribute('defer', '');
     injectTarget.insertBefore(tizen, apploader);
 
-    await writeFile(path.join(OUT_DIR, 'index.html'), document.toString());
+    return document.toString();
 }
 
-const start = performance.now();
+export async function build(webDir: string, outDir: string): Promise<void> {
+    if (!existsSync(path.join(webDir, 'index.html'))) {
+        throw new Error(`No index.html found in ${webDir}. Build jellyfin-web first or set JELLYFIN_WEB_DIR.`);
+    }
 
-await rm(OUT_DIR, { recursive: true, force: true });
-await mkdir(OUT_DIR, { recursive: true });
+    await rm(outDir, { recursive: true, force: true });
+    await mkdir(outDir, { recursive: true });
 
-const usedFonts = DISCARD_UNUSED_FONTS ? await findUsedFonts() : null;
-await Promise.all([copyAssets(usedFonts), modifyIndex()]);
+    await Promise.all([
+        cp(webDir, outDir, {
+            recursive: true,
+            filter: (src) => src === webDir || !isUnusedAsset(path.relative(webDir, src))
+        }),
+        readFile(path.join(webDir, 'index.html'), 'utf8')
+            .then((html) => writeFile(path.join(outDir, 'index.html'), transformIndex(html)))
+    ]);
+}
 
-console.info(`www/ built in ${Math.round(performance.now() - start)} ms`);
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+    // Allow overriding of jellyfin-web directory
+    const webDir = path.resolve(process.env.JELLYFIN_WEB_DIR || 'node_modules/jellyfin-web/dist');
+    const start = performance.now();
+
+    console.info('Using jellyfin-web from', webDir);
+    await build(webDir, path.resolve('www'));
+    console.info(`www/ built in ${Math.round(performance.now() - start)} ms`);
+}

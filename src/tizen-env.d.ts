@@ -1,4 +1,5 @@
-// Minimal typings for the Tizen / Samsung web APIs used by tizen.ts
+// Minimal typings for the Tizen / Samsung web APIs used by tizen.ts,
+// and for the jellyfin-web NativeShell contract it implements
 
 interface TizenDisplayInfo {
     resolutionWidth: number;
@@ -34,7 +35,6 @@ declare const tizen: {
     };
     tvinputdevice: {
         registerKey(keyName: string): void;
-        unregisterKey(keyName: string): void;
         registerKeyBatch?(keyNames: string[], onSuccess?: () => void, onError?: (error: Error) => void): void;
     };
 };
@@ -53,6 +53,85 @@ declare const webapis: {
     };
 } | undefined;
 
+// --- jellyfin-web (12.4) -------------------------------------------------------------------------
+
+/** Values of the jellyfin-web AppFeature enum */
+type AppFeature =
+    | 'castmenuhashchange' | 'chromecast' | 'clientsettings' | 'displaylanguage' | 'displaymode'
+    | 'downloadmanagement' | 'exit' | 'exitmenu' | 'externallinks' | 'externalplayerintent'
+    | 'filedownload' | 'fileinput' | 'fullscreenchange' | 'htmlaudioautoplay' | 'htmlvideoautoplay'
+    | 'multiserver' | 'nativeblurayplayback' | 'nativedvdplayback' | 'nativeisoplayback'
+    | 'physicalvolumecontrol' | 'remoteaudio' | 'remotecontrol' | 'remotevideo' | 'screensaver'
+    | 'sharing' | 'subtitleappearancesettings' | 'subtitleburnsettings' | 'targetblank';
+
+/** Options of the jellyfin-web browserDeviceProfile builder */
+interface ProfileOptions {
+    maxVideoWidth?: number;
+    enableSsaRender?: boolean;
+    supportsHdr10?: boolean;
+    supportsHlg?: boolean;
+    supportsDolbyVision?: boolean;
+    supportsDts?: boolean;
+    supportsTrueHd?: boolean;
+    supportsMp2VideoAudio?: boolean;
+}
+
+interface ProfileCondition {
+    Condition: string;
+    Property: string;
+    Value: string;
+    IsRequired?: boolean;
+}
+
+interface DirectPlayProfile {
+    Container?: string;
+    Type: string;
+    VideoCodec?: string;
+    AudioCodec?: string;
+}
+
+interface TranscodingProfile {
+    Container?: string;
+    Type: string;
+    Protocol?: string;
+    VideoCodec?: string;
+    AudioCodec?: string;
+}
+
+interface DeviceProfile {
+    DirectPlayProfiles?: DirectPlayProfile[];
+    TranscodingProfiles?: TranscodingProfile[];
+    CodecProfiles?: { Type: string; Codec?: string; Conditions?: ProfileCondition[] }[];
+}
+
+interface AppInfo {
+    deviceId: string;
+    deviceName: string;
+    appName: string;
+    appVersion: string;
+}
+
+interface NativeShell {
+    AppHost: {
+        init(): Promise<AppInfo>;
+        appName(): string;
+        appVersion(): string;
+        deviceId(): string;
+        deviceName(): string;
+        exit(): void;
+        getDefaultLayout(): string;
+        getDeviceProfile(profileBuilder: (options: ProfileOptions) => DeviceProfile): DeviceProfile;
+        screen(): { width: number; height: number } | null;
+        supports(command?: string): boolean;
+    };
+    enableFullscreen(): void;
+    disableFullscreen(): void;
+    getPlugins(): string[];
+    openUrl(url: string, target?: string): void;
+    updateMediaSession(mediaInfo: unknown): void;
+    hideMediaSession(): void;
+}
+
 interface Window {
-    NativeShell: unknown;
+    NativeShell: NativeShell;
 }

@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseHTML } from 'linkedom';
+import { CSP, isUnusedAsset, transformIndex } from '../scripts/build.ts';
+
+const INDEX = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Jellyfin</title></head>
+<body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js"></script></body></html>`;
+
+test('index.html gets the CSP first and the Tizen scripts before the bundle', () => {
+    const { document } = parseHTML(transformIndex(INDEX));
+
+    const head = [...document.head.children];
+    assert.equal(head[0].getAttribute('charset'), 'utf-8');
+    assert.equal(head[1].getAttribute('http-equiv'), 'Content-Security-Policy');
+    assert.equal(head[1].getAttribute('content'), CSP);
+
+    const scripts = [...document.querySelectorAll('script')].map((script) => script.getAttribute('src') ?? script.textContent);
+    assert.deepEqual(scripts, [
+        '$WEBAPIS/webapis/webapis.js',
+        "window.appMode='cordova';",
+        'tizen.js',
+        'main.jellyfin.bundle.js'
+    ]);
+    assert.ok(document.querySelector('script[src="main.jellyfin.bundle.js"]')?.hasAttribute('defer'));
+    assert.ok(document.querySelector('script[src="tizen.js"]')?.hasAttribute('defer'));
+});
+
+test('the apploader is injected when there is no bundle script', () => {
+    const { document } = parseHTML(transformIndex('<html><head></head><body></body></html>'));
+    const scripts = [...document.querySelectorAll('script[src]')].map((script) => script.getAttribute('src'));
+    assert.deepEqual(scripts, ['$WEBAPIS/webapis/webapis.js', 'tizen.js', 'scripts/apploader.js']);
+});
+
+test('files the TV never loads are left out', () => {
+    for (const file of [
+        'index.html',
+        'serviceworker.js',
+        'libraries/subtitles-octopus-worker-legacy.js',
+        'libraries\\subtitles-octopus-worker-legacy.js',
+        'MaterialIcons-Regular.af9a28e7f261a412f581.eot',
+        'MaterialIcons-Regular.698bd8550d863c20a3e1.ttf',
+        'MaterialIcons-Regular.08cefa1bc6566a650da7.woff'
+    ]) {
+        assert.ok(isUnusedAsset(file.replace(/\\/g, process.platform === 'win32' ? '\\' : '/')), file);
+    }
+
+    for (const file of [
+        'main.jellyfin.bundle.js',
+        'MaterialIcons-Regular.2d8017489da689caedc1.woff2',
+        'libraries/subtitles-octopus-worker.js',
+        'libraries/subtitles-octopus-worker.wasm',
+        'libraries/pdf.worker.js',
+        'themes/dark/theme.css'
+    ]) {
+        assert.ok(!isUnusedAsset(file), file);
+    }
+});

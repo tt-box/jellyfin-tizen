@@ -8,9 +8,15 @@
 <a href="https://github.com/tt-box/jellyfin-tizen/actions/workflows/maintain.yml"><img alt="Maintain" src="https://github.com/tt-box/jellyfin-tizen/actions/workflows/maintain.yml/badge.svg"/></a>
 <a href="https://github.com/tt-box/jellyfin-tizen/blob/master/package.json"><img alt="Version" src="https://img.shields.io/github/package-json/v/tt-box/jellyfin-tizen?label=version"/></a>
 <a href="https://github.com/jellyfin/jellyfin-web/releases/latest"><img alt="Jellyfin Web" src="https://img.shields.io/github/v/release/jellyfin/jellyfin-web?label=jellyfin-web&amp;color=aa5cc3"/></a>
+<a href="https://github.com/tt-box/jellyfin-tizen/releases"><img alt="Release" src="https://img.shields.io/github/v/release/tt-box/jellyfin-tizen?include_prereleases&amp;sort=semver&amp;label=release"/></a>
+<br/>
+<a href="https://github.com/tt-box/jellyfin-tizen/commits/master"><img alt="Last commit" src="https://img.shields.io/github/last-commit/tt-box/jellyfin-tizen/master"/></a>
+<a href="https://github.com/tt-box/jellyfin-tizen/issues"><img alt="Issues" src="https://img.shields.io/github/issues/tt-box/jellyfin-tizen"/></a>
+<a href="https://github.com/tt-box/jellyfin-tizen/pulls"><img alt="Pull requests" src="https://img.shields.io/github/issues-pr/tt-box/jellyfin-tizen"/></a>
+<a href="https://github.com/jellyfin/jellyfin-tizen"><img alt="Upstream" src="https://img.shields.io/badge/upstream-jellyfin%2Fjellyfin--tizen-00a4dc?logo=github"/></a>
 <br/>
 <img alt="TypeScript" src="https://img.shields.io/github/package-json/dependency-version/tt-box/jellyfin-tizen/dev/typescript?logo=typescript&amp;logoColor=white&amp;color=3178c6"/>
-<img alt="Node.js" src="https://img.shields.io/github/package-json/engines/tt-box/jellyfin-tizen?label=node&color=5fa04e?logo=nodedotjs&amp;logoColor=white"/>
+<img alt="Node.js" src="https://img.shields.io/github/package-json/engines/tt-box/jellyfin-tizen?label=node&amp;color=5fa04e&amp;logo=nodedotjs&amp;logoColor=white"/>
 <img alt="Tizen" src="https://img.shields.io/badge/Tizen-7.0%2B-1428a0?logo=samsung&amp;logoColor=white"/>
 <a href="https://github.com/tt-box/jellyfin-tizen/blob/master/.github/dependabot.yml"><img alt="Dependabot" src="https://img.shields.io/badge/dependabot-auto--merge-025e8c?logo=dependabot&amp;logoColor=white"/></a>
 <a href="https://github.com/tt-box/jellyfin-tizen/blob/master/LICENSE"><img alt="License" src="https://img.shields.io/github/license/tt-box/jellyfin-tizen"/></a>
@@ -83,10 +89,12 @@ _Also look [Wiki](https://github.com/jellyfin/jellyfin-tizen/wiki)._
 ```sh
 cd jellyfin-web
 npm ci --no-audit
-USE_SYSTEM_FONTS=1 npm run build:production
+BROWSERSLIST="chrome >= 94" USE_SYSTEM_FONTS=1 npm run build:production
 ```
 
 > You should get `jellyfin-web/dist/` directory.
+
+> `BROWSERSLIST="chrome >= 94"` builds Jellyfin Web for the browser of the oldest supported TV (Tizen 7) instead of old desktop browsers: less code to parse at startup. The CI builds it this way.
 
 > `USE_SYSTEM_FONTS=1` is required to discard unused fonts and to reduce the size of the app. (Since Jellyfin Web 10.9)
 
@@ -105,14 +113,17 @@ JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit
 
 > The `JELLYFIN_WEB_DIR` environment variable can be used to override the location of `jellyfin-web`.
 
-> Add `DISCARD_UNUSED_FONTS=1` environment variable to discard unused fonts and to reduce the size of the app. (Until Jellyfin Web 10.9)  
-> Don't use it with Jellyfin Web 10.9+. Instead, use `USE_SYSTEM_FONTS=1` environment variable when building Jellyfin Web.
+> Files the TV never loads (legacy subtitle worker, icon font fallbacks, service worker) are left out of `www/`.
 
 If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above (or `npm run build`).
 
 > The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) followed by TypeScript 7 (`tsc`), which compiles `src/tizen.ts` to `www/tizen.js`. Use `npm run typecheck` to check types without building.
 
 > `src/tizen.ts` is compiled to ES2022: it needs a TV with Tizen 7.0+ (2022 models and later).
+
+> `npm test` runs the tests (`node --test`): the build of `index.html`, the version script, the adapter (`www/tizen.js` with fake Tizen APIs) and, once `www/` is built, a check that Jellyfin Web still has the features and entry points the adapter relies on.
+
+> Verbose logs of the adapter: run `localStorage.setItem('tizenDebug', 'true')` in the app inspector and restart the app.
 
 ### Build WGT
 
@@ -129,6 +140,17 @@ tizen package -t wgt -o "$PWD" -- .buildResult
 > You should get `Jellyfin.wgt`.
 
 ## Deployment
+
+### Quick deploy
+
+With the TV in Developer Mode (its *Host PC IP* set to this computer) and `tizen`/`sdb` in the PATH (or `TIZEN_HOME` set to the Tizen Studio directory):
+
+```sh
+TV_IP=192.168.1.50 npm run deploy                         # package www/ with the active certificate profile, install and launch
+TV_IP=192.168.1.50 npm run deploy -- ~/Downloads/Jellyfin.wgt  # install a WGT built by the CI
+```
+
+> `TIZEN_PROFILE` selects another security profile. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID.
 
 ### Deploy to Emulator
 

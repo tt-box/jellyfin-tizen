@@ -1,0 +1,73 @@
+/**
+ * Packages the app and installs it on a TV in developer mode, then launches it.
+ *
+ * Usage:
+ *   TV_IP=192.168.1.50 npm run deploy                     package www/ and install it
+ *   TV_IP=192.168.1.50 npm run deploy -- path/to/app.wgt  install an existing WGT (e.g. a CI build)
+ *
+ * Environment:
+ *   TV_IP          TV address (Developer mode "Host PC IP" must be this computer)
+ *   TIZEN_PROFILE  security profile used to sign (default: the active profile of Certificate Manager)
+ *   TIZEN_HOME     Tizen Studio directory, when `tizen` and `sdb` are not in the PATH
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { cp, mkdir, rm } from 'node:fs/promises';
+import path from 'node:path';
+
+const windows = process.platform === 'win32';
+const home = process.env.TIZEN_HOME;
+const tizenCli = home ? path.join(home, 'tools', 'ide', 'bin', windows ? 'tizen.bat' : 'tizen') : 'tizen';
+const sdb = home ? path.join(home, 'tools', windows ? 'sdb.exe' : 'sdb') : 'sdb';
+
+function run(command: string, args: string[], cwd = process.cwd()): string {
+    console.info(`> ${path.basename(command)} ${args.join(' ')}`);
+    // .bat files only run through the shell on Windows; stdin stays the terminal for the password prompts
+    const result = spawnSync(command, args, { cwd, shell: windows, stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8' });
+    process.stdout.write(result.stdout ?? '');
+
+    // The Tizen CLI may exit with 0 on errors: check its output too
+    if (result.status !== 0 || /\b(error|failed)\b/i.test(result.stdout ?? '')) {
+        throw new Error(`${path.basename(command)} ${args[0]} failed`);
+    }
+    return result.stdout ?? '';
+}
+
+const ip = process.env.TV_IP;
+if (!ip) {
+    console.error('Set TV_IP to the TV address, e.g. TV_IP=192.168.1.50 npm run deploy');
+    process.exit(1);
+}
+
+const appId = /<tizen:application\s[^>]*\bid="([^"]+)"/.exec(readFileSync('config.xml', 'utf8'))?.[1];
+if (!appId) throw new Error('No <tizen:application id="..."> in config.xml');
+
+let wgt = process.argv[2] ? path.resolve(process.argv[2]) : '';
+
+if (!wgt) {
+    if (!existsSync('www/index.html') || !existsSync('www/tizen.js')) {
+        throw new Error('www/ is not built: run JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build');
+    }
+
+    // tizen build-web is broken in Tizen Studio 6.x: stage the files as it did
+    const stage = path.resolve('.buildResult');
+    await rm(stage, { recursive: true, force: true });
+    await mkdir(stage);
+    for (const file of ['config.xml', 'icon.png', 'index.html', 'www']) {
+        await cp(file, path.join(stage, file), { recursive: true });
+    }
+
+    const profile = process.env.TIZEN_PROFILE ? ['-s', process.env.TIZEN_PROFILE] : [];
+    // Absolute output: Tizen Studio 6.x resolves a relative one from its own directory
+    run(tizenCli, ['package', '-t', 'wgt', ...profile, '-o', process.cwd(), '--', stage]);
+    wgt = path.resolve('Jellyfin.wgt');
+}
+
+if (!existsSync(wgt)) throw new Error(`${wgt} not found`);
+
+const serial = ip.includes(':') ? ip : `${ip}:26101`;
+run(sdb, ['connect', serial]);
+run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
+run(tizenCli, ['run', '-p', appId, '-s', serial]);
+
+console.info(`${appId} installed and launched on ${serial}`);

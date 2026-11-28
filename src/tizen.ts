@@ -1,20 +1,17 @@
 (() => {
+    // Verbose logs of the NativeShell calls: localStorage.setItem('tizenDebug', 'true') and restart
+    const DEBUG = localStorage.getItem('tizenDebug') === 'true';
+
+    function debugLog(...args: unknown[]): void {
+        if (DEBUG) console.log(...args);
+    }
+
     console.log('Tizen adapter');
 
-    type SystemInfo = TizenDisplayInfo;
+    // Tizen platform version, from the user agent ("... Tizen 10.0) ...")
+    const TIZEN_VERSION = parseFloat(/Tizen (\d+(?:\.\d+)?)/.exec(navigator.userAgent)?.[1] ?? '0');
 
-    interface ProfileCondition {
-        Condition: string;
-        Property: string;
-        Value: string;
-        IsRequired?: boolean;
-    }
-
-    interface DeviceProfile {
-        CodecProfiles?: { Type: string; Codec?: string; Conditions?: ProfileCondition[] }[];
-    }
-
-    type ProfileBuilder = (options: Record<string, unknown>) => DeviceProfile;
+    type ProfileBuilder = (options: ProfileOptions) => DeviceProfile;
 
     type ProductInfo = NonNullable<NonNullable<typeof webapis>['productinfo']>;
 
@@ -72,7 +69,7 @@
         return deviceId;
     }
 
-    const AppInfo = {
+    const AppInfo: AppInfo = {
         deviceId: localStorage.getItem(DEVICE_ID_KEY) ?? '',
         deviceName: getDeviceName(),
         appName: 'Jellyfin for Tizen',
@@ -80,7 +77,7 @@
     };
 
     // List of supported features (values of jellyfin-web AppFeature)
-    const SupportedFeatures = [
+    const SupportedFeatures: AppFeature[] = [
         'exit',
         'exitmenu',
         'externallinks',
@@ -100,13 +97,16 @@
     // Wait at most this long for the display info at startup, so that it never hangs
     const SYSTEM_INFO_TIMEOUT = 2000;
 
-    let systeminfo: SystemInfo | undefined;
-    let systeminfoPromise: Promise<SystemInfo | undefined> | undefined;
+    let systeminfo: TizenDisplayInfo | undefined;
+    let systeminfoPromise: Promise<TizenDisplayInfo | undefined> | undefined;
+    let panelScale: number | undefined;
 
+    // The panel never changes: read it once
     function getPanelScale(): number {
-        if (getProductInfo((productinfo) => productinfo.is8KPanelSupported?.())) return 4;
-        if (getProductInfo((productinfo) => productinfo.isUdPanelSupported?.())) return 2;
-        return 1;
+        panelScale ??= getProductInfo((productinfo) => productinfo.is8KPanelSupported?.()) ? 4
+            : getProductInfo((productinfo) => productinfo.isUdPanelSupported?.()) ? 2
+                : 1;
+        return panelScale;
     }
 
     function applyDisplayInfo(result: TizenDisplayInfo): void {
@@ -122,7 +122,7 @@
         };
     }
 
-    function getSystemInfo(): Promise<SystemInfo | undefined> {
+    function getSystemInfo(): Promise<TizenDisplayInfo | undefined> {
         systeminfoPromise ??= new Promise((resolve) => {
             const timer = setTimeout(() => {
                 console.warn('DISPLAY info timed out');
@@ -210,6 +210,62 @@
         }
     }
 
+    function splitList(list: string | undefined): string[] {
+        return (list ?? '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean);
+    }
+
+    function removeFromList(list: string | undefined, removed: string[]): string {
+        return splitList(list).filter((item) => !removed.includes(item)).join(',');
+    }
+
+    // 2025 and later TVs (Tizen 9+) no longer decode WMV, VC-1 and WMA (Samsung media specifications),
+    // but jellyfin-web still declares them for every Tizen TV: they would fail in direct play
+    const DROPPED_VIDEO_CODECS = ['vc1', 'wmv1', 'wmv2', 'wmv3'];
+    const DROPPED_AUDIO_CODECS = ['wma', 'wmav1', 'wmav2', 'wmapro', 'wmalossless'];
+    const DROPPED_CONTAINERS = ['asf', 'wmv', 'wma'];
+
+    function removeWindowsMedia(profile: DeviceProfile): void {
+        if (TIZEN_VERSION < 9) return;
+
+        profile.DirectPlayProfiles = (profile.DirectPlayProfiles ?? []).filter((directPlay) => {
+            const containers = splitList(directPlay.Container).filter((container) => !DROPPED_CONTAINERS.includes(container));
+            // An empty container list would mean "any container": drop the profile instead
+            if (!containers.length) return false;
+            directPlay.Container = containers.join(',');
+
+            if (directPlay.VideoCodec) {
+                directPlay.VideoCodec = removeFromList(directPlay.VideoCodec, DROPPED_VIDEO_CODECS);
+                if (!directPlay.VideoCodec) return false;
+            }
+
+            if (directPlay.AudioCodec) {
+                directPlay.AudioCodec = removeFromList(directPlay.AudioCodec, DROPPED_AUDIO_CODECS);
+                if (!directPlay.AudioCodec) return false;
+            }
+
+            return true;
+        });
+    }
+
+    // HLS goes through the Samsung player, which is not known to play Opus in HLS segments:
+    // let the server encode the audio to AAC/AC3 instead
+    function removeOpusFromHls(profile: DeviceProfile): void {
+        for (const directPlay of profile.DirectPlayProfiles ?? []) {
+            if (directPlay.Container === 'hls' && directPlay.AudioCodec) {
+                directPlay.AudioCodec = removeFromList(directPlay.AudioCodec, ['opus']);
+            }
+        }
+
+        for (const transcoding of profile.TranscodingProfiles ?? []) {
+            if (transcoding.Protocol === 'hls' && transcoding.Type === 'Video' && transcoding.AudioCodec) {
+                transcoding.AudioCodec = removeFromList(transcoding.AudioCodec, ['opus']);
+            }
+        }
+
+        // A direct play HLS profile left without audio codec would accept any audio
+        profile.DirectPlayProfiles = profile.DirectPlayProfiles?.filter((directPlay) => directPlay.Container !== 'hls' || !!directPlay.AudioCodec);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // External links
 
@@ -257,14 +313,10 @@
     // ---------------------------------------------------------------------------------------------
     // NativeShell
 
-    function postMessage(...args: unknown[]): void {
-        console.log(...args);
-    }
-
     window.NativeShell = {
         AppHost: {
             init() {
-                postMessage('AppHost.init', { deviceName: AppInfo.deviceName, appVersion: AppInfo.appVersion });
+                debugLog('AppHost.init', { deviceName: AppInfo.deviceName, appVersion: AppInfo.appVersion });
                 return Promise.all([getSystemInfo(), getDeviceId()]).then(([, deviceId]) => {
                     AppInfo.deviceId = deviceId;
                     return AppInfo;
@@ -272,43 +324,45 @@
             },
 
             appName() {
-                postMessage('AppHost.appName', AppInfo.appName);
+                debugLog('AppHost.appName', AppInfo.appName);
                 return AppInfo.appName;
             },
 
             appVersion() {
-                postMessage('AppHost.appVersion', AppInfo.appVersion);
+                debugLog('AppHost.appVersion', AppInfo.appVersion);
                 return AppInfo.appVersion;
             },
 
             deviceId() {
-                postMessage('AppHost.deviceId');
+                debugLog('AppHost.deviceId');
                 return AppInfo.deviceId;
             },
 
             deviceName() {
-                postMessage('AppHost.deviceName', AppInfo.deviceName);
+                debugLog('AppHost.deviceName', AppInfo.deviceName);
                 return AppInfo.deviceName;
             },
 
             exit() {
-                postMessage('AppHost.exit');
+                debugLog('AppHost.exit');
                 tizen.application.getCurrentApplication().exit();
             },
 
             getDefaultLayout() {
-                postMessage('AppHost.getDefaultLayout', 'tv');
+                debugLog('AppHost.getDefaultLayout', 'tv');
                 return 'tv';
             },
 
             getDeviceProfile(profileBuilder: ProfileBuilder) {
-                postMessage('AppHost.getDeviceProfile');
+                debugLog('AppHost.getDeviceProfile');
                 preferFmp4Hls();
                 const profile = profileBuilder({
                     enableSsaRender: true,
                     maxVideoWidth: getMaxVideoWidth()
                 });
                 fixHevcProfile(profile);
+                removeWindowsMedia(profile);
+                removeOpusFromHls(profile);
                 return profile;
             },
 
@@ -320,8 +374,8 @@
             },
 
             supports(command?: string) {
-                const isSupported = !!command && SupportedFeatures.includes(command.toLowerCase());
-                postMessage('AppHost.supports', {
+                const isSupported = !!command && (SupportedFeatures as readonly string[]).includes(command.toLowerCase());
+                debugLog('AppHost.supports', {
                     command,
                     isSupported
                 });
@@ -330,29 +384,31 @@
         },
 
         enableFullscreen() {
-            postMessage('enableFullscreen');
+            debugLog('enableFullscreen');
         },
 
         disableFullscreen() {
-            postMessage('disableFullscreen');
+            debugLog('disableFullscreen');
         },
 
         getPlugins() {
-            postMessage('getPlugins');
+            debugLog('getPlugins');
             return [];
         },
 
         openUrl(url: string, target?: string) {
-            postMessage('openUrl', { url, target });
+            // Only the host: the URL comes from server metadata and may carry query parameters
+            debugLog('openUrl', { host: URL.canParse(url) ? new URL(url).host : '', target });
             openUrl(url);
         },
 
+        // Not called while navigator.mediaSession exists (Chromium 73+): kept for the NativeShell contract
         updateMediaSession(mediaInfo: unknown) {
-            postMessage('updateMediaSession', { mediaInfo });
+            debugLog('updateMediaSession', { mediaInfo });
         },
 
         hideMediaSession() {
-            postMessage('hideMediaSession');
+            debugLog('hideMediaSession');
         }
     };
 
@@ -467,6 +523,16 @@
     let screenSaverEnabled = true;
     let screenSaverPending = false;
     let screenSaverTimer = 0;
+    let screenSaverRetry = 0;
+
+    // A failed call is retried, otherwise the screen saver could start during playback
+    function retryScreenSaver(): void {
+        if (screenSaverRetry) return;
+        screenSaverRetry = setTimeout(() => {
+            screenSaverRetry = 0;
+            refreshScreenSaver();
+        }, 5000);
+    }
 
     function isPlaying(): boolean {
         return Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'))
@@ -491,10 +557,12 @@
             }, (error) => {
                 screenSaverPending = false;
                 console.warn('setScreenSaver failed', error);
+                retryScreenSaver();
             });
         } catch (error) {
             screenSaverPending = false;
             console.warn('setScreenSaver failed', error);
+            retryScreenSaver();
         }
     }
 
@@ -521,17 +589,27 @@
         }, true);
     }
 
-    // Pause the video while the app is in the background (Home, multitasking), resume it after
+    // Only resume by itself after a short background: after a long one (or a standby) the server
+    // may have dropped the stream and the network may not be back yet, so the user presses Play
+    const RESUME_MAX_BACKGROUND = 60000;
+    let hiddenAt = 0;
+
+    // Pause the media while the app is in the background (Home, multitasking), resume it after
     document.addEventListener('visibilitychange', () => {
-        for (const video of document.querySelectorAll('video')) {
+        const resume = !document.hidden && Date.now() - hiddenAt < RESUME_MAX_BACKGROUND && navigator.onLine;
+        if (document.hidden) hiddenAt = Date.now();
+
+        for (const media of document.querySelectorAll<HTMLMediaElement>('video, audio')) {
             if (document.hidden) {
-                if (!video.paused) {
-                    video.dataset.tizenResume = '1';
-                    video.pause();
+                if (!media.paused) {
+                    media.dataset.tizenResume = '1';
+                    media.pause();
                 }
-            } else if (video.dataset.tizenResume) {
-                delete video.dataset.tizenResume;
-                void video.play();
+            } else if (media.dataset.tizenResume) {
+                delete media.dataset.tizenResume;
+                if (resume) {
+                    media.play().catch((error: unknown) => console.warn('Cannot resume the playback', error));
+                }
             }
         }
     });

@@ -7,14 +7,18 @@
  * (v12.4 -> 12.4) and patch counts the builds of this app for that version.
  */
 import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 
-const version = process.argv[2] ?? '';
-const parts = version.split('.').map(Number);
+/** Tizen accepts x.y.z with x, y <= 255 and z <= 65535 */
+export function isValidVersion(version: string): boolean {
+    const parts = version.split('.').map(Number);
+    return /^\d+\.\d+\.\d+$/.test(version) && parts[0] <= 255 && parts[1] <= 255 && parts[2] <= 65535;
+}
 
-// Tizen accepts x.y.z with x, y <= 255 and z <= 65535
-if (!/^\d+\.\d+\.\d+$/.test(version) || parts[0] > 255 || parts[1] > 255 || parts[2] > 65535) {
-    console.error(`Invalid version "${version}": expected x.y.z (x, y <= 255, z <= 65535)`);
-    process.exit(1);
+/** Returns config.xml with the widget version replaced, or null without a widget version */
+export function setConfigVersion(config: string, version: string): string | null {
+    const pattern = /(<widget\s[^>]*?\bversion=")[^"]*(")/;
+    return pattern.test(config) ? config.replace(pattern, `$1${version}$2`) : null;
 }
 
 async function updateJson(file: string, update: (json: Record<string, any>) => void): Promise<void> {
@@ -23,21 +27,30 @@ async function updateJson(file: string, update: (json: Record<string, any>) => v
     await writeFile(file, JSON.stringify(json, null, 2) + '\n');
 }
 
-await updateJson('package.json', (pkg) => {
-    pkg.version = version;
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+    const version = process.argv[2] ?? '';
 
-await updateJson('package-lock.json', (lock) => {
-    lock.version = version;
-    if (lock.packages?.['']) lock.packages[''].version = version;
-});
+    if (!isValidVersion(version)) {
+        console.error(`Invalid version "${version}": expected x.y.z (x, y <= 255, z <= 65535)`);
+        process.exit(1);
+    }
 
-const config = await readFile('config.xml', 'utf8');
-const updated = config.replace(/(<widget\s[^>]*?\bversion=")[^"]*(")/, `$1${version}$2`);
-if (updated === config && !config.includes(`version="${version}"`)) {
-    console.error('No <widget version="..."> found in config.xml');
-    process.exit(1);
+    const config = setConfigVersion(await readFile('config.xml', 'utf8'), version);
+    if (config === null) {
+        console.error('No <widget version="..."> found in config.xml');
+        process.exit(1);
+    }
+
+    await updateJson('package.json', (pkg) => {
+        pkg.version = version;
+    });
+
+    await updateJson('package-lock.json', (lock) => {
+        lock.version = version;
+        if (lock.packages?.['']) lock.packages[''].version = version;
+    });
+
+    await writeFile('config.xml', config);
+
+    console.info(`Version set to ${version}`);
 }
-await writeFile('config.xml', updated);
-
-console.info(`Version set to ${version}`);
