@@ -4,16 +4,43 @@
 ---
 
 <p align="center">
+<a href="https://github.com/tt-box/jellyfin-tizen/actions/workflows/build.yml"><img alt="Build" src="https://github.com/tt-box/jellyfin-tizen/actions/workflows/build.yml/badge.svg?branch=master"/></a>
+<a href="https://github.com/tt-box/jellyfin-tizen/actions/workflows/maintain.yml"><img alt="Maintain" src="https://github.com/tt-box/jellyfin-tizen/actions/workflows/maintain.yml/badge.svg"/></a>
+<a href="https://github.com/tt-box/jellyfin-tizen/blob/master/package.json"><img alt="Version" src="https://img.shields.io/github/package-json/v/tt-box/jellyfin-tizen?label=version"/></a>
+<a href="https://github.com/jellyfin/jellyfin-web/releases/latest"><img alt="Jellyfin Web" src="https://img.shields.io/github/v/release/jellyfin/jellyfin-web?label=jellyfin-web&amp;color=aa5cc3"/></a>
+<br/>
+<img alt="TypeScript" src="https://img.shields.io/github/package-json/dependency-version/tt-box/jellyfin-tizen/dev/typescript?logo=typescript&amp;logoColor=white&amp;color=3178c6"/>
+<img alt="Node.js" src="https://img.shields.io/badge/node-%E2%89%A524-5fa04e?logo=nodedotjs&amp;logoColor=white"/>
+<img alt="Tizen" src="https://img.shields.io/badge/Tizen-7.0%2B-1428a0?logo=samsung&amp;logoColor=white"/>
+<a href="https://github.com/tt-box/jellyfin-tizen/blob/master/.github/dependabot.yml"><img alt="Dependabot" src="https://img.shields.io/badge/dependabot-auto--merge-025e8c?logo=dependabot&amp;logoColor=white"/></a>
+<a href="https://github.com/tt-box/jellyfin-tizen/blob/master/LICENSE"><img alt="License" src="https://img.shields.io/github/license/tt-box/jellyfin-tizen"/></a>
+</p>
+
+<p align="center">
 <img alt="Logo Banner" src="https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/branding/SVG/banner-logo-solid.svg?sanitize=true"/>
 </p>
+
+## Versioning and updates
+
+The app version follows Jellyfin: `major.minor` is the Jellyfin Web version it is built from, and the patch counts the releases of this app for it (Jellyfin Web `v12.4` → `12.4.0`, `12.4.1`, …). It is written in `package.json` and `config.xml` (`npm run version:set -- 12.4.3`); the Build workflow checks they match.
+
+The [Maintain](.github/workflows/maintain.yml) workflow runs every day:
+
+1. merges [jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen) ([sync-upstream.sh](.github/scripts/sync-upstream.sh)). Files this fork replaced or owns (`.github`, `README.md`, `package*.json`, `gulpfile.babel.js`, `tizen.js`) keep the fork version and upstream changes to them are reported in an issue to be ported (`tizen.js` → `src/tizen.ts`). A conflict or a refused push opens an issue and never blocks the next steps;
+2. follows the latest Jellyfin Web release (`.jellyfin-web-version`);
+3. when something changed, sets the next version, builds the signed WGT and creates a draft release.
+
+Dependabot updates npm packages and GitHub Actions weekly; its PRs are merged automatically once the Build is green.
+
+> Optional `SYNC_TOKEN` secret (fine-grained token with *Contents*, *Pull requests* and *Workflows* write access): needed to push upstream merges or merge Dependabot PRs that change `.github/workflows`, which the default `GITHUB_TOKEN` is not allowed to do.
 
 ## Build Process
 _Also look [Wiki](https://github.com/jellyfin/jellyfin-tizen/wiki)._
 
 ### Prerequisites
-* Tizen Studio 4.6+ with IDE or Tizen Studio 4.6+ with CLI. See [Installing TV SDK](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html).
+* Tizen Studio 6.1+ with IDE or Tizen Studio 6.1+ with CLI. See [Installing TV SDK](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html).
 * Git
-* Node.js 20+
+* Node.js 24+ (required by Jellyfin Web; Jellyfin Tizen itself needs Node.js 22.18+ for native TypeScript)
 
 ### Getting Started
 
@@ -66,16 +93,23 @@ JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit
 > Add `DISCARD_UNUSED_FONTS=1` environment variable to discard unused fonts and to reduce the size of the app. (Until Jellyfin Web 10.9)  
 > Don't use it with Jellyfin Web 10.9+. Instead, use `USE_SYSTEM_FONTS=1` environment variable when building Jellyfin Web.
 
-If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above.
+If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above (or `npm run build`).
+
+> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) followed by TypeScript 7 (`tsc`), which compiles `src/tizen.ts` to `www/tizen.js`. Use `npm run typecheck` to check types without building.
+
+> `src/tizen.ts` is compiled to ES2022: it needs a TV with Tizen 7.0+ (2022 models and later).
 
 ### Build WGT
 
 > Make sure you select the appropriate Certificate Profile in Tizen Certificate Manager. This determines which devices you can install the widget on.
 
 ```sh
-tizen build-web -e ".*" -e gulpfile.babel.js -e README.md -e "node_modules/*" -e "package*.json" -e "yarn.lock"
-tizen package -t wgt -o . -- .buildResult
+rm -rf .buildResult && mkdir .buildResult
+cp -r config.xml icon.png index.html www .buildResult/
+tizen package -t wgt -o "$PWD" -- .buildResult
 ```
+
+> `tizen build-web` is broken in the Tizen Studio 6.x CLI (missing Eclipse runtime): the app files are copied to `.buildResult/` instead, which is all it did. Use an absolute output path (`-o`): Tizen Studio 6.x resolves a relative one from its own install directory.
 
 > You should get `Jellyfin.wgt`.
 

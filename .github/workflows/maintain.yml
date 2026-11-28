@@ -22,23 +22,34 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: write
     outputs:
       release: ${{ steps.check.outputs.release }}
       version: ${{ steps.check.outputs.version }}
-      sha: ${{ steps.check.outputs.sha }}
+      sha: ${{ steps.push.outputs.sha }}
       web: ${{ steps.check.outputs.web }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Sync with upstream
-        run: |
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=master --jq '"upstream: " + .merge_type' \
-            || { echo "::error::Upstream merge failed (conflict or workflow file change). Sync manually."; exit 1; }
-
       - uses: actions/checkout@v7
         with:
           ref: master
           fetch-depth: 0
+          # Optional SYNC_TOKEN (Contents + Workflows write) lets upstream merges touching .github/workflows be pushed
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # Never blocks the Jellyfin Web update: conflicts and changes to port are reported as issues
+      - name: Sync with upstream
+        run: .github/scripts/sync-upstream.sh
 
       - name: Update Jellyfin Web version
         run: |
@@ -46,10 +57,7 @@ jobs:
           current=$(tr -d '[:space:]' < .jellyfin-web-version)
           if [ -n "$latest" ] && [ "$latest" != "$current" ]; then
             echo "$latest" > .jellyfin-web-version
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git commit -am "Update Jellyfin Web to $latest"
-            git push origin master
+            git commit -qam "Update Jellyfin Web to $latest"
             echo "Jellyfin Web: $current -> $latest" >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -65,15 +73,30 @@ jobs:
              || ! git diff --quiet "$last" HEAD -- . ':(exclude).github' ':(exclude)README.md'; then
             release=true
           fi
+          # Version = Jellyfin Web major.minor + a patch counting this app's releases for it
+          # (v12.4 -> 12.4.0, 12.4.1, ...; v12.5 -> 12.5.0)
           majmin=$(echo "${web#v}" | cut -d. -f1-2)
           [[ "$majmin" == *.* ]] || majmin="$majmin.0"
+          patch=$(git tag -l "v$majmin.*" | sed "s/^v$majmin\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          version="$majmin.$(( ${patch:--1} + 1 ))"
+          if [ "$release" = "true" ]; then
+            npm run --silent version:set -- "$version"
+            git diff --quiet || git commit -qam "Release $version"
+          fi
           {
             echo "release=$release"
-            echo "version=$majmin.$GITHUB_RUN_NUMBER"
-            echo "sha=$(git rev-parse HEAD)"
+            echo "version=$version"
             echo "web=$web"
           } >> "$GITHUB_OUTPUT"
-          echo "Last release: ${last:-none}, release needed: $release" >> "$GITHUB_STEP_SUMMARY"
+          echo "Last release: ${last:-none}, release needed: $release ($version)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push
+        id: push
+        run: |
+          if [ "$(git rev-list --count origin/master..HEAD)" -gt 0 ]; then
+            git push origin HEAD:master
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: update
@@ -81,7 +104,6 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       ref: ${{ needs.update.outputs.sha }}
-      version: ${{ needs.update.outputs.version }}
     secrets: inherit
 
   release:

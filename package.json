@@ -1,23 +1,24 @@
 {
   "name": "jellyfin-tizen",
-  "version": "0.1.0",
+  "version": "12.4.2",
   "description": "Jellyfin for Samsung Smart TV (Tizen)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jellyfin/jellyfin-tizen.git"
   },
   "scripts": {
-    "build": "gulp",
-    "postinstall": "gulp"
+    "build": "node scripts/build.ts && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p scripts/tsconfig.json",
+    "postinstall": "npm run build",
+    "version:set": "node scripts/set-version.ts"
   },
   "devDependencies": {
-    "@babel/preset-env": "7.25.7",
-    "@babel/register": "7.25.7",
-    "del": "8.0.0",
-    "gulp": "5.0.0",
-    "gulp-dom": "1.0.0",
-    "gulp-if": "3.0.0",
-    "gulp-scan": "0.1.4"
+    "@types/node": "26.6.11",
+    "linkedom": "0.18.15",
+    "typescript": "7.0.2"
   },
-  "type": "module"
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  }
 }

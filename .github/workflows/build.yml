@@ -11,16 +11,12 @@ on:
         description: Commit to build
         type: string
         default: ''
-      version:
-        description: App version (x.y.z) written to config.xml
-        type: string
-        default: ''
 
 permissions:
   contents: read
 
 env:
-  TIZEN_STUDIO_VER: 4.5.1
+  TIZEN_STUDIO_VER: 6.1
 
 jobs:
   build:
@@ -43,7 +39,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 26
           cache: npm
           cache-dependency-path: jellyfin-web/package-lock.json
 
@@ -53,19 +49,19 @@ jobs:
           npm ci --no-audit
           USE_SYSTEM_FONTS=1 npm run build:production
 
-      - name: Set app version
-        if: inputs.version != ''
-        working-directory: jellyfin-tizen
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid version $VERSION"; exit 1; }
-          sed -i -E "0,/<widget /s/(<widget [^>]*version=\")[^\"]*\"/\1${VERSION}\"/" config.xml
-          grep -o '<widget [^>]*version="[^"]*"' config.xml
-
       - name: Build Jellyfin Tizen
         working-directory: jellyfin-tizen
-        run: JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit
+        run: |
+          JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit
+          npm run typecheck
+
+      - name: Check app version
+        working-directory: jellyfin-tizen
+        run: |
+          pkg=$(node -p "require('./package.json').version")
+          xml=$(grep -o '<widget [^>]*version="[^"]*"' config.xml | sed -E 's/.*version="([^"]*)"/\1/')
+          echo "package.json: $pkg, config.xml: $xml"
+          [ "$pkg" = "$xml" ] || { echo "::error::config.xml version ($xml) differs from package.json ($pkg). Run: npm run version:set -- $pkg"; exit 1; }
 
       - name: Install Tizen CLI
         run: |
@@ -107,10 +103,13 @@ jobs:
           PY
           tizen cli-config "profiles.path=$HOME/tizen-studio-data/profile/profiles.xml"
 
-          tizen build-web -e ".*" -e gulpfile.babel.js -e README.md -e "node_modules/*" -e "package*.json" -e "yarn.lock"
+          # Tizen Studio 6.x web-cli cannot run 'tizen build-web' (missing Eclipse runtime):
+          # stage the app files ourselves, which is all build-web did.
+          rm -rf .buildResult && mkdir .buildResult
+          cp -r config.xml icon.png index.html www .buildResult/
           cat > "$RUNNER_TEMP/package.exp" <<'EXP'
           set timeout 600
-          spawn tizen package -t wgt -s Jellyfin -o release -- .buildResult
+          spawn tizen package -t wgt -s Jellyfin -o [pwd]/release -- .buildResult
           expect {
             "Author password:" { send -- "$env(CERT_PASSWORD)\r"; exp_continue }
             "Yes: (Y), No: (N) ?" { send -- "N\r"; exp_continue }

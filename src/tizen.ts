@@ -1,17 +1,18 @@
-(function () {
-    'use strict';
-
+(() => {
     console.log('Tizen adapter');
 
+    interface SystemInfo extends TizenDisplayInfo {}
+
+    type ProfileBuilder = (options: Record<string, unknown>) => unknown;
+
     // Similar to jellyfin-web
-    function generateDeviceId() {
+    function generateDeviceId(): string {
         return btoa([navigator.userAgent, new Date().getTime()].join('|')).replace(/=/g, '1');
     }
 
-    function getDeviceId() {
+    function getDeviceId(): string {
         // Use variable '_deviceId2' to mimic jellyfin-web
-
-        var deviceId = localStorage.getItem('_deviceId2');
+        let deviceId = localStorage.getItem('_deviceId2');
 
         if (!deviceId) {
             deviceId = generateDeviceId();
@@ -21,7 +22,7 @@
         return deviceId;
     }
 
-    var AppInfo = {
+    const AppInfo = {
         deviceId: getDeviceId(),
         deviceName: 'Samsung Smart TV',
         appName: 'Jellyfin for Tizen',
@@ -29,7 +30,7 @@
     };
 
     // List of supported features
-    var SupportedFeatures = [
+    const SupportedFeatures = [
         'exit',
         'exitmenu',
         'externallinkdisplay',
@@ -45,141 +46,141 @@
         'subtitleburnsettings'
     ];
 
-    var systeminfo;
+    let systeminfo: SystemInfo | undefined;
 
-    function getSystemInfo() {
+    function getSystemInfo(): Promise<SystemInfo> {
         if (systeminfo) {
             return Promise.resolve(systeminfo);
         }
 
-        return new Promise(function (resolve) {
-            tizen.systeminfo.getPropertyValue('DISPLAY', function (result) {
-                var devicePixelRatio = 1;
+        return new Promise((resolve) => {
+            tizen.systeminfo.getPropertyValue('DISPLAY', (result) => {
+                let devicePixelRatio = 1;
 
-                if (typeof webapis.productinfo.is8KPanelSupported === 'function' && webapis.productinfo.is8KPanelSupported()){
-                    console.log("8K UHD is supported");
+                if (typeof webapis.productinfo.is8KPanelSupported === 'function' && webapis.productinfo.is8KPanelSupported()) {
+                    console.log('8K UHD is supported');
                     devicePixelRatio = 4;
-                } else if (typeof webapis.productinfo.isUdPanelSupported === 'function' && webapis.productinfo.isUdPanelSupported()){
-                    console.log("4K UHD is supported");
+                } else if (typeof webapis.productinfo.isUdPanelSupported === 'function' && webapis.productinfo.isUdPanelSupported()) {
+                    console.log('4K UHD is supported');
                     devicePixelRatio = 2;
                 } else {
-                    console.log("UHD is not supported");
+                    console.log('UHD is not supported');
                 }
 
-                systeminfo = Object.assign({}, result, {
+                const info: SystemInfo = {
+                    ...result,
                     resolutionWidth: Math.floor(result.resolutionWidth * devicePixelRatio),
                     resolutionHeight: Math.floor(result.resolutionHeight * devicePixelRatio)
-                });
+                };
+                systeminfo = info;
 
-                resolve(systeminfo)
+                resolve(info);
             });
         });
     }
 
-    function postMessage() {
-        console.log.apply(console, arguments);
+    function postMessage(...args: unknown[]): void {
+        console.log(...args);
     }
 
     window.NativeShell = {
         AppHost: {
-            init: function () {
+            init() {
                 postMessage('AppHost.init', AppInfo);
-                return getSystemInfo().then(function () {
-                    return Promise.resolve(AppInfo);
-                });
+                return getSystemInfo().then(() => AppInfo);
             },
 
-            appName: function () {
+            appName() {
                 postMessage('AppHost.appName', AppInfo.appName);
                 return AppInfo.appName;
             },
 
-            appVersion: function () {
+            appVersion() {
                 postMessage('AppHost.appVersion', AppInfo.appVersion);
                 return AppInfo.appVersion;
             },
 
-            deviceId: function () {
+            deviceId() {
                 postMessage('AppHost.deviceId', AppInfo.deviceId);
                 return AppInfo.deviceId;
             },
 
-            deviceName: function () {
+            deviceName() {
                 postMessage('AppHost.deviceName', AppInfo.deviceName);
                 return AppInfo.deviceName;
             },
 
-            exit: function () {
+            exit() {
                 postMessage('AppHost.exit');
                 tizen.application.getCurrentApplication().exit();
             },
 
-            getDefaultLayout: function () {
+            getDefaultLayout() {
                 postMessage('AppHost.getDefaultLayout', 'tv');
                 return 'tv';
             },
 
-            getDeviceProfile: function (profileBuilder) {
+            getDeviceProfile(profileBuilder: ProfileBuilder) {
                 postMessage('AppHost.getDeviceProfile');
                 return profileBuilder({ enableMkvProgressive: false, enableSsaRender: true });
             },
 
-            getSyncProfile: function (profileBuilder) {
+            getSyncProfile(profileBuilder: ProfileBuilder) {
                 postMessage('AppHost.getSyncProfile');
                 return profileBuilder({ enableMkvProgressive: false });
             },
 
-            screen: function () {
+            screen() {
                 return systeminfo ? {
                     width: systeminfo.resolutionWidth,
                     height: systeminfo.resolutionHeight
                 } : null;
             },
 
-            supports: function (command) {
-                var isSupported = command && SupportedFeatures.indexOf(command.toLowerCase()) != -1;
+            supports(command?: string) {
+                const isSupported = !!command && SupportedFeatures.includes(command.toLowerCase());
                 postMessage('AppHost.supports', {
-                    command: command,
-                    isSupported: isSupported
+                    command,
+                    isSupported
                 });
                 return isSupported;
             }
         },
 
-        downloadFile: function (url) {
-            postMessage('downloadFile', { url: url });
+        downloadFile(url: string) {
+            postMessage('downloadFile', { url });
         },
 
-        enableFullscreen: function () {
+        enableFullscreen() {
             postMessage('enableFullscreen');
         },
 
-        disableFullscreen: function () {
+        disableFullscreen() {
             postMessage('disableFullscreen');
         },
 
-        getPlugins: function () {
+        getPlugins() {
             postMessage('getPlugins');
             return [];
         },
 
-        openUrl: function (url, target) {
+        openUrl(url: string, target?: string) {
             postMessage('openUrl', {
-                url: url,
-                target: target
+                url,
+                target
             });
         },
 
-        updateMediaSession: function (mediaInfo) {
-            postMessage('updateMediaSession', { mediaInfo: mediaInfo });
+        updateMediaSession(mediaInfo: unknown) {
+            postMessage('updateMediaSession', { mediaInfo });
         },
 
-        hideMediaSession: function () {
+        hideMediaSession() {
             postMessage('hideMediaSession');
         }
     };
 
-    window.addEventListener('load', function () {
+    window.addEventListener('load', () => {
         tizen.tvinputdevice.registerKey('MediaPlay');
         tizen.tvinputdevice.registerKey('MediaPause');
         tizen.tvinputdevice.registerKey('MediaStop');
@@ -189,8 +190,8 @@
         tizen.tvinputdevice.registerKey('MediaFastForward');
     });
 
-    function updateKeys() {
-        if (location.hash.indexOf('/queue') !== -1 || location.hash.indexOf('/video') !== -1) {
+    function updateKeys(): void {
+        if (location.hash.includes('/queue') || location.hash.includes('/video')) {
             // Disable on-screen playback control, if available on the page
             tizen.tvinputdevice.registerKey('MediaPlayPause');
         } else {

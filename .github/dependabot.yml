@@ -1,6 +1,23 @@
 version: 2
 updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    # One PR for all minor/patch updates: fewer PRs conflicting on package-lock.json
+    groups:
+      npm-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # @types/node follows the Node.js version used by the CI, bumped by hand
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      github-actions:
+        patterns: ['*']
