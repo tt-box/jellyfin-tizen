@@ -1,6 +1,7 @@
 *.wgt
 /www/
 /node_modules/
+.env
 
 # Tizen Studio files
 /.buildResult/

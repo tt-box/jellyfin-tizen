@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Merges jellyfin/jellyfin-tizen (upstream) into the current branch and pushes it.
+# Merges jellyfin/jellyfin-tizen (upstream) into the current branch and pushes it to
+# PUSH_BRANCH (default: master; the Maintain workflow pushes to a branch it builds first).
 #
 # This fork replaced the upstream gulp build (TypeScript 7 + Node script), so some
 # paths are owned by the fork: they always keep the fork version. Upstream changes
@@ -12,6 +13,7 @@ set -uo pipefail
 
 UPSTREAM_REPO=${UPSTREAM_REPO:-jellyfin/jellyfin-tizen}
 UPSTREAM_URL=${UPSTREAM_URL:-https://github.com/$UPSTREAM_REPO.git}
+PUSH_BRANCH=${PUSH_BRANCH:-master}
 OWNED=(.github README.md config.xml package.json package-lock.json gulpfile.babel.js tizen.js)
 
 summary() { echo "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"; }
@@ -96,7 +98,7 @@ $diff
 </details>"
 fi
 
-if git push -q origin HEAD:master; then
+if git push -q -f origin "HEAD:refs/heads/$PUSH_BRANCH"; then
     summary "Upstream: merged $short"
 else
     # The default GITHUB_TOKEN may not push commits that touch .github/workflows

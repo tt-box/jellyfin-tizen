@@ -6,6 +6,10 @@
  *   TV_IP=192.168.1.50 npm run deploy -- path/to/app.wgt  install an existing WGT (e.g. a CI build)
  *   TV_IP=192.168.1.50 npm run deploy -- --debug [app.wgt]  launch it with the web inspector (Chrome DevTools)
  *
+ * npm run deploy compiles src/tizen.ts first and reads a .env file when there is one (not committed):
+ *   TV_IP=192.168.1.50
+ *   TIZEN_HOME=C:\tizen-studio
+ *
  * Environment:
  *   TV_IP          TV address (Developer mode "Host PC IP" must be this computer)
  *   TIZEN_PROFILE  security profile used to sign (default: the active profile of Certificate Manager)

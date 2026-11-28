@@ -3,7 +3,10 @@ name: Build
 on:
   push:
     branches: [master]
+    # Documentation only: nothing to build
+    paths-ignore: ['**.md', LICENSE]
   pull_request:
+    paths-ignore: ['**.md', LICENSE]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -15,14 +18,23 @@ on:
         description: Fail instead of signing with a temporary certificate when the Samsung certificate secrets are missing
         type: boolean
         default: false
+    secrets:
+      TIZEN_AUTHOR_P12:
+        required: false
+      TIZEN_AUTHOR_PASSWORD:
+        required: false
+      TIZEN_DISTRIBUTOR_P12:
+        required: false
+      TIZEN_DISTRIBUTOR_PASSWORD:
+        required: false
 
 permissions:
   contents: read
 
-# A new push to a pull request replaces its running build
+# A new push to a pull request or to master replaces its running build (a release build never is)
 concurrency:
   group: build-${{ github.event_name }}-${{ github.ref }}-${{ inputs.ref || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   TIZEN_STUDIO_VER: '6.1'
@@ -31,7 +43,7 @@ env:
   # Jellyfin Web is built for the oldest supported TV browser (Tizen 7 = Chromium 94),
   # not for old desktop browsers: less polyfills and transpiled code to parse at startup
   WEB_BROWSERSLIST: chrome >= 94
-  NODE_VERSION: '26'
+  ACTIONLINT_VERSION: 1.7.12
 
 jobs:
   # Workflow and shell script checks (actionlint runs shellcheck on the run: blocks too)
@@ -39,9 +51,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
 
       - name: actionlint
-        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:latest -color
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo "rhysd/actionlint:$ACTIONLINT_VERSION" -color
 
       - name: shellcheck
         run: shellcheck .github/scripts/*.sh
@@ -54,6 +69,8 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           path: jellyfin-tizen
+          # npm runs third-party install scripts in this job: no token for them
+          persist-credentials: false
 
       - name: Read Jellyfin Web version
         id: web
@@ -64,13 +81,15 @@ jobs:
           repository: jellyfin/jellyfin-web
           ref: ${{ steps.web.outputs.ref }}
           path: jellyfin-web
+          persist-credentials: false
 
       - name: Jellyfin Web cache key
         id: web-key
         run: |
           sha=$(git -C jellyfin-web rev-parse HEAD)
+          node=$(tr -d '[:space:]' < jellyfin-tizen/.node-version)
           options=$(echo "USE_SYSTEM_FONTS=1 BROWSERSLIST=$WEB_BROWSERSLIST" | sha256sum | cut -c1-12)
-          echo "key=jellyfin-web-dist-$sha-node$NODE_VERSION-$options" >> "$GITHUB_OUTPUT"
+          echo "key=jellyfin-web-dist-$sha-node$node-$options" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v6
         id: web-cache
@@ -80,8 +99,9 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
+          node-version-file: jellyfin-tizen/.node-version
+          # The npm cache of Jellyfin Web (~450 MB) is only needed to build it
+          cache: ${{ steps.web-cache.outputs.cache-hit != 'true' && 'npm' || '' }}
           cache-dependency-path: jellyfin-web/package-lock.json
 
       - name: Build Jellyfin Web
@@ -94,9 +114,10 @@ jobs:
       - name: Build Jellyfin Tizen
         working-directory: jellyfin-tizen
         run: |
-          JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit
+          npm ci --no-audit
+          JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build
           npm run typecheck
-          npm test
+          npm run test:coverage
 
       - name: Check app version
         working-directory: jellyfin-tizen
@@ -124,16 +145,13 @@ jobs:
   package:
     needs: web
     runs-on: ubuntu-latest
+    # The signing secrets can be restricted to master with this environment (none for pull requests)
+    environment: ${{ github.event_name != 'pull_request' && 'signing' || '' }}
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: app
           path: app
-
-      - name: Install expect
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q expect
 
       # Only the installer is cached: it is checked against its SHA-256 at every run, and the installed
       # CLI never comes from a cache another job could have written
@@ -207,19 +225,35 @@ jobs:
           PY
           tizen cli-config "profiles.path=$HOME/tizen-studio-data/profile/profiles.xml"
 
-          cat > "$RUNNER_TEMP/package.exp" <<'EXP'
-          set timeout 600
-          spawn tizen package -t wgt -s Jellyfin -o [pwd]/release -- app
-          expect {
-            "Author password:" { send -- "$env(AUTHOR_PASSWORD)\r"; exp_continue }
-            "Distributor1 password:" { send -- "$env(DIST_PASSWORD)\r"; exp_continue }
-            "Yes: (Y), No: (N) ?" { send -- "N\r"; exp_continue }
-            eof
-          }
-          lassign [wait] pid spawnid os_error value
-          exit $value
-          EXP
-          expect -f "$RUNNER_TEMP/package.exp"
+          # The Tizen CLI may prompt (passwords, overwrite): answer it through a pseudo-terminal
+          python3 - <<'PY'
+          import os, pty, sys
+          answers = [
+              (b"Author password:", os.environ["AUTHOR_PASSWORD"].encode()),
+              (b"Distributor1 password:", os.environ["DIST_PASSWORD"].encode()),
+              (b"Yes: (Y), No: (N) ?", b"N"),
+          ]
+          pid, fd = pty.fork()
+          if pid == 0:
+              os.execvp("tizen", ["tizen", "package", "-t", "wgt", "-s", "Jellyfin", "-o", os.getcwd() + "/release", "--", "app"])
+          pending = b""
+          while True:
+              try:
+                  data = os.read(fd, 4096)
+              except OSError:
+                  break
+              if not data:
+                  break
+              sys.stdout.buffer.write(data)
+              sys.stdout.flush()
+              pending += data
+              for prompt, answer in answers:
+                  if prompt in pending:
+                      os.write(fd, answer + b"\r")
+                      pending = pending.split(prompt, 1)[1]
+          _, status = os.waitpid(pid, 0)
+          sys.exit(os.waitstatus_to_exitcode(status))
+          PY
           ls -l release/Jellyfin.wgt
 
       - name: Remove the certificates
@@ -234,4 +268,5 @@ jobs:
         with:
           name: Jellyfin-wgt
           path: release/Jellyfin.wgt
-          retention-days: 14
+          # A pull request WGT has a temporary certificate: no TV installs it
+          retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}

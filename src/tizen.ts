@@ -1,4 +1,10 @@
 (() => {
+    // Loaded once: a second copy would handle every key and visibility change twice
+    if (window.NativeShell) {
+        console.warn('Tizen adapter already loaded');
+        return;
+    }
+
     // Verbose logs of the NativeShell calls: localStorage.setItem('tizenDebug', 'true') and restart
     const DEBUG = localStorage.getItem('tizenDebug') === 'true';
 
@@ -303,12 +309,22 @@
         const anchor = (e.target as Element | null)?.closest?.('a[href]');
         if (!(anchor instanceof HTMLAnchorElement)) return;
 
-        const url = new URL(anchor.href, location.href);
+        let url: URL;
+        try {
+            url = new URL(anchor.href, location.href);
+        } catch {
+            return;
+        }
         if (url.origin !== location.origin && /^https?:$/.test(url.protocol)) {
             e.preventDefault();
             openUrl(url.href);
         }
     });
+
+    // A Back key this recent made jellyfin-web exit from its home screen (see AppHost.exit and the
+    // keydown handler)
+    const BACK_EXIT_WINDOW = 1000;
+    let lastBackAt = 0;
 
     // ---------------------------------------------------------------------------------------------
     // NativeShell
@@ -482,10 +498,6 @@
     const KEY_CAPTION = 10221;
     const KEY_MTS = 10195;
 
-    // A Back key this recent made jellyfin-web exit from its home screen (see AppHost.exit)
-    const BACK_EXIT_WINDOW = 1000;
-    let lastBackAt = 0;
-
     // Video player buttons for the remote keys jellyfin-web has no use for
     const OsdButtons: Record<number, string> = {
         [KEY_RED]: '.btnSubtitles',
@@ -580,14 +592,17 @@
     let screenSaverPending = false;
     let screenSaverTimer = 0;
     let screenSaverRetry = 0;
+    let screenSaverRetryDelay = 5000;
 
-    // A failed call is retried, otherwise the screen saver could start during playback
+    // A failed call is retried, otherwise the screen saver could start during playback: less and
+    // less often while it keeps failing
     function retryScreenSaver(): void {
         if (screenSaverRetry) return;
         screenSaverRetry = setTimeout(() => {
             screenSaverRetry = 0;
             refreshScreenSaver();
-        }, 5000);
+        }, screenSaverRetryDelay);
+        screenSaverRetryDelay = Math.min(screenSaverRetryDelay * 2, 60000);
     }
 
     function isPlaying(): boolean {
@@ -609,6 +624,7 @@
             appcommon.setScreenSaver(state, () => {
                 screenSaverPending = false;
                 screenSaverEnabled = enabled;
+                screenSaverRetryDelay = 5000;
                 refreshScreenSaver();
             }, (error) => {
                 screenSaverPending = false;
@@ -656,33 +672,29 @@
     // HLS stream remuxed or transcoded by the server
     const SERVER_STREAM = /\/videos\/[^/]+\/master\.m3u8/i;
 
-    // Streams of the current playback, as jellyfin-web reports them to the server (the subtitle index
-    // is not in the stream URL when the TV renders the subtitles)
-    interface StreamState {
-        MediaSourceId?: string;
-        AudioStreamIndex?: number | null;
-        SubtitleStreamIndex?: number | null;
-    }
-
-    const streamStates = new Map<string, StreamState>();
+    // Streams of the current playback, as jellyfin-web last reported them to the server (the
+    // subtitle index is not in the stream URL when the TV renders the subtitles)
+    let lastReport: PlaybackReport = {};
+    const trackedClients = new WeakSet<JellyfinApiClient>();
     const normalizeId = (id: string): string => id.replace(/-/g, '').toLowerCase();
 
     function trackPlaybackReports(): void {
-        const api = window.ApiClient as (JellyfinApiClient & Record<string, unknown>) | undefined;
-        if (!api || api.tizenTracked) return;
-        api.tizenTracked = true;
+        const api = window.ApiClient;
+        if (!api || trackedClients.has(api)) return;
+        trackedClients.add(api);
 
-        for (const method of ['reportPlaybackStart', 'reportPlaybackProgress']) {
+        for (const method of ['reportPlaybackStart', 'reportPlaybackProgress'] as const) {
             const report = api[method];
             if (typeof report !== 'function') continue;
 
-            api[method] = function (this: unknown, info?: StreamState & { ItemId?: string }, ...rest: unknown[]): unknown {
+            api[method] = function (this: JellyfinApiClient, info: PlaybackReport, ...rest: unknown[]): Promise<unknown> {
                 if (info?.ItemId) {
-                    streamStates.set(normalizeId(info.ItemId), {
+                    lastReport = {
+                        ItemId: normalizeId(info.ItemId),
                         MediaSourceId: info.MediaSourceId,
                         AudioStreamIndex: info.AudioStreamIndex,
                         SubtitleStreamIndex: info.SubtitleStreamIndex
-                    });
+                    };
                 }
                 return report.call(this, info, ...rest);
             };
@@ -718,7 +730,13 @@
         const itemId = /\/videos\/([^/]+)\/master\.m3u8/i.exec(url.pathname)?.[1];
         if (!itemId) throw new Error('No item in the stream URL');
 
-        const state = streamStates.get(normalizeId(itemId)) ?? {};
+        // Another server (multi-server): its session is not the one of window.ApiClient
+        const server = window.ApiClient?.serverAddress();
+        if (server && !media.currentSrc.toLowerCase().startsWith(server.toLowerCase())) {
+            throw new Error('The stream is not from the current server');
+        }
+
+        const state = lastReport.ItemId === normalizeId(itemId) ? lastReport : {};
         const query: Record<string, string | number> = { playCommand: 'PlayNow', itemIds: normalizeId(itemId) };
 
         // Live TV: a new tune of the channel, its media source is gone

@@ -4,6 +4,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A release this recent may still be pulled (compromised or broken): the grouped PR is merged automatically
+    cooldown:
+      default-days: 3
     open-pull-requests-limit: 10
     # One PR for all minor/patch updates: fewer PRs conflicting on package-lock.json
     groups:

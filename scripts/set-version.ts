@@ -11,8 +11,8 @@ import path from 'node:path';
 
 /** Tizen accepts x.y.z with x, y <= 255 and z <= 65535 */
 export function isValidVersion(version: string): boolean {
-    const parts = version.split('.').map(Number);
-    return /^\d+\.\d+\.\d+$/.test(version) && parts[0] <= 255 && parts[1] <= 255 && parts[2] <= 65535;
+    const [major = NaN, minor = NaN, patch = NaN] = version.split('.').map(Number);
+    return /^\d+\.\d+\.\d+$/.test(version) && major <= 255 && minor <= 255 && patch <= 65535;
 }
 
 /** Returns config.xml with the widget version replaced, or null without a widget version */

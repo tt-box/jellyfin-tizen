@@ -8,13 +8,16 @@
  * Runs directly with Node.js (native TypeScript type stripping).
  */
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseHTML } from 'linkedom';
 
-// script-src stays open: the server URL is only known at runtime and server plugins load their own scripts.
-// blob: is needed by the comics reader and the log download.
-export const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob: file: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self' http: https:;";
+// The server URL is only known at runtime: images, streams and API calls stay open (default-src).
+// Scripts come from the app (file:), the server and its plugins (http: https:) or blob: workers,
+// never from data: URLs. blob: is also needed by the comics reader and the log download.
+export const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob: file: ws: wss:; "
+    + "script-src 'self' 'unsafe-inline' 'unsafe-eval' file: blob: http: https:; "
+    + "object-src 'none'; base-uri 'self'; form-action 'self' http: https:;";
 
 // Files of the jellyfin-web dist that the TV (Chromium 94+) never loads, relative to the dist
 const UNUSED_ASSETS = [
@@ -49,12 +52,20 @@ export function stripBareCoreJsImports(code: string): { code: string; count: num
 }
 
 async function fixWorkerGlue(outDir: string): Promise<void> {
-    for (const name of (await readdir(outDir)).filter((file) => WORKER_GLUE.test(file))) {
+    const glues = (await readdir(outDir)).filter((file) => WORKER_GLUE.test(file));
+    // Fail rather than ship the slow PGS renderer silently
+    if (!glues.length) {
+        throw new Error('No libbitsub worker glue (libbitsub.*.js) in the jellyfin-web dist: check WORKER_GLUE in scripts/build.ts');
+    }
+
+    for (const name of glues) {
         const file = path.join(outDir, name);
         const { code, count } = stripBareCoreJsImports(await readFile(file, 'utf8'));
         if (count) {
             await writeFile(file, code);
             console.info(`${name}: removed ${count} bare core-js imports`);
+        } else {
+            console.info(`${name}: no bare core-js import`);
         }
     }
 }
@@ -62,6 +73,11 @@ async function fixWorkerGlue(outDir: string): Promise<void> {
 /** Adds the Tizen tags to the jellyfin-web index.html */
 export function transformIndex(html: string): string {
     const { document } = parseHTML(html);
+
+    // An index.html of a built app (www/, WGT) would get the Tizen scripts twice
+    if (document.querySelector('meta[http-equiv="Content-Security-Policy"]') || document.querySelector('script[src="tizen.js"]')) {
+        throw new Error('index.html already has the Tizen tags: JELLYFIN_WEB_DIR must be a jellyfin-web dist, not a built app');
+    }
 
     // inject CSP meta tag
     const meta = document.createElement('meta');
@@ -78,31 +94,14 @@ export function transformIndex(html: string): string {
     // Service workers are not registered in the app (appMode): drop the script injected by webpack
     document.querySelector('script[src^="serviceworker"]')?.remove();
 
-    // Search for injected main.bundle
-    let apploader = document.querySelector('script[src^=main]');
-
-    if (apploader) {
-        console.debug('Found injected main.bundle');
-        apploader.setAttribute('defer', '');
-    } else {
-        // Search for injected apploader
-        apploader = document.body.querySelector('script[src*="apploader"]');
-
-        if (apploader) {
-            console.debug('Found injected apploader');
-            apploader.setAttribute('defer', '');
-        } else {
-            console.debug('Inject apploader');
-
-            // inject apploader.js
-            apploader = document.createElement('script');
-            apploader.setAttribute('src', 'scripts/apploader.js');
-            apploader.setAttribute('defer', '');
-            document.body.appendChild(apploader);
-        }
+    // The main bundle injected by webpack: the Tizen scripts go right before it
+    const apploader = document.querySelector('script[src^=main]');
+    if (!apploader?.parentNode) {
+        throw new Error('No main bundle script in the jellyfin-web index.html: did jellyfin-web change its build?');
     }
+    apploader.setAttribute('defer', '');
 
-    const injectTarget = apploader.parentNode!;
+    const injectTarget = apploader.parentNode;
 
     // inject webapis.js
     const webapis = document.createElement('script');
@@ -143,6 +142,14 @@ export async function build(webDir: string, outDir: string): Promise<void> {
     await fixWorkerGlue(outDir);
 }
 
+/** Total size and file count of a directory */
+export async function directorySize(dir: string): Promise<{ bytes: number; files: number }> {
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    const sizes = await Promise.all(entries.filter((entry) => entry.isFile())
+        .map((entry) => stat(path.join(entry.parentPath, entry.name)).then((stats) => stats.size)));
+    return { bytes: sizes.reduce((total, size) => total + size, 0), files: sizes.length };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     // Allow overriding of jellyfin-web directory
     const webDir = path.resolve(process.env.JELLYFIN_WEB_DIR || 'node_modules/jellyfin-web/dist');
@@ -150,5 +157,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
 
     console.info('Using jellyfin-web from', webDir);
     await build(webDir, path.resolve('www'));
-    console.info(`www/ built in ${Math.round(performance.now() - start)} ms`);
+    // Watch it across jellyfin-web updates: the app is installed on the TV storage
+    const { bytes, files } = await directorySize(path.resolve('www'));
+    console.info(`www/ built in ${Math.round(performance.now() - start)} ms: ${files} files, ${(bytes / 1048576).toFixed(1)} MiB`);
 }

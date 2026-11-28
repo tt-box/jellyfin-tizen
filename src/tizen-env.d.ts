@@ -133,12 +133,23 @@ interface NativeShell {
     hideMediaSession(): void;
 }
 
+/** Playback report of jellyfin-web (the fields the adapter reads) */
+interface PlaybackReport {
+    ItemId?: string;
+    MediaSourceId?: string;
+    AudioStreamIndex?: number | null;
+    SubtitleStreamIndex?: number | null;
+}
+
 /** The jellyfin-apiclient instance of jellyfin-web (window.ApiClient) */
 interface JellyfinApiClient {
     deviceId(): string;
+    serverAddress(): string;
     getSessions(query: Record<string, string>): Promise<{ Id: string }[]>;
     getUrl(name: string, params?: Record<string, string | number>): string;
     ajax(request: { type: string; url: string }): Promise<unknown>;
+    reportPlaybackStart(info: PlaybackReport, ...rest: unknown[]): Promise<unknown>;
+    reportPlaybackProgress(info: PlaybackReport, ...rest: unknown[]): Promise<unknown>;
 }
 
 interface Window {

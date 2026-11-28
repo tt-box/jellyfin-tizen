@@ -10,9 +10,9 @@ test('index.html gets the CSP first and the Tizen scripts before the bundle', ()
     const { document } = parseHTML(transformIndex(INDEX));
 
     const head = [...document.head.children];
-    assert.equal(head[0].getAttribute('charset'), 'utf-8');
-    assert.equal(head[1].getAttribute('http-equiv'), 'Content-Security-Policy');
-    assert.equal(head[1].getAttribute('content'), CSP);
+    assert.equal(head[0]?.getAttribute('charset'), 'utf-8');
+    assert.equal(head[1]?.getAttribute('http-equiv'), 'Content-Security-Policy');
+    assert.equal(head[1]?.getAttribute('content'), CSP);
 
     const scripts = [...document.querySelectorAll('script')].map((script) => script.getAttribute('src') ?? script.textContent);
     assert.deepEqual(scripts, [
@@ -25,10 +25,16 @@ test('index.html gets the CSP first and the Tizen scripts before the bundle', ()
     assert.ok(document.querySelector('script[src="tizen.js"]')?.hasAttribute('defer'));
 });
 
-test('the apploader is injected when there is no bundle script', () => {
-    const { document } = parseHTML(transformIndex('<html><head></head><body></body></html>'));
-    const scripts = [...document.querySelectorAll('script[src]')].map((script) => script.getAttribute('src'));
-    assert.deepEqual(scripts, ['$WEBAPIS/webapis/webapis.js', 'tizen.js', 'scripts/apploader.js']);
+test('an index.html without the main bundle or already transformed is refused', () => {
+    assert.throws(() => transformIndex('<html><head></head><body></body></html>'), /No main bundle/);
+    assert.throws(() => transformIndex(transformIndex(INDEX)), /already has the Tizen tags/);
+});
+
+test('the CSP allows no data: scripts', () => {
+    const scriptSrc = /script-src ([^;]*);/.exec(CSP)?.[1] ?? '';
+    assert.ok(scriptSrc.includes('file:') && scriptSrc.includes('https:'), scriptSrc);
+    assert.ok(!scriptSrc.includes('data:') && !scriptSrc.includes('*'), scriptSrc);
+    assert.match(CSP, /object-src 'none'/);
 });
 
 test('files the TV never loads are left out', () => {

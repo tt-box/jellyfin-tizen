@@ -3,7 +3,8 @@
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const TIZEN_10 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 10.0) AppleWebKit/537.36 (KHTML, like Gecko) 130.0.6723.58/10.0 TV Safari/537.36';
@@ -15,6 +16,8 @@ interface Page {
     medias?: Json[];
     elements?: Record<string, Json>;
     storage?: Record<string, string>;
+    uhd?: boolean; // UHD panel (default: true)
+    canPlay?: string; // canPlayType answer (default: '')
 }
 
 function loadAdapter(userAgent: string, page: Page = {}): Json {
@@ -55,7 +58,7 @@ function loadAdapter(userAgent: string, page: Page = {}): Json {
             activeElement: null,
             querySelector: (selector: string) => page.elements?.[selector] ?? null,
             querySelectorAll: (selector: string) => (selector === 'video, audio' ? page.medias ?? [] : []),
-            createElement: () => ({ canPlayType: () => '' })
+            createElement: () => ({ canPlayType: () => page.canPlay ?? '' })
         },
         Date: Object.assign(class extends Date {}, { now: () => Date.now() + clock.offset }),
         // The screen saver check interval never runs: it would keep the test process alive
@@ -71,7 +74,7 @@ function loadAdapter(userAgent: string, page: Page = {}): Json {
             tvinputdevice: { registerKey: noop }
         },
         webapis: {
-            productinfo: { isUdPanelSupported: () => true, getDuid: () => 'ZPCGVGAGGH73S', getRealModel: () => 'QE75QN90F' },
+            productinfo: { isUdPanelSupported: () => page.uhd ?? true, getDuid: () => 'ZPCGVGAGGH73S', getRealModel: () => 'QE75QN90F' },
             appcommon: {
                 AppCommonScreenSaverState: { SCREEN_SAVER_OFF: 0, SCREEN_SAVER_ON: 1 },
                 setScreenSaver: (state: number, onSuccess: () => void) => { calls.screenSaver.push(state); onSuccess(); }
@@ -82,7 +85,9 @@ function loadAdapter(userAgent: string, page: Page = {}): Json {
     context.addEventListener = (type: string, listener: (event: Json) => void) => (windowListeners[type] ??= []).push(listener);
 
     vm.createContext(context);
-    vm.runInContext(readFileSync(new URL('../www/tizen.js', import.meta.url), 'utf8'), context);
+    // The file name gives readable stack traces and lets the coverage count www/tizen.js
+    const adapter = new URL('../www/tizen.js', import.meta.url);
+    vm.runInContext(readFileSync(adapter, 'utf8'), context, { filename: fileURLToPath(adapter) });
     page.medias = page.medias?.map(() => new FakeMedia());
     context.fire = (type: string, event: Json = {}) => listeners[type]?.forEach((listener) => listener(event));
     context.clock = clock;
@@ -173,20 +178,60 @@ test('older TVs keep Windows Media', () => {
     assert.equal(profile.DirectPlayProfiles[1].VideoCodec, 'h264,vc1');
 });
 
+test('HEVC Main10 is forced on a UHD panel whose canPlayType misses it, never on a Full HD one', async () => {
+    const hevc = (): Json => ({ ...sampleProfile(), CodecProfiles: [{ Type: 'Video', Codec: 'hevc', Conditions: [
+        { Condition: 'EqualsAny', Property: 'VideoProfile', Value: 'main' },
+        { Condition: 'LessThanEqual', Property: 'VideoLevel', Value: '150' }
+    ] }] });
+    const conditions = (profile: Json): string[] => plain(profile).CodecProfiles[0].Conditions.map((condition: Json) => condition.Value);
+
+    const uhd = loadAdapter(TIZEN_10).NativeShell.AppHost;
+    assert.deepEqual(conditions(uhd.getDeviceProfile(hevc)), ['main|main 10', '153']);
+
+    const reported = loadAdapter(TIZEN_10, { canPlay: 'probably' }).NativeShell.AppHost;
+    assert.deepEqual(conditions(reported.getDeviceProfile(hevc)), ['main', '150']);
+
+    const fullHd = loadAdapter(TIZEN_10, { uhd: false }).NativeShell.AppHost;
+    await fullHd.init();
+    let options: Json;
+    assert.deepEqual(conditions(fullHd.getDeviceProfile((builderOptions: Json) => {
+        options = plain(builderOptions);
+        return hevc();
+    })), ['main', '150']);
+    assert.equal(options.maxVideoWidth, 1920);
+    assert.deepEqual(plain(fullHd.screen()), { width: 1920, height: 1080 });
+});
+
+test('PGS rendering and fMP4-HLS are defaults that the user settings keep', () => {
+    const context = loadAdapter(TIZEN_10, { storage: {
+        jellyfin_credentials: JSON.stringify({ Servers: [{ UserId: 'u1' }, { UserId: 'u2' }] }),
+        'u2-preferFmp4HlsContainer': 'false'
+    } });
+    context.NativeShell.AppHost.getDeviceProfile(() => sampleProfile());
+    assert.equal(context.store.get('subtitlerenderpgs'), 'true');
+    assert.equal(context.store.get('u1-preferFmp4HlsContainer'), 'true');
+    assert.equal(context.store.get('u2-preferFmp4HlsContainer'), 'false');
+
+    const kept = loadAdapter(TIZEN_10, { storage: { subtitlerenderpgs: 'false' } });
+    assert.equal(kept.store.get('subtitlerenderpgs'), 'false');
+});
+
 // Tizen pauses the video itself just before hiding the app, and plays it again just before showing it
-function background(awayMs: number, currentSrc = '', sessions: Json[][] = [[{ Id: 'session1' }]]): { context: Json; media: Json; requests: string[] } {
+function background(awayMs: number, currentSrc = '', sessions: Json[][] = [[{ Id: 'session1' }]], report = 'reportPlaybackProgress'): { context: Json; media: Json; requests: string[] } {
     const requests: string[] = [];
     const page: { medias: Json[] } = { medias: [{}] };
     const context = loadAdapter(TIZEN_10, page);
     const media = page.medias[0];
     context.ApiClient = {
         deviceId: () => 'dev',
+        serverAddress: () => 'http://thor/jellyfin',
         getSessions: async () => sessions.shift() ?? [{ Id: 'session1' }],
         getUrl: (name: string, params: Json) => name + '?' + new URLSearchParams(params).toString(),
         ajax: async (request: Json) => {
             requests.push(request.url);
             context.fire('loadstart', { target: media }); // the app plays the item again
         },
+        reportPlaybackStart: () => undefined,
         reportPlaybackProgress: () => undefined
     };
     media.currentSrc = currentSrc;
@@ -194,7 +239,7 @@ function background(awayMs: number, currentSrc = '', sessions: Json[][] = [[{ Id
     media.duration = 6000;
 
     context.fire('playing', { target: media }); // jellyfin-web playback: the adapter hooks the reports
-    context.ApiClient.reportPlaybackProgress({ ItemId: '2472f7a8b82333bb09cdbb4867b36f86', MediaSourceId: 'abc', AudioStreamIndex: 1, SubtitleStreamIndex: 5 });
+    context.ApiClient[report]({ ItemId: '2472f7a8b82333bb09cdbb4867b36f86', MediaSourceId: 'abc', AudioStreamIndex: 1, SubtitleStreamIndex: 5 });
 
     media.pause(); // by Tizen
     context.document.hidden = true;
@@ -231,11 +276,74 @@ test('a server stream is played again from its position, with its streams, after
     assert.deepEqual(requests, [RESTART]);
 });
 
-test('the restart waits for the server session to come back', { timeout: 10_000 }, async () => {
+// Mocked timers (enabled before the adapter is loaded): runs the adapter delays and its promises
+async function advance(t: TestContext, ms: number): Promise<void> {
+    for (let elapsed = 0; elapsed < ms; elapsed += 500) {
+        t.mock.timers.tick(500);
+        for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+    }
+}
+
+test('the restart waits for the server session to come back', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const { requests } = background(600_000, SERVER_STREAM, [[]]);
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await advance(t, 3_000);
 
     assert.deepEqual(requests, [RESTART]);
+});
+
+test('the playback resumes when the server never comes back', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { media, requests } = background(600_000, SERVER_STREAM, Array.from({ length: 20 }, () => []));
+    await advance(t, 15_000);
+    assert.equal(media.paused, true); // still trying
+
+    await advance(t, 15_000);
+    assert.deepEqual(requests, []);
+    assert.equal(media.paused, false);
+});
+
+test('a live TV stream is tuned again, without position nor media source', async () => {
+    const live = SERVER_STREAM + '&LiveStreamId=live1';
+    const { requests } = background(600_000, live, undefined, 'reportPlaybackStart');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.deepEqual(requests, ['Sessions/session1/Playing?playCommand=PlayNow&itemIds=2472f7a8b82333bb09cdbb4867b36f86&audioStreamIndex=1&subtitleStreamIndex=5']);
+});
+
+test('a stream of another server is not restarted through the current one', async () => {
+    const { media, requests } = background(600_000, SERVER_STREAM.replace('http://thor/', 'http://other/'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.deepEqual(requests, []);
+    assert.equal(media.paused, false);
+});
+
+test('a pause of the user before the background is kept', () => {
+    const page: Page = { medias: [{}] };
+    const context = loadAdapter(TIZEN_10, page);
+    const media = page.medias![0];
+    media.play();
+    media.pause(); // by the user
+
+    context.clock.offset = 5_000;
+    context.document.hidden = true;
+    context.fire('visibilitychange');
+    context.document.hidden = false;
+    context.fire('visibilitychange');
+
+    assert.equal(media.paused, true);
+    assert.equal(media.plays, 1);
+});
+
+test('the playback reports are hooked once', () => {
+    let reports = 0;
+    const context = loadAdapter(TIZEN_10);
+    context.ApiClient = { reportPlaybackStart: () => reports++ };
+    context.fire('playing', {});
+    context.fire('playing', {});
+    context.ApiClient.reportPlaybackStart({ ItemId: 'a' });
+    assert.equal(reports, 1);
 });
 
 // --- Remote keys ---------------------------------------------------------------------------------

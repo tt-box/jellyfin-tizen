@@ -4,14 +4,15 @@
   "description": "Jellyfin for Samsung Smart TV (Tizen)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jellyfin/jellyfin-tizen.git"
+    "url": "git+https://github.com/tt-box/jellyfin-tizen.git"
   },
   "scripts": {
     "build": "node scripts/build.ts && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p scripts/tsconfig.json",
     "test": "tsc -p tsconfig.json && node --test \"test/*.test.ts\"",
-    "deploy": "node scripts/deploy.ts",
-    "postinstall": "npm run build",
+    "test:coverage": "tsc -p tsconfig.json && node --test --experimental-test-coverage --test-coverage-include=www/tizen.js --test-coverage-lines=85 \"test/*.test.ts\"",
+    "watch": "tsc -p tsconfig.json --watch",
+    "deploy": "tsc -p tsconfig.json && node --env-file-if-exists=.env scripts/deploy.ts",
     "version:set": "node scripts/set-version.ts"
   },
   "devDependencies": {

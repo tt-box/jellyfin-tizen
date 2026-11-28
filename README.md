@@ -34,9 +34,13 @@ The [Maintain](.github/workflows/maintain.yml) workflow runs every day:
 
 1. merges [jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen) ([sync-upstream.sh](.github/scripts/sync-upstream.sh)). Files this fork replaced or owns (`.github`, `README.md`, `config.xml`, `package*.json`, `gulpfile.babel.js`, `tizen.js`) keep the fork version and upstream changes to them are reported in an issue to be ported (`tizen.js` → `src/tizen.ts`). A conflict or a refused push opens an issue and never blocks the next steps;
 2. follows the latest Jellyfin Web release (`.jellyfin-web-version`);
-3. when the app changed (dependency-only updates do not count), sets the next version, builds the WGT signed with the Samsung certificate and creates a draft release.
+3. when the app changed (dependency-only updates do not count), sets the next version (after the latest published release);
+4. builds these commits from the `maintain/next` branch and only then fast-forwards master to them: an update that breaks the build never reaches master;
+5. for a new version, creates a draft release with the WGT signed with the Samsung certificate, its SHA-256, a build provenance attestation (`gh attestation verify Jellyfin.wgt -R tt-box/jellyfin-tizen`) and the changes since the latest published release.
 
-Dependabot updates npm packages and GitHub Actions weekly. The grouped npm minor/patch PR is merged automatically once the Build is green; major and GitHub Actions updates wait for a review.
+A failed run opens (or comments) a *Maintain failed* issue.
+
+Dependabot updates npm packages and GitHub Actions weekly, npm releases once they are 3 days old. The grouped npm minor/patch PR is merged automatically once the Build is green; major and GitHub Actions updates wait for a review.
 
 ### Signing secrets
 
@@ -50,6 +54,8 @@ Recent Samsung TVs (Tizen 7+) only install a WGT signed with a **Samsung certifi
 | `TIZEN_DISTRIBUTOR_PASSWORD` | distributor certificate password |
 
 Keep using the same author certificate: a WGT signed by another author cannot update the installed app. To add a TV, recreate the distributor certificate with all the DUIDs and update `TIZEN_DISTRIBUTOR_P12`. Pull request builds never get these secrets and are signed with a temporary certificate.
+
+> The signing job runs in the `signing` environment, which only master may use: define the four secrets in *Settings → Environments → signing* (rather than as repository secrets) so that a manual run on another branch cannot sign with them.
 
 > Optional `SYNC_TOKEN` secret (fine-grained token with *Contents* and *Workflows* write access): needed to push upstream merges that change `.github/workflows`, which the default `GITHUB_TOKEN` is not allowed to do.
 
@@ -87,19 +93,13 @@ _Also look [Wiki](https://github.com/jellyfin/jellyfin-tizen/wiki)._
 2. Install Certificate Manager using Tizen Studio Package Manager. See [Installing Required Extensions](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html#Installing-Required-Extensions).
 3. Setup Tizen certificate in Certificate Manager. See [Creating Certificates](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/creating-certificates.html).
    > If you have installation problems with the Tizen certificate, try creating a Samsung certificate. In this case, you will also need a Samsung account.
-4. Clone or download [Jellyfin Web repository](https://github.com/jellyfin/jellyfin-web).
-
-   > It is recommended that the web version match the server version.
-
+4. Clone or download Jellyfin Tizen (this) repository.
    ```sh
-   git clone -b release-10.10.z https://github.com/jellyfin/jellyfin-web.git
+   git clone https://github.com/tt-box/jellyfin-tizen.git
    ```
-   > Replace `release-10.10.z` with the name of the branch you want to build.
-
-   > You can also use `git checkout` to switch branches.
-5. Clone or download Jellyfin Tizen (this) repository.
+5. Clone [Jellyfin Web](https://github.com/jellyfin/jellyfin-web) at the version this app is built with (`.jellyfin-web-version`, kept up to date by the CI).
    ```sh
-   git clone https://github.com/jellyfin/jellyfin-tizen.git
+   git clone -b "$(cat jellyfin-tizen/.jellyfin-web-version)" https://github.com/jellyfin/jellyfin-web.git
    ```
 
 ### Build Jellyfin Web
@@ -124,22 +124,25 @@ If any changes are made to `jellyfin-web/`, the `jellyfin-web/dist/` directory w
 
 ```sh
 cd jellyfin-tizen
-JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit
+npm ci --no-audit
+JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build
 ```
 
 > You should get `jellyfin-tizen/www/` directory.
 
-> The `JELLYFIN_WEB_DIR` environment variable can be used to override the location of `jellyfin-web`.
+> The `JELLYFIN_WEB_DIR` environment variable gives the location of the Jellyfin Web `dist/` (default: `node_modules/jellyfin-web/dist`). It must be a Jellyfin Web build, not a built app: the build refuses an `index.html` that already has the Tizen tags.
 
-> Files the TV never loads (legacy subtitle worker, icon font fallbacks, service worker) are left out of `www/`.
+> `npm ci` alone is enough to run the tests of the adapter: it no longer builds `www/`.
 
-If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above (or `npm run build`).
+> Files the TV never loads (legacy subtitle worker, icon font fallbacks, service worker) are left out of `www/`. The build prints the size of `www/`, and fails if Jellyfin Web changed what it patches (main bundle script, PGS worker).
+
+If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above. `npm run watch` recompiles `src/tizen.ts` on each change.
 
 > The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) followed by TypeScript 7 (`tsc`), which compiles `src/tizen.ts` to `www/tizen.js`. Use `npm run typecheck` to check types without building.
 
 > `src/tizen.ts` is compiled to ES2022: it needs a TV with Tizen 7.0+ (2022 models and later).
 
-> `npm test` runs the tests (`node --test`): the build of `index.html`, the version script, the adapter (`www/tizen.js` with fake Tizen APIs) and, once `www/` is built, a check that Jellyfin Web still has the features and entry points the adapter relies on.
+> `npm test` runs the tests (`node --test`): the build of `index.html`, the version script, the adapter (`www/tizen.js` with fake Tizen APIs) and, once `www/` is built, a check that Jellyfin Web still has the features, entry points and player buttons the adapter relies on. `npm run test:coverage` also measures the coverage of the adapter (at least 85 % of its lines, checked by the CI).
 
 > Verbose logs of the adapter: run `localStorage.setItem('tizenDebug', 'true')` in the app inspector and restart the app.
 
@@ -161,7 +164,13 @@ tizen package -t wgt -o "$PWD" -- .buildResult
 
 ### Quick deploy
 
-With the TV in Developer Mode (its *Host PC IP* set to this computer) and `tizen`/`sdb` in the PATH (or `TIZEN_HOME` set to the Tizen Studio directory):
+With the TV in Developer Mode (its *Host PC IP* set to this computer) and `tizen`/`sdb` in the PATH (or `TIZEN_HOME` set to the Tizen Studio directory). `npm run deploy` compiles `src/tizen.ts` first, and reads a `.env` file when there is one (not committed), which also works in PowerShell:
+
+```sh
+# .env
+TV_IP=192.168.1.50
+TIZEN_HOME=C:\tizen-studio
+```
 
 ```sh
 TV_IP=192.168.1.50 npm run deploy                         # package www/ with the active certificate profile, install and launch
@@ -176,9 +185,9 @@ TV_IP=192.168.1.50 npm run deploy -- --debug                 # launch it with th
 1. Run emulator.
 2. Install package.
    ```sh
-   tizen install -n Jellyfin.wgt -t T-samsung-5.5-x86
+   tizen install -n Jellyfin.wgt -t T-samsung-7.0-x86
    ```
-   > Specify target with `-t` option. Use `sdb devices` to list them.
+   > Specify target with `-t` option. Use `sdb devices` to list them. The app needs Tizen 7.0 or later (`config.xml`).
 
 ### Deploy to TV
 
