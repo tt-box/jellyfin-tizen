@@ -17,9 +17,7 @@ jobs:
       github.event.workflow_run.actor.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     env:
-      # The default token cannot merge PRs that change .github/workflows (GitHub Actions updates):
-      # an optional SYNC_TOKEN (Contents, Pull requests and Workflows write) is used when set.
-      GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+      GH_TOKEN: ${{ github.token }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
     steps:
@@ -28,6 +26,12 @@ jobs:
           pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$HEAD_BRANCH" --author app/dependabot --state open \
                  --json number,headRefOid --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number")
           if [ -z "$pr" ]; then echo "No open Dependabot PR for $HEAD_SHA"; exit 0; fi
+          # Only the grouped npm minor/patch updates: majors and GitHub Actions updates
+          # (which change .github/workflows, not tested by the PR build) need a review
+          case "$HEAD_BRANCH" in
+            dependabot/npm_and_yarn/npm-minor-patch-*) ;;
+            *) echo "#$pr is not a grouped npm minor/patch update: review it by hand" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+          esac
           state=$(gh pr view "$pr" -R "$GITHUB_REPOSITORY" --json mergeable --jq .mergeable)
           if [ "$state" = "CONFLICTING" ]; then
             # Another Dependabot PR was merged first: let Dependabot rebase, the Build will run again

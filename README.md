@@ -26,13 +26,28 @@ The app version follows Jellyfin: `major.minor` is the Jellyfin Web version it i
 
 The [Maintain](.github/workflows/maintain.yml) workflow runs every day:
 
-1. merges [jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen) ([sync-upstream.sh](.github/scripts/sync-upstream.sh)). Files this fork replaced or owns (`.github`, `README.md`, `package*.json`, `gulpfile.babel.js`, `tizen.js`) keep the fork version and upstream changes to them are reported in an issue to be ported (`tizen.js` → `src/tizen.ts`). A conflict or a refused push opens an issue and never blocks the next steps;
+1. merges [jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen) ([sync-upstream.sh](.github/scripts/sync-upstream.sh)). Files this fork replaced or owns (`.github`, `README.md`, `config.xml`, `package*.json`, `gulpfile.babel.js`, `tizen.js`) keep the fork version and upstream changes to them are reported in an issue to be ported (`tizen.js` → `src/tizen.ts`). A conflict or a refused push opens an issue and never blocks the next steps;
 2. follows the latest Jellyfin Web release (`.jellyfin-web-version`);
-3. when something changed, sets the next version, builds the signed WGT and creates a draft release.
+3. when the app changed (dependency-only updates do not count), sets the next version, builds the WGT signed with the Samsung certificate and creates a draft release.
 
-Dependabot updates npm packages and GitHub Actions weekly; its PRs are merged automatically once the Build is green.
+Dependabot updates npm packages and GitHub Actions weekly. The grouped npm minor/patch PR is merged automatically once the Build is green; major and GitHub Actions updates wait for a review.
 
-> Optional `SYNC_TOKEN` secret (fine-grained token with *Contents*, *Pull requests* and *Workflows* write access): needed to push upstream merges or merge Dependabot PRs that change `.github/workflows`, which the default `GITHUB_TOKEN` is not allowed to do.
+### Signing secrets
+
+Recent Samsung TVs (Tizen 7+) only install a WGT signed with a **Samsung certificate** (author + distributor listing the TV DUIDs, created with Tizen Studio Certificate Manager and the Samsung Certificate Extension). The Build workflow signs with it when these secrets are set, and the Maintain workflow refuses to release without them:
+
+| Secret | Value |
+| --- | --- |
+| `TIZEN_AUTHOR_P12` | `base64 -w0 author.p12` |
+| `TIZEN_AUTHOR_PASSWORD` | author certificate password |
+| `TIZEN_DISTRIBUTOR_P12` | `base64 -w0 distributor.p12` |
+| `TIZEN_DISTRIBUTOR_PASSWORD` | distributor certificate password |
+
+Keep using the same author certificate: a WGT signed by another author cannot update the installed app. To add a TV, recreate the distributor certificate with all the DUIDs and update `TIZEN_DISTRIBUTOR_P12`. Pull request builds never get these secrets and are signed with a temporary certificate.
+
+> Optional `SYNC_TOKEN` secret (fine-grained token with *Contents* and *Workflows* write access): needed to push upstream merges that change `.github/workflows`, which the default `GITHUB_TOKEN` is not allowed to do.
+
+> Only connect the app to a Jellyfin server you trust: the server (and its plugins) runs code in the app, with the same Tizen privileges.
 
 ## Build Process
 _Also look [Wiki](https://github.com/jellyfin/jellyfin-tizen/wiki)._

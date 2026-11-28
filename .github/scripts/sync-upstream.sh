@@ -12,15 +12,17 @@ set -uo pipefail
 
 UPSTREAM_REPO=${UPSTREAM_REPO:-jellyfin/jellyfin-tizen}
 UPSTREAM_URL=${UPSTREAM_URL:-https://github.com/$UPSTREAM_REPO.git}
-OWNED=(.github README.md package.json package-lock.json gulpfile.babel.js tizen.js)
+OWNED=(.github README.md config.xml package.json package-lock.json gulpfile.babel.js tizen.js)
 
 summary() { echo "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"; }
 
-open_issue() { # <title> <body>
+open_issue() { # <title> <body>: one open issue per title, later events are added as comments
     local existing
-    existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$1\" in:title" --json number --jq '.[0].number // empty')
+    existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$1\" in:title" --json number,title \
+        --jq ".[] | select(.title == \"$1\") | .number" | head -1)
     if [ -n "$existing" ]; then
-        echo "Issue #$existing already open: $1"
+        gh issue comment "$existing" -R "$GITHUB_REPOSITORY" --body "$2" > /dev/null \
+            || echo "::warning::Could not comment issue #$existing"
     else
         gh issue create -R "$GITHUB_REPOSITORY" --title "$1" --body "$2" > /dev/null \
             || echo "::warning::Could not open issue: $1"
@@ -58,7 +60,7 @@ if [ -n "$conflicts" ]; then
     git merge --abort
     echo "::warning::Upstream merge conflict: $conflicts"
     summary "Upstream: conflict with $short, see issues"
-    open_issue "Upstream sync: merge conflict ($short)" "Merging [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) conflicts on:
+    open_issue "Upstream sync: merge conflict" "Merging [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) conflicts on:
 
 \`\`\`
 $conflicts
@@ -81,7 +83,7 @@ git commit -q --no-edit -m "Merge upstream $UPSTREAM_REPO $short"
 ported=$(git diff --name-only "$base" "$upstream" -- "${OWNED[@]}")
 if [ -n "$ported" ]; then
     diff=$(git diff "$base" "$upstream" -- "${OWNED[@]}" | head -c 50000)
-    open_issue "Upstream sync: changes to port ($short)" "Upstream [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) changed files that this fork replaced or owns. They were kept as they are in the fork: port what is relevant (\`tizen.js\` → \`src/tizen.ts\`, \`gulpfile.babel.js\` → \`scripts/build.ts\`).
+    open_issue "Upstream sync: changes to port" "Upstream [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) changed files that this fork replaced or owns. They were kept as they are in the fork: port what is relevant (\`tizen.js\` → \`src/tizen.ts\`, \`gulpfile.babel.js\` → \`scripts/build.ts\`, \`config.xml\` changes by hand).
 
 Files: $(echo $ported)
 
@@ -100,7 +102,7 @@ else
     git reset -q --hard "$before"
     echo "::warning::Push of the upstream merge refused"
     summary "Upstream: push of $short refused, see issues"
-    open_issue "Upstream sync: push refused ($short)" "The merge of [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) could not be pushed.
+    open_issue "Upstream sync: push refused" "The merge of [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) could not be pushed.
 
 If upstream changed \`.github/workflows\`, the default \`GITHUB_TOKEN\` is not allowed to push it: add a \`SYNC_TOKEN\` secret (fine-grained token with *Contents* and *Workflows* write access on this repository), or merge by hand."
 fi

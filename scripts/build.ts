@@ -19,7 +19,7 @@ const DISCARD_UNUSED_FONTS = !!process.env.DISCARD_UNUSED_FONTS;
 
 // script-src stays open: the server URL is only known at runtime and server plugins load their own scripts.
 // blob: is needed by the comics reader and the log download.
-const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob: gap: file: filesystem: ws: wss:; object-src 'none'; base-uri 'self';";
+const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob: file: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self' http: https:;";
 
 console.info('Using jellyfin-web from', WEB_DIR);
 

@@ -11,6 +11,10 @@ on:
         description: Commit to build
         type: string
         default: ''
+      require_samsung:
+        description: Fail instead of signing with a temporary certificate when the Samsung certificate secrets are missing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +23,8 @@ env:
   TIZEN_STUDIO_VER: 6.1
 
 jobs:
-  build:
+  # Builds www/ without any secret: npm runs third-party install scripts here
+  web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -63,9 +68,34 @@ jobs:
           echo "package.json: $pkg, config.xml: $xml"
           [ "$pkg" = "$xml" ] || { echo "::error::config.xml version ($xml) differs from package.json ($pkg). Run: npm run version:set -- $pkg"; exit 1; }
 
+      - name: Stage the app files
+        working-directory: jellyfin-tizen
+        run: |
+          # Tizen Studio 6.x web-cli cannot run 'tizen build-web' (missing Eclipse runtime):
+          # stage the app files ourselves, which is all build-web did.
+          mkdir ../app
+          cp -r config.xml icon.png index.html www ../app/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app
+          path: app
+          retention-days: 1
+
+  # Signs the app: no npm and no code from the repository runs here
+  package:
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: app
+          path: app
+
       - name: Install Tizen CLI
         run: |
-          sudo apt-get install -y expect
+          sudo apt-get update -q
+          sudo apt-get install -y -q expect
           curl -fsSL -o tizen.bin "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
           chmod +x tizen.bin
           ./tizen.bin --accept-license "$HOME/tizen-studio"
@@ -73,22 +103,34 @@ jobs:
           echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
 
       - name: Package WGT
-        working-directory: jellyfin-tizen
         env:
-          CERT_P12: ${{ secrets.TIZEN_CERT_P12 }}
-          CERT_PASSWORD: ${{ secrets.TIZEN_CERT_PASSWORD }}
+          # Samsung certificate (author + distributor with the TV DUIDs), never given to pull requests
+          AUTHOR_P12: ${{ github.event_name != 'pull_request' && secrets.TIZEN_AUTHOR_P12 || '' }}
+          AUTHOR_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TIZEN_AUTHOR_PASSWORD || '' }}
+          DIST_P12: ${{ github.event_name != 'pull_request' && secrets.TIZEN_DISTRIBUTOR_P12 || '' }}
+          DIST_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TIZEN_DISTRIBUTOR_PASSWORD || '' }}
+          REQUIRE_SAMSUNG: ${{ inputs.require_samsung || false }}
         run: |
-          if [ -n "$CERT_P12" ] && [ -n "$CERT_PASSWORD" ]; then
-            echo "$CERT_P12" | base64 -d > "$RUNNER_TEMP/author.p12"
+          if [ -n "$AUTHOR_P12" ] && [ -n "$AUTHOR_PASSWORD" ] && [ -n "$DIST_P12" ] && [ -n "$DIST_PASSWORD" ]; then
+            echo "Signing with the Samsung certificate"
+            echo "$AUTHOR_P12" | base64 -d > "$RUNNER_TEMP/author.p12"
+            echo "$DIST_P12" | base64 -d > "$RUNNER_TEMP/distributor.p12"
+            tizen security-profiles add -n Jellyfin -a "$RUNNER_TEMP/author.p12" -p "$AUTHOR_PASSWORD" \
+              -d "$RUNNER_TEMP/distributor.p12" -dp "$DIST_PASSWORD"
+          elif [ "$REQUIRE_SAMSUNG" = "true" ]; then
+            echo "::error::Samsung certificate secrets missing (TIZEN_AUTHOR_P12, TIZEN_AUTHOR_PASSWORD, TIZEN_DISTRIBUTOR_P12, TIZEN_DISTRIBUTOR_PASSWORD): a release signed otherwise cannot be installed on the TV."
+            exit 1
           else
-            echo "::warning::No TIZEN_CERT_P12 secret: temporary certificate, updates will need an uninstall first."
-            CERT_PASSWORD=$(openssl rand -hex 16)
-            echo "::add-mask::$CERT_PASSWORD"
-            tizen certificate -a Jellyfin -p "$CERT_PASSWORD" -n Jellyfin -f author
+            echo "::warning::No Samsung certificate: temporary Tizen certificate, this WGT cannot be installed on a recent Samsung TV."
+            AUTHOR_PASSWORD=$(openssl rand -hex 16)
+            echo "::add-mask::$AUTHOR_PASSWORD"
+            DIST_PASSWORD=tizenpkcs12passfordsigner
+            tizen certificate -a Jellyfin -p "$AUTHOR_PASSWORD" -n Jellyfin -f author
             cp "$HOME/tizen-studio-data/keystore/author/author.p12" "$RUNNER_TEMP/author.p12"
+            tizen security-profiles add -n Jellyfin -a "$RUNNER_TEMP/author.p12" -p "$AUTHOR_PASSWORD"
           fi
-          export CERT_PASSWORD
-          tizen security-profiles add -n Jellyfin -a "$RUNNER_TEMP/author.p12" -p "$CERT_PASSWORD"
+          export AUTHOR_PASSWORD DIST_PASSWORD
+
           # Without a keyring the CLI cannot read the .pwd files: store the passwords inline.
           python3 - <<'PY'
           import os, re
@@ -96,22 +138,24 @@ jobs:
           x = open(p).read()
           def fix(m):
               item = m.group(0)
-              pw = os.environ["CERT_PASSWORD"] if 'distributor="0"' in item else "tizenpkcs12passfordsigner"
+              if 'distributor="0"' in item:
+                  pw = os.environ["AUTHOR_PASSWORD"]
+              elif 'distributor="1"' in item:
+                  pw = os.environ["DIST_PASSWORD"]
+              else:
+                  return item
               return re.sub(r'password="[^"]*"', lambda _: f'password="{pw}"', item)
           x = re.sub(r'<profileitem [^>]*/>', fix, x)
           open(p, "w").write(x)
           PY
           tizen cli-config "profiles.path=$HOME/tizen-studio-data/profile/profiles.xml"
 
-          # Tizen Studio 6.x web-cli cannot run 'tizen build-web' (missing Eclipse runtime):
-          # stage the app files ourselves, which is all build-web did.
-          rm -rf .buildResult && mkdir .buildResult
-          cp -r config.xml icon.png index.html www .buildResult/
           cat > "$RUNNER_TEMP/package.exp" <<'EXP'
           set timeout 600
-          spawn tizen package -t wgt -s Jellyfin -o [pwd]/release -- .buildResult
+          spawn tizen package -t wgt -s Jellyfin -o [pwd]/release -- app
           expect {
-            "Author password:" { send -- "$env(CERT_PASSWORD)\r"; exp_continue }
+            "Author password:" { send -- "$env(AUTHOR_PASSWORD)\r"; exp_continue }
+            "Distributor1 password:" { send -- "$env(DIST_PASSWORD)\r"; exp_continue }
             "Yes: (Y), No: (N) ?" { send -- "N\r"; exp_continue }
             eof
           }
@@ -119,8 +163,11 @@ jobs:
           exit $value
           EXP
           expect -f "$RUNNER_TEMP/package.exp"
-          rm -f "$RUNNER_TEMP/author.p12"
           ls -l release/Jellyfin.wgt
+
+      - name: Remove the certificates
+        if: always()
+        run: rm -f "$RUNNER_TEMP/author.p12" "$RUNNER_TEMP/distributor.p12" "$HOME/tizen-studio-data/profile/profiles.xml"
 
       - name: Tizen CLI log
         if: failure()
@@ -129,5 +176,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: Jellyfin-wgt
-          path: jellyfin-tizen/release/Jellyfin.wgt
+          path: release/Jellyfin.wgt
           retention-days: 14

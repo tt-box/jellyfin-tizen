@@ -70,7 +70,8 @@ jobs:
           last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
           release=false
           if [ "$FORCE" = "true" ] || [ -z "$last" ] \
-             || ! git diff --quiet "$last" HEAD -- . ':(exclude).github' ':(exclude)README.md'; then
+             || ! git diff --quiet "$last" HEAD -- . ':(exclude).github' ':(exclude)README.md' \
+                  ':(exclude)package.json' ':(exclude)package-lock.json'; then
             release=true
           fi
           # Version = Jellyfin Web major.minor + a patch counting this app's releases for it
@@ -104,6 +105,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       ref: ${{ needs.update.outputs.sha }}
+      require_samsung: true
     secrets: inherit
 
   release:
@@ -125,10 +127,26 @@ jobs:
         run: |
           tag="v$VERSION"
           upstream=$(gh api repos/jellyfin/jellyfin-tizen/commits/master --jq .sha)
-          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" > /dev/null
-          for old in $(gh release list -R "$GITHUB_REPOSITORY" --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName'); do
-            gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes
+
+          # Idempotent: reuse the tag when a previous run created it on the same commit
+          current=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$tag" --jq .object.sha 2>/dev/null || true)
+          if [ -z "$current" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" > /dev/null
+          elif [ "$current" != "$SHA" ]; then
+            echo "::error::Tag $tag already exists on $current, not on $SHA"
+            exit 1
+          fi
+
+          # Replace the previous draft releases of this workflow (v* tags) and their tags
+          for old in $(gh release list -R "$GITHUB_REPOSITORY" --json tagName,isDraft \
+              --jq ".[] | select(.isDraft and (.tagName | startswith(\"v\")) and .tagName != \"$tag\") | .tagName"); do
+            gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
           done
-          gh release create "$tag" Jellyfin.wgt -R "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "Jellyfin $VERSION" \
-            --notes "Jellyfin Web [$WEB](https://github.com/jellyfin/jellyfin-web/releases/tag/$WEB), jellyfin-tizen upstream ${upstream:0:7}."
+
+          notes="Jellyfin Web [$WEB](https://github.com/jellyfin/jellyfin-web/releases/tag/$WEB), jellyfin-tizen upstream ${upstream:0:7}."
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$tag" Jellyfin.wgt -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" Jellyfin.wgt -R "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "Jellyfin $VERSION" --notes "$notes"
+          fi
