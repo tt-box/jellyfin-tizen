@@ -132,6 +132,15 @@ interface NativeShell {
     hideMediaSession(): void;
 }
 
+/** The jellyfin-apiclient instance of jellyfin-web (window.ApiClient) */
+interface JellyfinApiClient {
+    deviceId(): string;
+    getSessions(query: Record<string, string>): Promise<{ Id: string }[]>;
+    getUrl(name: string, params?: Record<string, string | number>): string;
+    ajax(request: { type: string; url: string }): Promise<unknown>;
+}
+
 interface Window {
     NativeShell: NativeShell;
+    ApiClient?: JellyfinApiClient;
 }

@@ -589,44 +589,70 @@
         }, true);
     }
 
-    // Only resume by itself after a short background: after a long one (or a standby) the server
-    // may have dropped the stream and the network may not be back yet, so the user presses Play
-    const RESUME_MAX_BACKGROUND = 60000;
     // Tizen pauses the media itself just before the app is hidden, and plays it again just before
     // it is visible: a pause this close to the hide was not the user's
     const PLATFORM_PAUSE_WINDOW = 1500;
-    // How long after coming back a resume by Tizen is undone
-    const PLATFORM_RESUME_WINDOW = 3000;
+    // The server stops a remux/transcode after a minute without news from the player, and later
+    // ends the session
+    const SERVER_STREAM_TIMEOUT = 60000;
+    // Further than this from the position saved at the hide, the playback did not resume where it was
+    const RESTART_TOLERANCE = 5;
+    // HLS stream remuxed or transcoded by the server
+    const SERVER_STREAM = /\/videos\/[^/]+\/master\.m3u8/i;
+
+    // Index of the last subtitle stream the player loaded for an item (not in the stream URL when the
+    // subtitles are rendered by the TV)
+    function getLastSubtitleIndex(itemId: string): string | undefined {
+        if (typeof performance === 'undefined') return undefined;
+
+        let index: string | undefined;
+        for (const entry of performance.getEntriesByType('resource')) {
+            const name = entry.name.replace(/-/g, '').toLowerCase();
+            const match = /\/subtitles\/(\d+)\//.exec(name);
+            if (match && name.includes(itemId.toLowerCase())) index = match[1];
+        }
+        return index;
+    }
+
+    // Plays the item again from a position, with the same media source and streams, through the
+    // remote control API of the server (what "Resume" does)
+    async function restartServerStream(media: HTMLMediaElement, position: number): Promise<void> {
+        const api = window.ApiClient;
+        const url = new URL(media.currentSrc);
+        const itemId = /\/videos\/([^/]+)\/master\.m3u8/i.exec(url.pathname)?.[1]?.replace(/-/g, '');
+        if (!api || !itemId) throw new Error('No ApiClient or item');
+
+        const query: Record<string, string | number> = {
+            playCommand: 'PlayNow',
+            itemIds: itemId,
+            startPositionTicks: Math.round(position * 1e7)
+        };
+
+        for (const [param, name] of [['MediaSourceId', 'mediaSourceId'], ['AudioStreamIndex', 'audioStreamIndex'], ['SubtitleStreamIndex', 'subtitleStreamIndex']]) {
+            const value = url.searchParams.get(param);
+            if (value !== null) query[name] = value;
+        }
+        query.subtitleStreamIndex ??= getLastSubtitleIndex(itemId) ?? -1;
+
+        const [session] = await api.getSessions({ deviceId: api.deviceId() });
+        if (!session) throw new Error('No session for this device');
+
+        console.log(`Restarting the playback at ${Math.round(position)} s`);
+        await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) });
+    }
 
     let hiddenAt = 0;
-    let keepPausedUntil = 0;
     const lastPause = new WeakMap<HTMLMediaElement, number>();
 
     document.addEventListener('pause', (e) => {
         if (e.target instanceof HTMLMediaElement) lastPause.set(e.target, Date.now());
     }, true);
 
-    // Further back than this from the position saved at the hide, the stream restarted from the beginning
-    const RESTART_TOLERANCE = 5;
-
-    document.addEventListener('playing', (e) => {
-        const media = e.target;
-        if (!(media instanceof HTMLMediaElement)) return;
-
-        if (media.dataset.tizenKeepPaused && Date.now() < keepPausedUntil) {
-            media.pause();
-            return;
+    function resumeMedia(media: HTMLMediaElement): void {
+        if (media.paused) {
+            media.play().catch((error: unknown) => console.warn('Cannot resume the playback', error));
         }
-
-        // After a long background the server ends the session and the stream (remux, transcode) may
-        // be loaded again from the beginning: go back to where the user left
-        const position = Number(media.dataset.tizenRestore);
-        delete media.dataset.tizenRestore;
-        if (position > 0 && media.currentTime + RESTART_TOLERANCE < position) {
-            console.log(`Restoring the playback position ${Math.round(position)} s`);
-            media.currentTime = position;
-        }
-    }, true);
+    }
 
     // Pause the media while the app is in the background (Home, multitasking), resume it after
     document.addEventListener('visibilitychange', () => {
@@ -638,7 +664,6 @@
 
             for (const media of medias) {
                 const pausedByTizen = media.paused && now - (lastPause.get(media) ?? 0) < PLATFORM_PAUSE_WINDOW;
-                delete media.dataset.tizenKeepPaused;
 
                 if (!media.paused || pausedByTizen) {
                     media.dataset.tizenResume = '1';
@@ -649,25 +674,29 @@
             return;
         }
 
-        const resume = now - hiddenAt < RESUME_MAX_BACKGROUND && navigator.onLine;
-        keepPausedUntil = resume ? 0 : now + PLATFORM_RESUME_WINDOW;
+        const longBackground = now - hiddenAt >= SERVER_STREAM_TIMEOUT;
 
         for (const media of medias) {
             if (!media.dataset.tizenResume) continue;
-            const position = media.dataset.tizenPosition;
+            const position = Number(media.dataset.tizenPosition);
             delete media.dataset.tizenResume;
             delete media.dataset.tizenPosition;
 
-            if (resume) {
-                if (media.paused) {
-                    media.play().catch((error: unknown) => console.warn('Cannot resume the playback', error));
-                }
-            } else {
-                // Tizen may already have resumed it, or do it in a moment
-                media.dataset.tizenKeepPaused = '1';
-                if (position) media.dataset.tizenRestore = position;
-                if (!media.paused) media.pause();
+            if (longBackground && position > 0 && SERVER_STREAM.test(media.currentSrc)) {
+                // The server stopped the stream: Tizen reloads it from its beginning while the clock
+                // keeps the old position, so only a new playback at that position plays the right part
+                media.pause();
+                restartServerStream(media, position).catch((error: unknown) => {
+                    console.warn('Cannot restart the playback', error);
+                    resumeMedia(media);
+                });
+                continue;
             }
+
+            if (position > 0 && Math.abs(media.currentTime - position) > RESTART_TOLERANCE) {
+                media.currentTime = position;
+            }
+            resumeMedia(media);
         }
     });
 

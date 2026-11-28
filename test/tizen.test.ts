@@ -20,6 +20,7 @@ function loadAdapter(userAgent: string, page: { medias?: Json[] } = {}): Json {
     class FakeMedia {
         paused = false;
         currentTime = 0;
+        currentSrc = '';
         dataset: Record<string, string> = {};
         plays = 0;
         pause(): void { this.paused = true; listeners.pause?.forEach((listener) => listener({ target: this })); }
@@ -135,41 +136,49 @@ test('older TVs keep Windows Media', () => {
 });
 
 // Tizen pauses the video itself just before hiding the app, and plays it again just before showing it
-function background(awayMs: number): Json {
+function background(awayMs: number, currentSrc = ''): { context: Json; media: Json; requests: string[] } {
+    const requests: string[] = [];
     const page: { medias: Json[] } = { medias: [{}] };
     const context = loadAdapter(TIZEN_10, page);
+    context.ApiClient = {
+        deviceId: () => 'dev',
+        getSessions: async () => [{ Id: 'session1' }],
+        getUrl: (name: string, params: Json) => name + '?' + new URLSearchParams(params).toString(),
+        ajax: async (request: Json) => { requests.push(request.url); }
+    };
     const media = page.medias[0];
-    media.currentTime = 593;
+    media.currentSrc = currentSrc;
+    media.currentTime = 1538;
 
     media.pause(); // by Tizen
     context.document.hidden = true;
     context.fire('visibilitychange');
 
     context.clock.offset = awayMs;
-    media.paused = false; // Tizen resumes it
-    context.fire('playing', { target: media });
     context.document.hidden = false;
     context.fire('visibilitychange');
-    context.fire('playing', { target: media }); // or a moment later
-    return media;
+    context.clock.offset = 0;
+    return { context, media, requests };
 }
 
+const SERVER_STREAM = 'http://thor/jellyfin/videos/2472f7a8-b823-33bb-09cd-bb4867b36f86/master.m3u8?MediaSourceId=abc&AudioStreamIndex=1';
+
 test('the playback resumes after a short background', () => {
-    assert.equal(background(10_000).paused, false);
+    const { media, requests } = background(10_000, SERVER_STREAM);
+    assert.equal(media.paused, false);
+    assert.deepEqual(requests, []);
 });
 
-test('the playback stays paused after a long background, even when Tizen resumes it', () => {
-    assert.equal(background(120_000).paused, true);
+test('a direct play resumes at its position after a long background', () => {
+    const { media } = background(600_000);
+    assert.equal(media.paused, false);
+    assert.equal(media.currentTime, 1538);
 });
 
-test('after a long background, a stream loaded again from the start goes back to the saved position', () => {
-    const media = background(600_000);
-    media.currentTime = 0; // the server ended the session: the stream restarts from the beginning
-    media.dataset.tizenKeepPaused = ''; // the user presses Play later
-    media.play();
-    assert.equal(media.currentTime, 593);
+test('a server stream is played again from its position after a long background', async () => {
+    const { media, requests } = background(600_000, SERVER_STREAM);
+    await new Promise((resolve) => setTimeout(resolve, 10));
 
-    media.currentTime = 10; // then the user seeks back: left alone
-    media.play();
-    assert.equal(media.currentTime, 10);
+    assert.equal(media.paused, true);
+    assert.deepEqual(requests, ['Sessions/session1/Playing?playCommand=PlayNow&itemIds=2472f7a8b82333bb09cdbb4867b36f86&startPositionTicks=15380000000&mediaSourceId=abc&audioStreamIndex=1&subtitleStreamIndex=-1']);
 });
