@@ -17,7 +17,9 @@ const WEB_DIR = path.resolve(process.env.JELLYFIN_WEB_DIR || 'node_modules/jelly
 const OUT_DIR = path.resolve('www');
 const DISCARD_UNUSED_FONTS = !!process.env.DISCARD_UNUSED_FONTS;
 
-const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: gap: file: filesystem: ws: wss:;";
+// script-src stays open: the server URL is only known at runtime and server plugins load their own scripts.
+// blob: is needed by the comics reader and the log download.
+const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blob: gap: file: filesystem: ws: wss:; object-src 'none'; base-uri 'self';";
 
 console.info('Using jellyfin-web from', WEB_DIR);
 
@@ -72,7 +74,16 @@ async function modifyIndex(): Promise<void> {
     const meta = document.createElement('meta');
     meta.setAttribute('http-equiv', 'Content-Security-Policy');
     meta.setAttribute('content', CSP);
-    document.head.appendChild(meta);
+    // as early as possible, so that it applies to every script of the page
+    const charset = document.head.querySelector('meta[charset]');
+    if (charset) {
+        charset.after(meta);
+    } else {
+        document.head.prepend(meta);
+    }
+
+    // Service workers are not registered in the app (appMode): drop the script injected by webpack
+    document.querySelector('script[src^="serviceworker"]')?.remove();
 
     // Search for injected main.bundle
     let apploader = document.querySelector('script[src^=main]');

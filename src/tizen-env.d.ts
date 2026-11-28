@@ -10,12 +10,24 @@ interface TizenDisplayInfo {
     brightness: number;
 }
 
+interface TizenApplicationControl {
+    operation: string;
+    uri: string | null;
+}
+
 declare const tizen: {
+    ApplicationControl: new (operation: string, uri?: string | null, mime?: string | null) => TizenApplicationControl;
     application: {
         getCurrentApplication(): {
             appInfo: { version: string };
             exit(): void;
         };
+        launchAppControl(
+            appControl: TizenApplicationControl,
+            id?: string | null,
+            onSuccess?: () => void,
+            onError?: (error: Error) => void
+        ): void;
     };
     systeminfo: {
         getPropertyValue(property: 'DISPLAY', onSuccess: (result: TizenDisplayInfo) => void, onError?: (error: Error) => void): void;
@@ -23,15 +35,20 @@ declare const tizen: {
     tvinputdevice: {
         registerKey(keyName: string): void;
         unregisterKey(keyName: string): void;
+        registerKeyBatch?(keyNames: string[], onSuccess?: () => void, onError?: (error: Error) => void): void;
     };
 };
 
 declare const webapis: {
-    productinfo: {
+    productinfo?: {
         is8KPanelSupported?: () => boolean;
         isUdPanelSupported?: () => boolean;
     };
-};
+    appcommon?: {
+        AppCommonScreenSaverState: { SCREEN_SAVER_OFF: number; SCREEN_SAVER_ON: number };
+        setScreenSaver(state: number, onSuccess?: () => void, onError?: (error: Error) => void): void;
+    };
+} | undefined;
 
 interface Window {
     NativeShell: unknown;
