@@ -606,10 +606,25 @@
         if (e.target instanceof HTMLMediaElement) lastPause.set(e.target, Date.now());
     }, true);
 
+    // Further back than this from the position saved at the hide, the stream restarted from the beginning
+    const RESTART_TOLERANCE = 5;
+
     document.addEventListener('playing', (e) => {
         const media = e.target;
-        if (media instanceof HTMLMediaElement && media.dataset.tizenKeepPaused && Date.now() < keepPausedUntil) {
+        if (!(media instanceof HTMLMediaElement)) return;
+
+        if (media.dataset.tizenKeepPaused && Date.now() < keepPausedUntil) {
             media.pause();
+            return;
+        }
+
+        // After a long background the server ends the session and the stream (remux, transcode) may
+        // be loaded again from the beginning: go back to where the user left
+        const position = Number(media.dataset.tizenRestore);
+        delete media.dataset.tizenRestore;
+        if (position > 0 && media.currentTime + RESTART_TOLERANCE < position) {
+            console.log(`Restoring the playback position ${Math.round(position)} s`);
+            media.currentTime = position;
         }
     }, true);
 
@@ -627,6 +642,7 @@
 
                 if (!media.paused || pausedByTizen) {
                     media.dataset.tizenResume = '1';
+                    media.dataset.tizenPosition = String(media.currentTime);
                     if (!media.paused) media.pause();
                 }
             }
@@ -638,7 +654,9 @@
 
         for (const media of medias) {
             if (!media.dataset.tizenResume) continue;
+            const position = media.dataset.tizenPosition;
             delete media.dataset.tizenResume;
+            delete media.dataset.tizenPosition;
 
             if (resume) {
                 if (media.paused) {
@@ -647,6 +665,7 @@
             } else {
                 // Tizen may already have resumed it, or do it in a moment
                 media.dataset.tizenKeepPaused = '1';
+                if (position) media.dataset.tizenRestore = position;
                 if (!media.paused) media.pause();
             }
         }

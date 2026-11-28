@@ -19,6 +19,7 @@ function loadAdapter(userAgent: string, page: { medias?: Json[] } = {}): Json {
     class Fake {}
     class FakeMedia {
         paused = false;
+        currentTime = 0;
         dataset: Record<string, string> = {};
         plays = 0;
         pause(): void { this.paused = true; listeners.pause?.forEach((listener) => listener({ target: this })); }
@@ -138,6 +139,7 @@ function background(awayMs: number): Json {
     const page: { medias: Json[] } = { medias: [{}] };
     const context = loadAdapter(TIZEN_10, page);
     const media = page.medias[0];
+    media.currentTime = 593;
 
     media.pause(); // by Tizen
     context.document.hidden = true;
@@ -158,4 +160,16 @@ test('the playback resumes after a short background', () => {
 
 test('the playback stays paused after a long background, even when Tizen resumes it', () => {
     assert.equal(background(120_000).paused, true);
+});
+
+test('after a long background, a stream loaded again from the start goes back to the saved position', () => {
+    const media = background(600_000);
+    media.currentTime = 0; // the server ended the session: the stream restarts from the beginning
+    media.dataset.tizenKeepPaused = ''; // the user presses Play later
+    media.play();
+    assert.equal(media.currentTime, 593);
+
+    media.currentTime = 10; // then the user seeks back: left alone
+    media.play();
+    assert.equal(media.currentTime, 10);
 });
