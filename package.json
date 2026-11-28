@@ -1,6 +1,6 @@
 {
   "name": "jellyfin-tizen",
-  "version": "12.4.2",
+  "version": "12.4.0",
   "description": "Jellyfin for Samsung Smart TV (Tizen)",
   "repository": {
     "type": "git",
