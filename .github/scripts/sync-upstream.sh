@@ -82,10 +82,11 @@ git commit -q --no-edit -m "Merge upstream $UPSTREAM_REPO $short"
 # Report upstream changes to fork-owned files, to be ported by hand
 ported=$(git diff --name-only "$base" "$upstream" -- "${OWNED[@]}")
 if [ -n "$ported" ]; then
+    files=$(tr '\n' ' ' <<< "$ported")
     diff=$(git diff "$base" "$upstream" -- "${OWNED[@]}" | head -c 50000)
     open_issue "Upstream sync: changes to port" "Upstream [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) changed files that this fork replaced or owns. They were kept as they are in the fork: port what is relevant (\`tizen.js\` → \`src/tizen.ts\`, \`gulpfile.babel.js\` → \`scripts/build.ts\`, \`config.xml\` changes by hand).
 
-Files: $(echo $ported)
+Files: $files
 
 <details><summary>Upstream diff</summary>
 
