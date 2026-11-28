@@ -83,10 +83,16 @@ jobs:
           # (v12.4 -> 12.4.0, 12.4.1, ...; v12.5 -> 12.5.0)
           majmin=$(echo "${web#v}" | cut -d. -f1-2)
           [[ "$majmin" == *.* ]] || majmin="$majmin.0"
-          # Published releases only: a replaced draft keeps no version number
+          # After the latest published release; the current version is kept while it is not published
+          # (a replaced draft keeps its number), and never goes down
           patch=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 --json tagName --jq '.[].tagName' \
             | sed -n "s/^v${majmin//./[.]}[.]\([0-9][0-9]*\)$/\1/p" | sort -n | tail -1)
-          version="$majmin.$(( ${patch:--1} + 1 ))"
+          next=$(( ${patch:--1} + 1 ))
+          current=$(node -p "require('./package.json').version")
+          if [[ "$current" == "$majmin".* ]] && [ "${current##*.}" -gt "$next" ]; then
+            next=${current##*.}
+          fi
+          version="$majmin.$next"
           if [ "$release" = "true" ]; then
             npm run --silent version:set -- "$version"
             git diff --quiet || git commit -qam "Release $version"
@@ -172,17 +178,22 @@ jobs:
         run: |
           tag="v$VERSION"
           upstream=$(gh api repos/jellyfin/jellyfin-tizen/commits/master --jq .sha)
+          tag_sha() { # commit of a tag, empty when there is none
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$1" > /dev/null 2>&1; then
+              gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$1" --jq .object.sha
+            fi
+          }
 
           # Replace the previous draft releases of this workflow (v* tags) and their tags, but the one
           # of this very build (a re-run)
           for old in $(gh release list -R "$GITHUB_REPOSITORY" --json tagName,isDraft \
               --jq '.[] | select(.isDraft and (.tagName | startswith("v"))) | .tagName'); do
-            old_sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$old" --jq .object.sha 2>/dev/null || true)
+            old_sha=$(tag_sha "$old")
             if [ "$old" = "$tag" ] && [ "$old_sha" = "$SHA" ]; then continue; fi
             gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
           done
 
-          current=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$tag" --jq .object.sha 2>/dev/null || true)
+          current=$(tag_sha "$tag")
           if [ -z "$current" ]; then
             gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" > /dev/null
           elif [ "$current" != "$SHA" ]; then
@@ -217,10 +228,12 @@ jobs:
         run: |
           title="Maintain failed"
           body="Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed. A build failure leaves master as it was (the changes stay on \`maintain/next\`)."
+          echo "::error::$body"
+          # Issues may be disabled on the repository: the annotation above stays
           existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
-            --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+            --jq ".[] | select(.title == \"$title\") | .number" 2> /dev/null | head -1 || true)
           if [ -n "$existing" ]; then
-            gh issue comment "$existing" -R "$GITHUB_REPOSITORY" --body "$body"
+            gh issue comment "$existing" -R "$GITHUB_REPOSITORY" --body "$body" || true
           else
-            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body" || true
           fi
