@@ -35,6 +35,9 @@ function loadAdapter(userAgent: string, page: { medias?: Json[] } = {}): Json {
         document: {
             hidden: false,
             addEventListener: (type: string, listener: (event: Json) => void) => (listeners[type] ??= []).push(listener),
+            removeEventListener: (type: string, listener: (event: Json) => void) => {
+                listeners[type] = (listeners[type] ?? []).filter((registered) => registered !== listener);
+            },
             querySelector: () => null,
             querySelectorAll: (selector: string) => (selector === 'video, audio' ? page.medias ?? [] : []),
             createElement: () => ({ canPlayType: () => '' })
@@ -136,19 +139,27 @@ test('older TVs keep Windows Media', () => {
 });
 
 // Tizen pauses the video itself just before hiding the app, and plays it again just before showing it
-function background(awayMs: number, currentSrc = ''): { context: Json; media: Json; requests: string[] } {
+function background(awayMs: number, currentSrc = '', sessions: Json[][] = [[{ Id: 'session1' }]]): { context: Json; media: Json; requests: string[] } {
     const requests: string[] = [];
     const page: { medias: Json[] } = { medias: [{}] };
     const context = loadAdapter(TIZEN_10, page);
+    const media = page.medias[0];
     context.ApiClient = {
         deviceId: () => 'dev',
-        getSessions: async () => [{ Id: 'session1' }],
+        getSessions: async () => sessions.shift() ?? [{ Id: 'session1' }],
         getUrl: (name: string, params: Json) => name + '?' + new URLSearchParams(params).toString(),
-        ajax: async (request: Json) => { requests.push(request.url); }
+        ajax: async (request: Json) => {
+            requests.push(request.url);
+            context.fire('loadstart', { target: media }); // the app plays the item again
+        },
+        reportPlaybackProgress: () => undefined
     };
-    const media = page.medias[0];
     media.currentSrc = currentSrc;
     media.currentTime = 1538;
+    media.duration = 6000;
+
+    context.fire('playing', { target: media }); // jellyfin-web playback: the adapter hooks the reports
+    context.ApiClient.reportPlaybackProgress({ ItemId: '2472f7a8b82333bb09cdbb4867b36f86', MediaSourceId: 'abc', AudioStreamIndex: 1, SubtitleStreamIndex: 5 });
 
     media.pause(); // by Tizen
     context.document.hidden = true;
@@ -162,6 +173,7 @@ function background(awayMs: number, currentSrc = ''): { context: Json; media: Js
 }
 
 const SERVER_STREAM = 'http://thor/jellyfin/videos/2472f7a8-b823-33bb-09cd-bb4867b36f86/master.m3u8?MediaSourceId=abc&AudioStreamIndex=1';
+const RESTART = 'Sessions/session1/Playing?playCommand=PlayNow&itemIds=2472f7a8b82333bb09cdbb4867b36f86&startPositionTicks=15380000000&mediaSourceId=abc&audioStreamIndex=1&subtitleStreamIndex=5';
 
 test('the playback resumes after a short background', () => {
     const { media, requests } = background(10_000, SERVER_STREAM);
@@ -175,10 +187,17 @@ test('a direct play resumes at its position after a long background', () => {
     assert.equal(media.currentTime, 1538);
 });
 
-test('a server stream is played again from its position after a long background', async () => {
+test('a server stream is played again from its position, with its streams, after a long background', async () => {
     const { media, requests } = background(600_000, SERVER_STREAM);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
     assert.equal(media.paused, true);
-    assert.deepEqual(requests, ['Sessions/session1/Playing?playCommand=PlayNow&itemIds=2472f7a8b82333bb09cdbb4867b36f86&startPositionTicks=15380000000&mediaSourceId=abc&audioStreamIndex=1&subtitleStreamIndex=-1']);
+    assert.deepEqual(requests, [RESTART]);
+});
+
+test('the restart waits for the server session to come back', { timeout: 10_000 }, async () => {
+    const { requests } = background(600_000, SERVER_STREAM, [[]]);
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+
+    assert.deepEqual(requests, [RESTART]);
 });

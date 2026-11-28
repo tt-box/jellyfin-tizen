@@ -600,45 +600,105 @@
     // HLS stream remuxed or transcoded by the server
     const SERVER_STREAM = /\/videos\/[^/]+\/master\.m3u8/i;
 
-    // Index of the last subtitle stream the player loaded for an item (not in the stream URL when the
-    // subtitles are rendered by the TV)
-    function getLastSubtitleIndex(itemId: string): string | undefined {
-        if (typeof performance === 'undefined') return undefined;
-
-        let index: string | undefined;
-        for (const entry of performance.getEntriesByType('resource')) {
-            const name = entry.name.replace(/-/g, '').toLowerCase();
-            const match = /\/subtitles\/(\d+)\//.exec(name);
-            if (match && name.includes(itemId.toLowerCase())) index = match[1];
-        }
-        return index;
+    // Streams of the current playback, as jellyfin-web reports them to the server (the subtitle index
+    // is not in the stream URL when the TV renders the subtitles)
+    interface StreamState {
+        MediaSourceId?: string;
+        AudioStreamIndex?: number | null;
+        SubtitleStreamIndex?: number | null;
     }
+
+    const streamStates = new Map<string, StreamState>();
+    const normalizeId = (id: string): string => id.replace(/-/g, '').toLowerCase();
+
+    function trackPlaybackReports(): void {
+        const api = window.ApiClient as (JellyfinApiClient & Record<string, unknown>) | undefined;
+        if (!api || api.tizenTracked) return;
+        api.tizenTracked = true;
+
+        for (const method of ['reportPlaybackStart', 'reportPlaybackProgress']) {
+            const report = api[method];
+            if (typeof report !== 'function') continue;
+
+            api[method] = function (this: unknown, info?: StreamState & { ItemId?: string }, ...rest: unknown[]): unknown {
+                if (info?.ItemId) {
+                    streamStates.set(normalizeId(info.ItemId), {
+                        MediaSourceId: info.MediaSourceId,
+                        AudioStreamIndex: info.AudioStreamIndex,
+                        SubtitleStreamIndex: info.SubtitleStreamIndex
+                    });
+                }
+                return report.call(this, info, ...rest);
+            };
+        }
+    }
+
+    const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+    // Resolves true when the player loads a new source within the delay
+    function waitForNewSource(ms: number): Promise<boolean> {
+        return new Promise((resolve) => {
+            const done = (loaded: boolean): void => {
+                clearTimeout(timer);
+                document.removeEventListener('loadstart', onLoad, true);
+                resolve(loaded);
+            };
+            const onLoad = (): void => done(true);
+            const timer = setTimeout(() => done(false), ms);
+            document.addEventListener('loadstart', onLoad, true);
+        });
+    }
+
+    // Back from standby, the network and the jellyfin-web websocket (the server only creates the
+    // session again then) take a few seconds
+    const RESTART_ATTEMPTS = 8;
+    const RESTART_RETRY_DELAY = 2500;
+    const RESTART_CHECK_DELAY = 8000;
 
     // Plays the item again from a position, with the same media source and streams, through the
     // remote control API of the server (what "Resume" does)
     async function restartServerStream(media: HTMLMediaElement, position: number): Promise<void> {
-        const api = window.ApiClient;
         const url = new URL(media.currentSrc);
-        const itemId = /\/videos\/([^/]+)\/master\.m3u8/i.exec(url.pathname)?.[1]?.replace(/-/g, '');
-        if (!api || !itemId) throw new Error('No ApiClient or item');
+        const itemId = /\/videos\/([^/]+)\/master\.m3u8/i.exec(url.pathname)?.[1];
+        if (!itemId) throw new Error('No item in the stream URL');
 
-        const query: Record<string, string | number> = {
-            playCommand: 'PlayNow',
-            itemIds: itemId,
-            startPositionTicks: Math.round(position * 1e7)
-        };
+        const state = streamStates.get(normalizeId(itemId)) ?? {};
+        const query: Record<string, string | number> = { playCommand: 'PlayNow', itemIds: normalizeId(itemId) };
 
-        for (const [param, name] of [['MediaSourceId', 'mediaSourceId'], ['AudioStreamIndex', 'audioStreamIndex'], ['SubtitleStreamIndex', 'subtitleStreamIndex']]) {
-            const value = url.searchParams.get(param);
-            if (value !== null) query[name] = value;
+        // Live TV: a new tune of the channel, its media source is gone
+        const live = url.searchParams.has('LiveStreamId') || !Number.isFinite(media.duration);
+        if (!live) {
+            query.startPositionTicks = Math.round(position * 1e7);
+            const mediaSourceId = state.MediaSourceId ?? url.searchParams.get('MediaSourceId');
+            if (mediaSourceId) query.mediaSourceId = mediaSourceId;
         }
-        query.subtitleStreamIndex ??= getLastSubtitleIndex(itemId) ?? -1;
 
-        const [session] = await api.getSessions({ deviceId: api.deviceId() });
-        if (!session) throw new Error('No session for this device');
+        const audio = state.AudioStreamIndex ?? url.searchParams.get('AudioStreamIndex');
+        if (audio !== null && audio !== undefined) query.audioStreamIndex = audio;
+        query.subtitleStreamIndex = state.SubtitleStreamIndex ?? url.searchParams.get('SubtitleStreamIndex') ?? -1;
 
-        console.log(`Restarting the playback at ${Math.round(position)} s`);
-        await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) });
+        for (let attempt = 1; attempt <= RESTART_ATTEMPTS; attempt++) {
+            try {
+                const api = window.ApiClient;
+                if (!api) throw new Error('No ApiClient');
+                if (!navigator.onLine) throw new Error('Offline');
+
+                const [session] = await api.getSessions({ deviceId: api.deviceId() });
+                if (!session) throw new Error('No session for this device yet');
+
+                console.log(`Restarting the playback at ${Math.round(position)} s (attempt ${attempt})`);
+                const loaded = waitForNewSource(RESTART_CHECK_DELAY);
+                await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) });
+                // The server accepts the command even when it cannot deliver it to the app yet
+                if (await loaded) return;
+                console.warn('The restart command was not delivered');
+            } catch (error) {
+                console.warn('Cannot restart the playback yet', error);
+                await sleep(RESTART_RETRY_DELAY);
+            }
+        }
+
+        throw new Error('Restart failed');
     }
 
     let hiddenAt = 0;
@@ -647,6 +707,9 @@
     document.addEventListener('pause', (e) => {
         if (e.target instanceof HTMLMediaElement) lastPause.set(e.target, Date.now());
     }, true);
+
+    // window.ApiClient is created by jellyfin-web after this script
+    document.addEventListener('playing', trackPlaybackReports, true);
 
     function resumeMedia(media: HTMLMediaElement): void {
         if (media.paused) {
