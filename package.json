@@ -13,12 +13,12 @@
     "version:set": "node scripts/set-version.ts"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "24.19.4",
     "linkedom": "0.18.15",
     "typescript": "7.0.2"
   },
   "type": "module",
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=24.0.0"
   }
 }

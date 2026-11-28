@@ -10,7 +10,7 @@
 <a href="https://github.com/jellyfin/jellyfin-web/releases/latest"><img alt="Jellyfin Web" src="https://img.shields.io/github/v/release/jellyfin/jellyfin-web?label=jellyfin-web&amp;color=aa5cc3"/></a>
 <br/>
 <img alt="TypeScript" src="https://img.shields.io/github/package-json/dependency-version/tt-box/jellyfin-tizen/dev/typescript?logo=typescript&amp;logoColor=white&amp;color=3178c6"/>
-<img alt="Node.js" src="https://img.shields.io/badge/node-%E2%89%A524-5fa04e?logo=nodedotjs&amp;logoColor=white"/>
+<img alt="Node.js" src="https://img.shields.io/github/package-json/engines/tt-box/jellyfin-tizen?label=node&color=5fa04e?logo=nodedotjs&amp;logoColor=white"/>
 <img alt="Tizen" src="https://img.shields.io/badge/Tizen-7.0%2B-1428a0?logo=samsung&amp;logoColor=white"/>
 <a href="https://github.com/tt-box/jellyfin-tizen/blob/master/.github/dependabot.yml"><img alt="Dependabot" src="https://img.shields.io/badge/dependabot-auto--merge-025e8c?logo=dependabot&amp;logoColor=white"/></a>
 <a href="https://github.com/tt-box/jellyfin-tizen/blob/master/LICENSE"><img alt="License" src="https://img.shields.io/github/license/tt-box/jellyfin-tizen"/></a>
@@ -40,7 +40,7 @@ _Also look [Wiki](https://github.com/jellyfin/jellyfin-tizen/wiki)._
 ### Prerequisites
 * Tizen Studio 6.1+ with IDE or Tizen Studio 6.1+ with CLI. See [Installing TV SDK](https://developer.samsung.com/smarttv/develop/getting-started/setting-up-sdk/installing-tv-sdk.html).
 * Git
-* Node.js 24+ (required by Jellyfin Web; Jellyfin Tizen itself needs Node.js 22.18+ for native TypeScript)
+* Node.js 24+
 
 ### Getting Started
 
