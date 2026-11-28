@@ -3,13 +3,78 @@
 
     type SystemInfo = TizenDisplayInfo;
 
-    type ProfileBuilder = (options: Record<string, unknown>) => unknown;
-
-    // Similar to jellyfin-web
-    function generateDeviceId(): string {
-        return btoa([navigator.userAgent, new Date().getTime()].join('|')).replace(/=/g, '1');
+    interface ProfileCondition {
+        Condition: string;
+        Property: string;
+        Value: string;
+        IsRequired?: boolean;
     }
 
+    interface DeviceProfile {
+        CodecProfiles?: { Type: string; Codec?: string; Conditions?: ProfileCondition[] }[];
+    }
+
+    type ProfileBuilder = (options: Record<string, unknown>) => DeviceProfile;
+
+    function getTizenVersion(): number {
+        return parseFloat(/Tizen (\d+(?:\.\d+)?)/.exec(navigator.userAgent)?.[1] ?? '0');
+    }
+
+    // Widest video the TV can direct play: the panel resolution (DCI 4K included on a UHD panel)
+    function getMaxVideoWidth(): number | undefined {
+        if (!systeminfo) return undefined;
+        const width = systeminfo.resolutionWidth;
+        if (width >= 7680) return undefined; // 8K panel: no limit
+        return width >= 3840 ? 4096 : width;
+    }
+
+    // HEVC Main10 is decoded by every Tizen 6+ TV (2021+), but canPlayType does not always report it:
+    // without it, 10-bit/HDR HEVC would be transcoded for nothing
+    function fixHevcProfile(profile: DeviceProfile): void {
+        if (getTizenVersion() < 6) return;
+
+        const video = document.createElement('video');
+        if (video.canPlayType('video/mp4; codecs="hvc1.2.4.L153"').replace(/no/, '')) return;
+
+        for (const codecProfile of profile.CodecProfiles ?? []) {
+            if (codecProfile.Type !== 'Video' || codecProfile.Codec !== 'hevc') continue;
+
+            for (const condition of codecProfile.Conditions ?? []) {
+                if (condition.Property === 'VideoProfile' && !condition.Value.includes('main 10')) {
+                    console.log('Forcing HEVC Main10 support');
+                    condition.Value = 'main|main 10';
+                }
+
+                if (condition.Property === 'VideoLevel' && Number(condition.Value) < 153) {
+                    condition.Value = '153';
+                }
+            }
+        }
+    }
+
+    function getProductInfo<T>(read: (productinfo: NonNullable<NonNullable<typeof webapis>['productinfo']>) => T | undefined): T | undefined {
+        try {
+            const productinfo = typeof webapis !== 'undefined' ? webapis?.productinfo : undefined;
+            return productinfo ? read(productinfo) : undefined;
+        } catch (error) {
+            console.warn('productinfo is not available', error);
+            return undefined;
+        }
+    }
+
+    // Stable across reinstalls when the DUID is available, otherwise similar to jellyfin-web
+    function generateDeviceId(): string {
+        const duid = getProductInfo((productinfo) => productinfo.getDuid?.());
+        const seed = duid ? `tizen|${duid}` : [navigator.userAgent, new Date().getTime()].join('|');
+        return btoa(seed).replace(/=/g, '1');
+    }
+
+    function getDeviceName(): string {
+        const model = getProductInfo((productinfo) => productinfo.getRealModel?.() || productinfo.getModel?.());
+        return model ? `Samsung ${model}` : 'Samsung Smart TV';
+    }
+
+    // Kept once generated, so that existing server sessions stay the same device
     function getDeviceId(): string {
         // Use variable '_deviceId2' to mimic jellyfin-web
         let deviceId = localStorage.getItem('_deviceId2');
@@ -24,7 +89,7 @@
 
     const AppInfo = {
         deviceId: getDeviceId(),
-        deviceName: 'Samsung Smart TV',
+        deviceName: getDeviceName(),
         appName: 'Jellyfin for Tizen',
         appVersion: tizen.application.getCurrentApplication().appInfo.version
     };
@@ -51,20 +116,14 @@
     let systeminfoPromise: Promise<SystemInfo | undefined> | undefined;
 
     function getPanelScale(): number {
-        try {
-            const productinfo = typeof webapis !== 'undefined' ? webapis?.productinfo : undefined;
+        if (getProductInfo((productinfo) => productinfo.is8KPanelSupported?.())) {
+            console.log('8K UHD is supported');
+            return 4;
+        }
 
-            if (productinfo?.is8KPanelSupported?.()) {
-                console.log('8K UHD is supported');
-                return 4;
-            }
-
-            if (productinfo?.isUdPanelSupported?.()) {
-                console.log('4K UHD is supported');
-                return 2;
-            }
-        } catch (error) {
-            console.warn('productinfo is not available', error);
+        if (getProductInfo((productinfo) => productinfo.isUdPanelSupported?.())) {
+            console.log('4K UHD is supported');
+            return 2;
         }
 
         console.log('UHD is not supported');
@@ -172,7 +231,12 @@
 
             getDeviceProfile(profileBuilder: ProfileBuilder) {
                 postMessage('AppHost.getDeviceProfile');
-                return profileBuilder({ enableSsaRender: true });
+                const profile = profileBuilder({
+                    enableSsaRender: true,
+                    maxVideoWidth: getMaxVideoWidth()
+                });
+                fixHevcProfile(profile);
+                return profile;
             },
 
             screen() {

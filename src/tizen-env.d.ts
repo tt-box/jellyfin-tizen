@@ -43,6 +43,9 @@ declare const webapis: {
     productinfo?: {
         is8KPanelSupported?: () => boolean;
         isUdPanelSupported?: () => boolean;
+        getDuid?: () => string;
+        getRealModel?: () => string;
+        getModel?: () => string;
     };
     appcommon?: {
         AppCommonScreenSaverState: { SCREEN_SAVER_OFF: number; SCREEN_SAVER_ON: number };
