@@ -1,0 +1,123 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit to build
+        type: string
+        default: ''
+      version:
+        description: App version (x.y.z) written to config.xml
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  TIZEN_STUDIO_VER: 4.5.1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          path: jellyfin-tizen
+
+      - name: Read Jellyfin Web version
+        id: web
+        run: echo "ref=$(tr -d '[:space:]' < jellyfin-tizen/.jellyfin-web-version)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          repository: jellyfin/jellyfin-web
+          ref: ${{ steps.web.outputs.ref }}
+          path: jellyfin-web
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: jellyfin-web/package-lock.json
+
+      - name: Build Jellyfin Web
+        working-directory: jellyfin-web
+        run: |
+          npm ci --no-audit
+          USE_SYSTEM_FONTS=1 npm run build:production
+
+      - name: Set app version
+        if: inputs.version != ''
+        working-directory: jellyfin-tizen
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::invalid version $VERSION"; exit 1; }
+          sed -i -E "0,/<widget /s/(<widget [^>]*version=\")[^\"]*\"/\1${VERSION}\"/" config.xml
+          grep -o '<widget [^>]*version="[^"]*"' config.xml
+
+      - name: Build Jellyfin Tizen
+        working-directory: jellyfin-tizen
+        run: JELLYFIN_WEB_DIR=../jellyfin-web/dist npm ci --no-audit
+
+      - name: Install Tizen CLI
+        run: |
+          sudo apt-get install -y expect
+          curl -fsSL -o tizen.bin "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
+          chmod +x tizen.bin
+          ./tizen.bin --accept-license "$HOME/tizen-studio"
+          rm tizen.bin
+          echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
+
+      - name: Package WGT
+        working-directory: jellyfin-tizen
+        env:
+          CERT_P12: ${{ secrets.TIZEN_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.TIZEN_CERT_PASSWORD }}
+        run: |
+          if [ -n "$CERT_P12" ] && [ -n "$CERT_PASSWORD" ]; then
+            echo "$CERT_P12" | base64 -d > "$RUNNER_TEMP/author.p12"
+          else
+            echo "::warning::No TIZEN_CERT_P12 secret: temporary certificate, updates will need an uninstall first."
+            CERT_PASSWORD=$(openssl rand -hex 16)
+            echo "::add-mask::$CERT_PASSWORD"
+            tizen certificate -a Jellyfin -p "$CERT_PASSWORD" -n Jellyfin -f author
+            cp "$HOME/tizen-studio-data/keystore/author/author.p12" "$RUNNER_TEMP/author.p12"
+          fi
+          export CERT_PASSWORD
+          tizen security-profiles add -n Jellyfin -a "$RUNNER_TEMP/author.p12" -p "$CERT_PASSWORD"
+          profiles="$HOME/tizen-studio-data/profile/profiles.xml"
+          sed -i "s|$HOME/tizen-studio-data/tools/certificate-generator/certificates/distributor/tizen-distributor-signer.pwd|tizenpkcs12passfordsigner|g; s|password=\"\"|password=\"tizenpkcs12passfordsigner\"|g" "$profiles"
+
+          tizen build-web -e ".*" -e gulpfile.babel.js -e README.md -e "node_modules/*" -e "package*.json" -e "yarn.lock"
+          cat > "$RUNNER_TEMP/package.exp" <<'EXP'
+          set timeout 600
+          spawn tizen package -t wgt -s Jellyfin -o release -- .buildResult
+          expect {
+            "Author password:" { send -- "$env(CERT_PASSWORD)\r"; exp_continue }
+            "Yes: (Y), No: (N) ?" { send -- "N\r"; exp_continue }
+            eof
+          }
+          lassign [wait] pid spawnid os_error value
+          exit $value
+          EXP
+          expect -f "$RUNNER_TEMP/package.exp"
+          rm -f "$RUNNER_TEMP/author.p12"
+          ls -l release/Jellyfin.wgt
+
+      - name: Tizen CLI log
+        if: failure()
+        run: cat "$HOME/tizen-studio-data/cli/logs/cli.log" || true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Jellyfin-wgt
+          path: jellyfin-tizen/release/Jellyfin.wgt
+          retention-days: 14

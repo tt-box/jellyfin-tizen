@@ -1,0 +1,112 @@
+name: Maintain
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Prepare a release even without changes
+        type: boolean
+        default: false
+
+concurrency:
+  group: maintain
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+      version: ${{ steps.check.outputs.version }}
+      sha: ${{ steps.check.outputs.sha }}
+      web: ${{ steps.check.outputs.web }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Sync with upstream
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=master --jq '"upstream: " + .merge_type' \
+            || { echo "::error::Upstream merge failed (conflict or workflow file change). Sync manually."; exit 1; }
+
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+
+      - name: Update Jellyfin Web version
+        run: |
+          latest=$(gh api repos/jellyfin/jellyfin-web/releases/latest --jq .tag_name)
+          current=$(tr -d '[:space:]' < .jellyfin-web-version)
+          if [ -n "$latest" ] && [ "$latest" != "$current" ]; then
+            echo "$latest" > .jellyfin-web-version
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Update Jellyfin Web to $latest"
+            git push origin master
+            echo "Jellyfin Web: $current -> $latest" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Check if a release is needed
+        id: check
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          web=$(tr -d '[:space:]' < .jellyfin-web-version)
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          release=false
+          if [ "$FORCE" = "true" ] || [ -z "$last" ] \
+             || ! git diff --quiet "$last" HEAD -- . ':(exclude).github' ':(exclude)README.md'; then
+            release=true
+          fi
+          majmin=$(echo "${web#v}" | cut -d. -f1-2)
+          [[ "$majmin" == *.* ]] || majmin="$majmin.0"
+          {
+            echo "release=$release"
+            echo "version=$majmin.$GITHUB_RUN_NUMBER"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "web=$web"
+          } >> "$GITHUB_OUTPUT"
+          echo "Last release: ${last:-none}, release needed: $release" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: update
+    if: needs.update.outputs.release == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.update.outputs.sha }}
+      version: ${{ needs.update.outputs.version }}
+    secrets: inherit
+
+  release:
+    needs: [update, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.update.outputs.version }}
+      SHA: ${{ needs.update.outputs.sha }}
+      WEB: ${{ needs.update.outputs.web }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Jellyfin-wgt
+
+      - name: Create draft release
+        run: |
+          tag="v$VERSION"
+          upstream=$(gh api repos/jellyfin/jellyfin-tizen/commits/master --jq .sha)
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" > /dev/null
+          for old in $(gh release list -R "$GITHUB_REPOSITORY" --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName'); do
+            gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes
+          done
+          gh release create "$tag" Jellyfin.wgt -R "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "Jellyfin $VERSION" \
+            --notes "Jellyfin Web [$WEB](https://github.com/jellyfin/jellyfin-web/releases/tag/$WEB), jellyfin-tizen upstream ${upstream:0:7}."
