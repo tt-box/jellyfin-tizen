@@ -11,10 +11,19 @@ const TIZEN_8 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36 (KH
 
 type Json = any;
 
-function loadAdapter(userAgent: string): Json {
+function loadAdapter(userAgent: string, page: { medias?: Json[] } = {}): Json {
     const store = new Map<string, string>();
     const noop = (): void => {};
+    const listeners: Record<string, ((event: Json) => void)[]> = {};
+    const clock = { offset: 0 };
     class Fake {}
+    class FakeMedia {
+        paused = false;
+        dataset: Record<string, string> = {};
+        plays = 0;
+        pause(): void { this.paused = true; listeners.pause?.forEach((listener) => listener({ target: this })); }
+        play(): Promise<void> { this.plays++; this.paused = false; listeners.playing?.forEach((listener) => listener({ target: this })); return Promise.resolve(); }
+    }
 
     const context: Json = {
         console: { log: noop, warn: noop, error: noop, debug: noop, info: noop },
@@ -23,13 +32,14 @@ function loadAdapter(userAgent: string): Json {
         location: { hash: '', href: 'file:///opt/usr/apps/www/index.html', origin: 'file://' },
         document: {
             hidden: false,
-            addEventListener: noop,
+            addEventListener: (type: string, listener: (event: Json) => void) => (listeners[type] ??= []).push(listener),
             querySelector: () => null,
-            querySelectorAll: () => [],
+            querySelectorAll: (selector: string) => (selector === 'video, audio' ? page.medias ?? [] : []),
             createElement: () => ({ canPlayType: () => '' })
         },
+        Date: Object.assign(class extends Date {}, { now: () => Date.now() + clock.offset }),
         crypto, TextEncoder, URL, btoa, setTimeout, clearTimeout, setInterval, clearInterval,
-        HTMLMediaElement: Fake, HTMLInputElement: Fake, HTMLTextAreaElement: Fake, HTMLAnchorElement: Fake, KeyboardEvent: Fake, Element: Fake,
+        HTMLMediaElement: FakeMedia, HTMLInputElement: Fake, HTMLTextAreaElement: Fake, HTMLAnchorElement: Fake, KeyboardEvent: Fake, Element: Fake,
         tizen: {
             application: { getCurrentApplication: () => ({ appInfo: { version: '12.4.3' }, exit: noop }) },
             systeminfo: { getPropertyValue: (_: string, onSuccess: (info: Json) => void) => onSuccess({ resolutionWidth: 1920, resolutionHeight: 1080 }) },
@@ -42,7 +52,10 @@ function loadAdapter(userAgent: string): Json {
 
     vm.createContext(context);
     vm.runInContext(readFileSync(new URL('../www/tizen.js', import.meta.url), 'utf8'), context);
-    return context.NativeShell;
+    page.medias = page.medias?.map(() => new FakeMedia());
+    context.fire = (type: string, event: Json = {}) => listeners[type]?.forEach((listener) => listener(event));
+    context.clock = clock;
+    return context;
 }
 
 // Plain objects: the adapter runs in another realm
@@ -70,7 +83,7 @@ function sampleProfile(): Json {
 }
 
 test('init gives a stable hashed device id', async () => {
-    const shell = loadAdapter(TIZEN_10);
+    const shell = loadAdapter(TIZEN_10).NativeShell;
     const info = plain(await shell.AppHost.init());
 
     assert.match(info.deviceId, /^[0-9a-f]{32}$/);
@@ -81,7 +94,7 @@ test('init gives a stable hashed device id', async () => {
 });
 
 test('supported features', () => {
-    const { AppHost } = loadAdapter(TIZEN_10);
+    const { AppHost } = loadAdapter(TIZEN_10).NativeShell;
     assert.equal(AppHost.supports('Exit'), true);
     assert.equal(AppHost.supports('externallinks'), true);
     assert.equal(AppHost.supports('remotecontrol'), false);
@@ -89,7 +102,7 @@ test('supported features', () => {
 });
 
 test('Tizen 9+ profile drops Windows Media and Opus in HLS', async () => {
-    const { AppHost } = loadAdapter(TIZEN_10);
+    const { AppHost } = loadAdapter(TIZEN_10).NativeShell;
     await AppHost.init();
 
     let options: Json;
@@ -112,10 +125,37 @@ test('Tizen 9+ profile drops Windows Media and Opus in HLS', async () => {
 });
 
 test('older TVs keep Windows Media', () => {
-    const { AppHost } = loadAdapter(TIZEN_8);
+    const { AppHost } = loadAdapter(TIZEN_8).NativeShell;
     const profile = plain(AppHost.getDeviceProfile(() => sampleProfile()));
     const containers = profile.DirectPlayProfiles.map((directPlay: Json) => directPlay.Container);
 
     assert.ok(containers.includes('wmv') && containers.includes('asf') && containers.includes('wma'));
     assert.equal(profile.DirectPlayProfiles[1].VideoCodec, 'h264,vc1');
+});
+
+// Tizen pauses the video itself just before hiding the app, and plays it again just before showing it
+function background(awayMs: number): Json {
+    const page: { medias: Json[] } = { medias: [{}] };
+    const context = loadAdapter(TIZEN_10, page);
+    const media = page.medias[0];
+
+    media.pause(); // by Tizen
+    context.document.hidden = true;
+    context.fire('visibilitychange');
+
+    context.clock.offset = awayMs;
+    media.paused = false; // Tizen resumes it
+    context.fire('playing', { target: media });
+    context.document.hidden = false;
+    context.fire('visibilitychange');
+    context.fire('playing', { target: media }); // or a moment later
+    return media;
+}
+
+test('the playback resumes after a short background', () => {
+    assert.equal(background(10_000).paused, false);
+});
+
+test('the playback stays paused after a long background, even when Tizen resumes it', () => {
+    assert.equal(background(120_000).paused, true);
 });

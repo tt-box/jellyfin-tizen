@@ -592,24 +592,62 @@
     // Only resume by itself after a short background: after a long one (or a standby) the server
     // may have dropped the stream and the network may not be back yet, so the user presses Play
     const RESUME_MAX_BACKGROUND = 60000;
+    // Tizen pauses the media itself just before the app is hidden, and plays it again just before
+    // it is visible: a pause this close to the hide was not the user's
+    const PLATFORM_PAUSE_WINDOW = 1500;
+    // How long after coming back a resume by Tizen is undone
+    const PLATFORM_RESUME_WINDOW = 3000;
+
     let hiddenAt = 0;
+    let keepPausedUntil = 0;
+    const lastPause = new WeakMap<HTMLMediaElement, number>();
+
+    document.addEventListener('pause', (e) => {
+        if (e.target instanceof HTMLMediaElement) lastPause.set(e.target, Date.now());
+    }, true);
+
+    document.addEventListener('playing', (e) => {
+        const media = e.target;
+        if (media instanceof HTMLMediaElement && media.dataset.tizenKeepPaused && Date.now() < keepPausedUntil) {
+            media.pause();
+        }
+    }, true);
 
     // Pause the media while the app is in the background (Home, multitasking), resume it after
     document.addEventListener('visibilitychange', () => {
-        const resume = !document.hidden && Date.now() - hiddenAt < RESUME_MAX_BACKGROUND && navigator.onLine;
-        if (document.hidden) hiddenAt = Date.now();
+        const now = Date.now();
+        const medias = Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'));
 
-        for (const media of document.querySelectorAll<HTMLMediaElement>('video, audio')) {
-            if (document.hidden) {
-                if (!media.paused) {
+        if (document.hidden) {
+            hiddenAt = now;
+
+            for (const media of medias) {
+                const pausedByTizen = media.paused && now - (lastPause.get(media) ?? 0) < PLATFORM_PAUSE_WINDOW;
+                delete media.dataset.tizenKeepPaused;
+
+                if (!media.paused || pausedByTizen) {
                     media.dataset.tizenResume = '1';
-                    media.pause();
+                    if (!media.paused) media.pause();
                 }
-            } else if (media.dataset.tizenResume) {
-                delete media.dataset.tizenResume;
-                if (resume) {
+            }
+            return;
+        }
+
+        const resume = now - hiddenAt < RESUME_MAX_BACKGROUND && navigator.onLine;
+        keepPausedUntil = resume ? 0 : now + PLATFORM_RESUME_WINDOW;
+
+        for (const media of medias) {
+            if (!media.dataset.tizenResume) continue;
+            delete media.dataset.tizenResume;
+
+            if (resume) {
+                if (media.paused) {
                     media.play().catch((error: unknown) => console.warn('Cannot resume the playback', error));
                 }
+            } else {
+                // Tizen may already have resumed it, or do it in a moment
+                media.dataset.tizenKeepPaused = '1';
+                if (!media.paused) media.pause();
             }
         }
     });
