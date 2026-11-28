@@ -22,6 +22,7 @@ declare const tizen: {
         getCurrentApplication(): {
             appInfo: { version: string };
             exit(): void;
+            hide?(): void;
         };
         launchAppControl(
             appControl: TizenApplicationControl,

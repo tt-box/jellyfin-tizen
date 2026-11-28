@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
-import { CSP, isUnusedAsset, transformIndex } from '../scripts/build.ts';
+import { CSP, isUnusedAsset, stripBareCoreJsImports, transformIndex } from '../scripts/build.ts';
 
 const INDEX = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Jellyfin</title></head>
 <body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js"></script></body></html>`;
@@ -54,4 +54,10 @@ test('files the TV never loads are left out', () => {
     ]) {
         assert.ok(!isUnusedAsset(file), file);
     }
+});
+
+test('bare core-js imports are removed from the libbitsub worker glue', () => {
+    const glue = 'import"core-js/modules/es.typed-array.set.js";import "core-js/modules/esnext.symbol.dispose.js";var a=1;import("./x.js");';
+    assert.deepEqual(stripBareCoreJsImports(glue), { code: 'var a=1;import("./x.js");', count: 2 });
+    assert.deepEqual(stripBareCoreJsImports('var a=1;'), { code: 'var a=1;', count: 0 });
 });

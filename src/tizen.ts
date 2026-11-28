@@ -345,7 +345,15 @@
 
             exit() {
                 debugLog('AppHost.exit');
-                tizen.application.getCurrentApplication().exit();
+                const app = tizen.application.getCurrentApplication();
+
+                // Back on the home screen: keep the app in memory for an instant return, like the
+                // Samsung apps. The Exit entry of the menu quits.
+                if (Date.now() - lastBackAt < BACK_EXIT_WINDOW && app.hide) {
+                    app.hide();
+                } else {
+                    app.exit();
+                }
             },
 
             getDefaultLayout() {
@@ -427,6 +435,13 @@
         'MediaFastForward',
         'ChannelUp',
         'ChannelDown',
+        'ColorF0Red',
+        'ColorF1Green',
+        'ColorF2Yellow',
+        'ColorF3Blue',
+        'Info',
+        'Caption',
+        'MTS',
         '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'
     ];
 
@@ -458,14 +473,40 @@
     const KEY_CHANNEL_DOWN = 428;
     const KEY_IME_DONE = 65376;
     const KEY_IME_CANCEL = 65385;
+    const KEY_BACK = 10009;
+    const KEY_RED = 403;
+    const KEY_GREEN = 404;
+    const KEY_YELLOW = 405;
+    const KEY_BLUE = 406;
+    const KEY_INFO = 457;
+    const KEY_CAPTION = 10221;
+    const KEY_MTS = 10195;
+
+    // A Back key this recent made jellyfin-web exit from its home screen (see AppHost.exit)
+    const BACK_EXIT_WINDOW = 1000;
+    let lastBackAt = 0;
+
+    // Video player buttons for the remote keys jellyfin-web has no use for
+    const OsdButtons: Record<number, string> = {
+        [KEY_RED]: '.btnSubtitles',
+        [KEY_CAPTION]: '.btnSubtitles',
+        [KEY_GREEN]: '.btnAudio',
+        [KEY_MTS]: '.btnAudio',
+        [KEY_YELLOW]: '.btnVideoOsdSettings'
+    };
 
     // Tizen key codes that jellyfin-web does not know: re-dispatched with the KeyboardEvent.code
     // jellyfin-web falls back to (keyboardNavigation getKeyName)
     const KeyCodes: Record<number, string> = {
         [KEY_PAUSE]: 'Pause',
         [KEY_CHANNEL_UP]: 'MediaTrackNext',
-        [KEY_CHANNEL_DOWN]: 'MediaTrackPrevious'
+        [KEY_CHANNEL_DOWN]: 'MediaTrackPrevious',
+        [KEY_INFO]: 'ArrowUp', // shows the video OSD
+        [KEY_BLUE]: 'Find' // search
     };
+
+    // Remapped on every page, the others only drive the video player
+    const GLOBAL_KEYS = [KEY_PAUSE, KEY_BLUE];
 
     for (let digit = 0; digit <= 9; digit++) {
         KeyCodes[48 + digit] = `Digit${digit}`; // Seek to N*10% in the video OSD
@@ -497,12 +538,27 @@
             return;
         }
 
+        if (e.keyCode === KEY_BACK) lastBackAt = Date.now();
+
+        const button = OsdButtons[e.keyCode];
+        if (button) {
+            if (!isVideoPage() || isDialogOpen() || isTextInput(target)) return;
+            const element = document.querySelector<HTMLElement>(button);
+            if (element && !element.classList.contains('hide')) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                element.click();
+            }
+            return;
+        }
+
         const code = KeyCodes[e.keyCode];
         if (!code || e.code === code) return;
 
-        // Digits and Channel +/- only drive the video player: elsewhere (dialogs, text fields,
-        // other pages) they keep their default behavior
-        if (e.keyCode !== KEY_PAUSE && (!isVideoPage() || isDialogOpen() || isTextInput(target))) return;
+        // Digits, Channel +/- and Info only drive the video player: elsewhere (dialogs, other pages)
+        // they keep their default behavior, and text fields keep every key but Pause
+        if (e.keyCode !== KEY_PAUSE && isTextInput(target)) return;
+        if (!GLOBAL_KEYS.includes(e.keyCode) && (!isVideoPage() || isDialogOpen())) return;
 
         e.preventDefault();
         e.stopImmediatePropagation();

@@ -55,6 +55,24 @@ Keep using the same author certificate: a WGT signed by another author cannot up
 
 > Only connect the app to a Jellyfin server you trust: the server (and its plugins) runs code in the app, with the same Tizen privileges.
 
+## Remote control
+
+| Key | Action |
+| --- | --- |
+| Play, Pause, Stop, ⏪ ⏩ | playback control |
+| Channel + / − | next / previous item of the queue (video player) |
+| 0–9 | seek to 0 %–90 % (video player) |
+| Red (or CC) | subtitle menu (video player) |
+| Green (or MTS) | audio track menu (video player) |
+| Yellow | playback settings (video player) |
+| Info | shows the player controls |
+| Blue | search |
+| Back on the home screen | puts the app in the background (instant return); *Exit* in the menu quits it |
+
+The colour keys are on the "123" on-screen keypad of the SolarCell remotes.
+
+The playback pauses while the app is in the background and resumes when it comes back. After more than a minute, a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks.
+
 ## Build Process
 _Also look [Wiki](https://github.com/jellyfin/jellyfin-tizen/wiki)._
 
@@ -151,7 +169,7 @@ TV_IP=192.168.1.50 npm run deploy -- ~/Downloads/Jellyfin.wgt  # install a WGT b
 TV_IP=192.168.1.50 npm run deploy -- --debug                 # launch it with the web inspector: open the printed URL in Chrome
 ```
 
-> `TIZEN_PROFILE` selects another security profile. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID.
+> `TIZEN_PROFILE` selects another security profile. The Tizen CLI output (and its password prompts, if the profile has no saved password) is shown as it comes. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID.
 
 ### Deploy to Emulator
 

@@ -11,16 +11,29 @@ const TIZEN_8 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36 (KH
 
 type Json = any;
 
-function loadAdapter(userAgent: string, page: { medias?: Json[] } = {}): Json {
-    const store = new Map<string, string>();
+interface Page {
+    medias?: Json[];
+    elements?: Record<string, Json>;
+    storage?: Record<string, string>;
+}
+
+function loadAdapter(userAgent: string, page: Page = {}): Json {
+    const store = new Map<string, string>(Object.entries(page.storage ?? {}));
+    const windowListeners: Record<string, ((event: Json) => void)[]> = {};
+    const calls: Json = { dispatched: [], appControls: [], screenSaver: [], exit: 0, hide: 0 };
     const noop = (): void => {};
     const listeners: Record<string, ((event: Json) => void)[]> = {};
     const clock = { offset: 0 };
     class Fake {}
+    class FakeInput { type = 'text'; blurred = 0; blur(): void { this.blurred++; } }
+    class FakeKeyboardEvent { constructor(type: string, init: Json) { Object.assign(this, init, { type }); } }
+    class FakeAppControl { uri: string; constructor(_operation: string, uri: string) { this.uri = uri; } }
     class FakeMedia {
         paused = false;
         currentTime = 0;
         currentSrc = '';
+        isConnected = true;
+        ended = false;
         dataset: Record<string, string> = {};
         plays = 0;
         pause(): void { this.paused = true; listeners.pause?.forEach((listener) => listener({ target: this })); }
@@ -38,28 +51,50 @@ function loadAdapter(userAgent: string, page: { medias?: Json[] } = {}): Json {
             removeEventListener: (type: string, listener: (event: Json) => void) => {
                 listeners[type] = (listeners[type] ?? []).filter((registered) => registered !== listener);
             },
-            querySelector: () => null,
+            body: { dispatchEvent: (event: Json) => calls.dispatched.push(event) },
+            activeElement: null,
+            querySelector: (selector: string) => page.elements?.[selector] ?? null,
             querySelectorAll: (selector: string) => (selector === 'video, audio' ? page.medias ?? [] : []),
             createElement: () => ({ canPlayType: () => '' })
         },
         Date: Object.assign(class extends Date {}, { now: () => Date.now() + clock.offset }),
-        crypto, TextEncoder, URL, btoa, setTimeout, clearTimeout, setInterval, clearInterval,
-        HTMLMediaElement: FakeMedia, HTMLInputElement: Fake, HTMLTextAreaElement: Fake, HTMLAnchorElement: Fake, KeyboardEvent: Fake, Element: Fake,
+        // The screen saver check interval never runs: it would keep the test process alive
+        crypto, TextEncoder, URL, btoa, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: noop,
+        HTMLMediaElement: FakeMedia, HTMLInputElement: FakeInput, HTMLTextAreaElement: Fake, HTMLAnchorElement: Fake, KeyboardEvent: FakeKeyboardEvent, Element: Fake,
         tizen: {
-            application: { getCurrentApplication: () => ({ appInfo: { version: '12.4.3' }, exit: noop }) },
+            ApplicationControl: FakeAppControl,
+            application: {
+                getCurrentApplication: () => ({ appInfo: { version: '12.4.3' }, exit: () => calls.exit++, hide: () => calls.hide++ }),
+                launchAppControl: (control: Json) => calls.appControls.push(control.uri)
+            },
             systeminfo: { getPropertyValue: (_: string, onSuccess: (info: Json) => void) => onSuccess({ resolutionWidth: 1920, resolutionHeight: 1080 }) },
             tvinputdevice: { registerKey: noop }
         },
-        webapis: { productinfo: { isUdPanelSupported: () => true, getDuid: () => 'ZPCGVGAGGH73S', getRealModel: () => 'QE75QN90F' } }
+        webapis: {
+            productinfo: { isUdPanelSupported: () => true, getDuid: () => 'ZPCGVGAGGH73S', getRealModel: () => 'QE75QN90F' },
+            appcommon: {
+                AppCommonScreenSaverState: { SCREEN_SAVER_OFF: 0, SCREEN_SAVER_ON: 1 },
+                setScreenSaver: (state: number, onSuccess: () => void) => { calls.screenSaver.push(state); onSuccess(); }
+            }
+        }
     };
     context.window = context;
-    context.addEventListener = noop;
+    context.addEventListener = (type: string, listener: (event: Json) => void) => (windowListeners[type] ??= []).push(listener);
 
     vm.createContext(context);
     vm.runInContext(readFileSync(new URL('../www/tizen.js', import.meta.url), 'utf8'), context);
     page.medias = page.medias?.map(() => new FakeMedia());
     context.fire = (type: string, event: Json = {}) => listeners[type]?.forEach((listener) => listener(event));
     context.clock = clock;
+    context.calls = calls;
+    context.store = store;
+    context.MediaClass = FakeMedia;
+    // A key of the remote: returns the event to check what the adapter did with it
+    context.press = (keyCode: number): Json => {
+        const event: Json = { isTrusted: true, keyCode, code: '', repeat: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() { this.stopped = true; } };
+        windowListeners.keydown?.forEach((listener) => listener(event));
+        return event;
+    };
     return context;
 }
 
@@ -166,6 +201,7 @@ function background(awayMs: number, currentSrc = '', sessions: Json[][] = [[{ Id
     context.fire('visibilitychange');
 
     context.clock.offset = awayMs;
+    if (!currentSrc) media.currentTime = 0; // Tizen reloaded the file
     context.document.hidden = false;
     context.fire('visibilitychange');
     context.clock.offset = 0;
@@ -200,4 +236,127 @@ test('the restart waits for the server session to come back', { timeout: 10_000 
     await new Promise((resolve) => setTimeout(resolve, 3_000));
 
     assert.deepEqual(requests, [RESTART]);
+});
+
+// --- Remote keys ---------------------------------------------------------------------------------
+
+const dispatchedCodes = (context: Json): string[] => context.calls.dispatched.map((event: Json) => event.code);
+
+test('Pause is remapped on every page', () => {
+    const context = loadAdapter(TIZEN_10);
+    context.location.hash = '#/home';
+    const event = context.press(19);
+    assert.ok(event.prevented);
+    assert.deepEqual(dispatchedCodes(context), ['Pause']);
+});
+
+test('digits and Channel +/- only drive the video player', () => {
+    const context = loadAdapter(TIZEN_10);
+    context.location.hash = '#/home';
+    assert.ok(!context.press(53).prevented);
+    assert.ok(!context.press(427).prevented);
+    assert.deepEqual(dispatchedCodes(context), []);
+
+    context.location.hash = '#/video';
+    context.press(53);
+    context.press(427);
+    context.press(428);
+    assert.deepEqual(dispatchedCodes(context), ['Digit5', 'MediaTrackNext', 'MediaTrackPrevious']);
+});
+
+test('keys keep their default behavior in a dialog or a text field', () => {
+    const context = loadAdapter(TIZEN_10, { elements: { '.dialogContainer .dialog.opened': {} } });
+    context.location.hash = '#/video';
+    assert.ok(!context.press(53).prevented);
+
+    const withField = loadAdapter(TIZEN_10);
+    withField.location.hash = '#/video';
+    withField.document.activeElement = new withField.HTMLInputElement();
+    assert.ok(!withField.press(53).prevented);
+    assert.ok(!withField.press(406).prevented); // Blue does not leave a search field
+    assert.deepEqual(dispatchedCodes(withField), []);
+});
+
+test('the Samsung keyboard Done leaves the field', () => {
+    const context = loadAdapter(TIZEN_10);
+    const field = new context.HTMLInputElement();
+    context.document.activeElement = field;
+    assert.ok(context.press(65376).prevented);
+    assert.equal(field.blurred, 1);
+    assert.deepEqual(dispatchedCodes(context), ['ArrowDown']);
+});
+
+test('colour keys open the subtitle and audio menus of the video player', () => {
+    let subtitles = 0;
+    let audio = 0;
+    const context = loadAdapter(TIZEN_10, {
+        elements: {
+            '.btnSubtitles': { classList: { contains: () => false }, click: () => subtitles++ },
+            '.btnAudio': { classList: { contains: (name: string) => name === 'hide' }, click: () => audio++ }
+        }
+    });
+
+    context.location.hash = '#/home';
+    context.press(403);
+    assert.equal(subtitles, 0);
+
+    context.location.hash = '#/video';
+    assert.ok(context.press(403).prevented);
+    context.press(10221); // Caption
+    context.press(404); // hidden audio button: no audio track to choose
+    assert.equal(subtitles, 2);
+    assert.equal(audio, 0);
+});
+
+test('Info shows the video OSD and Blue opens the search', () => {
+    const context = loadAdapter(TIZEN_10);
+    context.location.hash = '#/home';
+    context.press(457);
+    context.press(406);
+    context.location.hash = '#/video';
+    context.press(457);
+    assert.deepEqual(dispatchedCodes(context), ['Find', 'ArrowUp']);
+});
+
+test('Back on the home screen hides the app, the Exit menu quits it', () => {
+    const context = loadAdapter(TIZEN_10);
+    context.NativeShell.AppHost.exit();
+    assert.deepEqual([context.calls.exit, context.calls.hide], [1, 0]);
+
+    context.press(10009);
+    context.NativeShell.AppHost.exit();
+    assert.deepEqual([context.calls.exit, context.calls.hide], [1, 1]);
+});
+
+// --- Links, screen saver, device id ------------------------------------------------------------
+
+test('only web links are opened in the browser', () => {
+    const context = loadAdapter(TIZEN_10);
+    for (const url of ['file:///etc/passwd', 'tizen://settings', 'data:text/html,x', 'javascript:alert(1)']) {
+        context.NativeShell.openUrl(url);
+    }
+    context.NativeShell.openUrl('https://www.imdb.com/title/tt4154756/');
+    assert.deepEqual(context.calls.appControls, ['https://www.imdb.com/title/tt4154756/']);
+});
+
+test('the screen saver is off during the playback only', () => {
+    const page: Page = { medias: [{}] };
+    const context = loadAdapter(TIZEN_10, page);
+    const media = page.medias![0];
+
+    media.play();
+    assert.deepEqual(context.calls.screenSaver, [0]);
+    media.pause();
+    assert.deepEqual(context.calls.screenSaver, [0, 1]);
+});
+
+test('the base64 DUID id of an older version is replaced by the hashed one', async () => {
+    const legacy = btoa('tizen|ZPCGVGAGGH73S').replace(/=/g, '1');
+    const context = loadAdapter(TIZEN_10, { storage: { _deviceId2: legacy } });
+    const info = plain(await context.NativeShell.AppHost.init());
+    assert.match(info.deviceId, /^[0-9a-f]{32}$/);
+    assert.equal(context.store.get('_deviceId2'), info.deviceId);
+
+    const kept = loadAdapter(TIZEN_10, { storage: { _deviceId2: 'TW96aWxsYS81LjAgKFNN' } });
+    assert.equal(plain(await kept.NativeShell.AppHost.init()).deviceId, 'TW96aWxsYS81LjAgKFNN');
 });

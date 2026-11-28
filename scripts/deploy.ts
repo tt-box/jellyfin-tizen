@@ -11,7 +11,7 @@
  *   TIZEN_PROFILE  security profile used to sign (default: the active profile of Certificate Manager)
  *   TIZEN_HOME     Tizen Studio directory, when `tizen` and `sdb` are not in the PATH
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -21,20 +21,34 @@ const home = process.env.TIZEN_HOME;
 const tizenCli = home ? path.join(home, 'tools', 'ide', 'bin', windows ? 'tizen.bat' : 'tizen') : 'tizen';
 const sdb = home ? path.join(home, 'tools', windows ? 'sdb.exe' : 'sdb') : 'sdb';
 
-function run(command: string, args: string[], cwd = process.cwd()): string {
+// Runs a tool, its output shown as it comes (password prompts included) and returned
+async function run(command: string, args: string[], cwd = process.cwd()): Promise<string> {
     console.info(`> ${path.basename(command)} ${args.join(' ')}`);
-    // .bat files only run through the shell on Windows, which does not quote the arguments
-    const shell = windows && !command.endsWith('.exe') && !/^sdb$/.test(command);
-    const quoted = shell ? args.map((arg) => (/[\s&|<>^"]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg)) : args;
-    // stdin stays the terminal for the password prompts
-    const result = spawnSync(command, quoted, { cwd, shell, stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8' });
-    process.stdout.write(result.stdout ?? '');
+
+    // .bat files only run through the shell on Windows, which quotes nothing itself
+    const shell = windows && !command.endsWith('.exe') && command !== 'sdb';
+    const quote = (arg: string): string => (/[\s&|<>^"()]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg);
+    const child = shell
+        ? spawn([command, ...args].map(quote).join(' '), { cwd, shell: true, stdio: ['inherit', 'pipe', 'inherit'] })
+        : spawn(command, args, { cwd, stdio: ['inherit', 'pipe', 'inherit'] });
+
+    let output = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+        output += chunk;
+        process.stdout.write(chunk);
+    });
+
+    const status = await new Promise<number | null>((resolve, reject) => {
+        child.on('error', (error) => reject(new Error(`Cannot run ${command}: ${error.message}. Is it installed? Set TIZEN_HOME to the Tizen Studio directory.`)));
+        child.on('close', resolve);
+    });
 
     // The Tizen CLI may exit with 0 on errors: check its output too
-    if (result.status !== 0 || /\b(error|failed)\b/i.test(result.stdout ?? '')) {
-        throw new Error(`${path.basename(command)} ${args[0]} failed`);
+    if (status !== 0 || /\b(error|failed)\b/i.test(output)) {
+        throw new Error(`${path.basename(command)} ${args[0]} failed${status ? ` (exit code ${status})` : ''}`);
     }
-    return result.stdout ?? '';
+    return output;
 }
 
 const ip = process.env.TV_IP;
@@ -66,26 +80,26 @@ if (!wgt) {
 
     const profile = process.env.TIZEN_PROFILE ? ['-s', process.env.TIZEN_PROFILE] : [];
     // Absolute output: Tizen Studio 6.x resolves a relative one from its own directory
-    run(tizenCli, ['package', '-t', 'wgt', ...profile, '-o', process.cwd(), '--', stage]);
+    await run(tizenCli, ['package', '-t', 'wgt', ...profile, '-o', process.cwd(), '--', stage]);
     wgt = path.resolve('Jellyfin.wgt');
 }
 
 if (!existsSync(wgt)) throw new Error(`${wgt} not found`);
 
 const serial = ip.includes(':') ? ip : `${ip}:26101`;
-run(sdb, ['connect', serial]);
-run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
+await run(sdb, ['connect', serial]);
+await run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
 
 if (!debug) {
-    run(tizenCli, ['run', '-p', appId, '-s', serial]);
+    await run(tizenCli, ['run', '-p', appId, '-s', serial]);
     console.info(`${appId} installed and launched on ${serial}`);
 } else {
     // One shell argument: "sdb shell 0 debug <app>" without quotes is closed by the TV
-    const output = run(sdb, ['-s', serial, 'shell', `0 debug ${appId}`]);
+    const output = await run(sdb, ['-s', serial, 'shell', `0 debug ${appId}`]);
     const port = /port:\s*(\d+)/.exec(output)?.[1];
     if (!port) throw new Error('No debug port in the sdb output');
 
-    run(sdb, ['-s', serial, 'forward', `tcp:${port}`, `tcp:${port}`]);
+    await run(sdb, ['-s', serial, 'forward', `tcp:${port}`, `tcp:${port}`]);
 
     // The inspector needs a moment to listen
     let pages: { devtoolsFrontendUrl?: string }[] = [];

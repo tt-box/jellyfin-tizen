@@ -65,13 +65,15 @@ jobs:
         id: check
         env:
           FORCE: ${{ inputs.force }}
+          # What ends up in the app: tests, tooling, workflows and docs do not make a release
+          APP_FILES: src config.xml icon.png index.html scripts/build.ts .jellyfin-web-version
         run: |
           web=$(tr -d '[:space:]' < .jellyfin-web-version)
+          read -r -a app_files <<< "$APP_FILES"
           last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
           release=false
           if [ "$FORCE" = "true" ] || [ -z "$last" ] \
-             || ! git diff --quiet "$last" HEAD -- . ':(exclude).github' ':(exclude)README.md' \
-                  ':(exclude)package.json' ':(exclude)package-lock.json'; then
+             || ! git diff --quiet "$last" HEAD -- "${app_files[@]}"; then
             release=true
           fi
           # Version = Jellyfin Web major.minor + a patch counting this app's releases for it

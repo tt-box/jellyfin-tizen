@@ -8,7 +8,7 @@
  * Runs directly with Node.js (native TypeScript type stripping).
  */
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseHTML } from 'linkedom';
 
@@ -30,6 +30,33 @@ const UNUSED_ASSETS = [
 export function isUnusedAsset(relativePath: string): boolean {
     const file = relativePath.split(path.sep).join('/');
     return file === 'index.html' || UNUSED_ASSETS.some((pattern) => pattern.test(file));
+}
+
+// jellyfin-web 12.4 runs the libbitsub (PGS subtitles) worker glue through babel, which adds bare
+// core-js imports that a worker cannot resolve: the worker fails and a slower renderer is used.
+// Chromium 94+ has these features natively.
+const BARE_CORE_JS_IMPORT = /import\s*"core-js\/[^"]+";/g;
+const WORKER_GLUE = /^libbitsub\..+\.js$/;
+
+/** Removes the bare core-js imports of a script, returns the new code and their count */
+export function stripBareCoreJsImports(code: string): { code: string; count: number } {
+    let count = 0;
+    const stripped = code.replace(BARE_CORE_JS_IMPORT, () => {
+        count++;
+        return '';
+    });
+    return { code: stripped, count };
+}
+
+async function fixWorkerGlue(outDir: string): Promise<void> {
+    for (const name of (await readdir(outDir)).filter((file) => WORKER_GLUE.test(file))) {
+        const file = path.join(outDir, name);
+        const { code, count } = stripBareCoreJsImports(await readFile(file, 'utf8'));
+        if (count) {
+            await writeFile(file, code);
+            console.info(`${name}: removed ${count} bare core-js imports`);
+        }
+    }
 }
 
 /** Adds the Tizen tags to the jellyfin-web index.html */
@@ -112,6 +139,8 @@ export async function build(webDir: string, outDir: string): Promise<void> {
         readFile(path.join(webDir, 'index.html'), 'utf8')
             .then((html) => writeFile(path.join(outDir, 'index.html'), transformIndex(html)))
     ]);
+
+    await fixWorkerGlue(outDir);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {

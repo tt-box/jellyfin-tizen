@@ -31,8 +31,21 @@ env:
   # Jellyfin Web is built for the oldest supported TV browser (Tizen 7 = Chromium 94),
   # not for old desktop browsers: less polyfills and transpiled code to parse at startup
   WEB_BROWSERSLIST: chrome >= 94
+  NODE_VERSION: '26'
 
 jobs:
+  # Workflow and shell script checks (actionlint runs shellcheck on the run: blocks too)
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:latest -color
+
+      - name: shellcheck
+        run: shellcheck .github/scripts/*.sh
+
   # Builds www/ without any secret: npm runs third-party install scripts here
   web:
     runs-on: ubuntu-latest
@@ -56,8 +69,8 @@ jobs:
         id: web-key
         run: |
           sha=$(git -C jellyfin-web rev-parse HEAD)
-          options=$(echo "$WEB_BROWSERSLIST" | sha256sum | cut -c1-12)
-          echo "key=jellyfin-web-dist-$sha-node26-$options" >> "$GITHUB_OUTPUT"
+          options=$(echo "USE_SYSTEM_FONTS=1 BROWSERSLIST=$WEB_BROWSERSLIST" | sha256sum | cut -c1-12)
+          echo "key=jellyfin-web-dist-$sha-node$NODE_VERSION-$options" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v6
         id: web-cache
@@ -67,7 +80,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 26
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: jellyfin-web/package-lock.json
 
@@ -122,31 +135,23 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q expect
 
-      # Restored and saved right after the install, before any certificate is in these directories
-      - uses: actions/cache/restore@v6
-        id: tizen-cache
+      # Only the installer is cached: it is checked against its SHA-256 at every run, and the installed
+      # CLI never comes from a cache another job could have written
+      - uses: actions/cache@v6
         with:
-          path: |
-            ~/tizen-studio
-            ~/tizen-studio-data
-          key: tizen-cli-${{ env.TIZEN_STUDIO_VER }}-${{ env.TIZEN_STUDIO_SHA256 }}
+          path: ~/tizen-installer
+          key: tizen-cli-installer-${{ env.TIZEN_STUDIO_VER }}-${{ env.TIZEN_STUDIO_SHA256 }}
 
       - name: Install Tizen CLI
-        if: steps.tizen-cache.outputs.cache-hit != 'true'
         run: |
-          curl -fsSL -o tizen.bin "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
-          echo "$TIZEN_STUDIO_SHA256  tizen.bin" | sha256sum -c -
-          chmod +x tizen.bin
-          ./tizen.bin --accept-license "$HOME/tizen-studio"
-          rm tizen.bin
-
-      - uses: actions/cache/save@v6
-        if: steps.tizen-cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/tizen-studio
-            ~/tizen-studio-data
-          key: ${{ steps.tizen-cache.outputs.cache-primary-key }}
+          installer="$HOME/tizen-installer/tizen.bin"
+          if [ ! -f "$installer" ]; then
+            mkdir -p "$HOME/tizen-installer"
+            curl -fsSL -o "$installer" "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
+          fi
+          echo "$TIZEN_STUDIO_SHA256  $installer" | sha256sum -c -
+          chmod +x "$installer"
+          "$installer" --accept-license "$HOME/tizen-studio"
 
       - name: Add Tizen CLI to the PATH
         run: echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
