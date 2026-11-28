@@ -93,8 +93,19 @@ jobs:
           fi
           export CERT_PASSWORD
           tizen security-profiles add -n Jellyfin -a "$RUNNER_TEMP/author.p12" -p "$CERT_PASSWORD"
-          profiles="$HOME/tizen-studio-data/profile/profiles.xml"
-          sed -i "s|$HOME/tizen-studio-data/tools/certificate-generator/certificates/distributor/tizen-distributor-signer.pwd|tizenpkcs12passfordsigner|g; s|password=\"\"|password=\"tizenpkcs12passfordsigner\"|g" "$profiles"
+          # Without a keyring the CLI cannot read the .pwd files: store the passwords inline.
+          python3 - <<'PY'
+          import os, re
+          p = os.path.expanduser("~/tizen-studio-data/profile/profiles.xml")
+          x = open(p).read()
+          def fix(m):
+              item = m.group(0)
+              pw = os.environ["CERT_PASSWORD"] if 'distributor="0"' in item else "tizenpkcs12passfordsigner"
+              return re.sub(r'password="[^"]*"', lambda _: f'password="{pw}"', item)
+          x = re.sub(r'<profileitem [^>]*/>', fix, x)
+          open(p, "w").write(x)
+          PY
+          tizen cli-config "profiles.path=$HOME/tizen-studio-data/profile/profiles.xml"
 
           tizen build-web -e ".*" -e gulpfile.babel.js -e README.md -e "node_modules/*" -e "package*.json" -e "yarn.lock"
           cat > "$RUNNER_TEMP/package.exp" <<'EXP'
