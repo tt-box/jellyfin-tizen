@@ -4,6 +4,7 @@
  * Usage:
  *   TV_IP=192.168.1.50 npm run deploy                     package www/ and install it
  *   TV_IP=192.168.1.50 npm run deploy -- path/to/app.wgt  install an existing WGT (e.g. a CI build)
+ *   TV_IP=192.168.1.50 npm run deploy -- --debug [app.wgt]  launch it with the web inspector (Chrome DevTools)
  *
  * Environment:
  *   TV_IP          TV address (Developer mode "Host PC IP" must be this computer)
@@ -22,8 +23,11 @@ const sdb = home ? path.join(home, 'tools', windows ? 'sdb.exe' : 'sdb') : 'sdb'
 
 function run(command: string, args: string[], cwd = process.cwd()): string {
     console.info(`> ${path.basename(command)} ${args.join(' ')}`);
-    // .bat files only run through the shell on Windows; stdin stays the terminal for the password prompts
-    const result = spawnSync(command, args, { cwd, shell: windows, stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8' });
+    // .bat files only run through the shell on Windows, which does not quote the arguments
+    const shell = windows && !command.endsWith('.exe') && !/^sdb$/.test(command);
+    const quoted = shell ? args.map((arg) => (/[\s&|<>^"]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg)) : args;
+    // stdin stays the terminal for the password prompts
+    const result = spawnSync(command, quoted, { cwd, shell, stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8' });
     process.stdout.write(result.stdout ?? '');
 
     // The Tizen CLI may exit with 0 on errors: check its output too
@@ -42,7 +46,10 @@ if (!ip) {
 const appId = /<tizen:application\s[^>]*\bid="([^"]+)"/.exec(readFileSync('config.xml', 'utf8'))?.[1];
 if (!appId) throw new Error('No <tizen:application id="..."> in config.xml');
 
-let wgt = process.argv[2] ? path.resolve(process.argv[2]) : '';
+const args = process.argv.slice(2);
+const debug = args.includes('--debug');
+const wgtArg = args.find((arg) => !arg.startsWith('--'));
+let wgt = wgtArg ? path.resolve(wgtArg) : '';
 
 if (!wgt) {
     if (!existsSync('www/index.html') || !existsSync('www/tizen.js')) {
@@ -68,6 +75,26 @@ if (!existsSync(wgt)) throw new Error(`${wgt} not found`);
 const serial = ip.includes(':') ? ip : `${ip}:26101`;
 run(sdb, ['connect', serial]);
 run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
-run(tizenCli, ['run', '-p', appId, '-s', serial]);
 
-console.info(`${appId} installed and launched on ${serial}`);
+if (!debug) {
+    run(tizenCli, ['run', '-p', appId, '-s', serial]);
+    console.info(`${appId} installed and launched on ${serial}`);
+} else {
+    // One shell argument: "sdb shell 0 debug <app>" without quotes is closed by the TV
+    const output = run(sdb, ['-s', serial, 'shell', `0 debug ${appId}`]);
+    const port = /port:\s*(\d+)/.exec(output)?.[1];
+    if (!port) throw new Error('No debug port in the sdb output');
+
+    run(sdb, ['-s', serial, 'forward', `tcp:${port}`, `tcp:${port}`]);
+
+    // The inspector needs a moment to listen
+    let pages: { devtoolsFrontendUrl?: string }[] = [];
+    for (let attempt = 0; attempt < 10 && !pages.length; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        pages = await fetch(`http://127.0.0.1:${port}/json`).then((response) => response.json() as Promise<typeof pages>).catch(() => []);
+    }
+
+    const frontend = pages[0]?.devtoolsFrontendUrl;
+    console.info(`${appId} launched in debug mode on ${serial}`);
+    console.info(frontend ? `Inspector: http://127.0.0.1:${port}${frontend}` : `Inspector: http://127.0.0.1:${port}/json`);
+}

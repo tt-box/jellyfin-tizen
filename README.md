@@ -148,6 +148,7 @@ With the TV in Developer Mode (its *Host PC IP* set to this computer) and `tizen
 ```sh
 TV_IP=192.168.1.50 npm run deploy                         # package www/ with the active certificate profile, install and launch
 TV_IP=192.168.1.50 npm run deploy -- ~/Downloads/Jellyfin.wgt  # install a WGT built by the CI
+TV_IP=192.168.1.50 npm run deploy -- --debug                 # launch it with the web inspector: open the printed URL in Chrome
 ```
 
 > `TIZEN_PROFILE` selects another security profile. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID.
