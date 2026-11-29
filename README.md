@@ -16,7 +16,7 @@
 <a href="https://github.com/jellyfin/jellyfin-tizen"><img alt="Upstream" src="https://img.shields.io/badge/upstream-jellyfin%2Fjellyfin--tizen-00a4dc?logo=github"/></a>
 <br/>
 <img alt="TypeScript" src="https://img.shields.io/github/package-json/dependency-version/tt-box/jellyfin-tizen/dev/typescript?logo=typescript&amp;logoColor=white&amp;color=3178c6"/>
-<img alt="Node.js" src="https://img.shields.io/github/package-json/engines/tt-box/jellyfin-tizen?label=node&amp;color=5fa04e&amp;logo=nodedotjs&amp;logoColor=white"/>
+<img alt="Node.js" src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Ftt-box%2Fjellyfin-tizen%2Fmaster%2Fpackage.json&amp;query=%24.engines.node&amp;label=node&amp;color=5fa04e&amp;logo=nodedotjs&amp;logoColor=white"/>
 <img alt="Tizen" src="https://img.shields.io/badge/Tizen-7.0%2B-1428a0?logo=samsung&amp;logoColor=white"/>
 <a href="https://github.com/tt-box/jellyfin-tizen/blob/master/.github/dependabot.yml"><img alt="Dependabot" src="https://img.shields.io/badge/dependabot-auto--merge-025e8c?logo=dependabot&amp;logoColor=white"/></a>
 <a href="https://github.com/tt-box/jellyfin-tizen/blob/master/LICENSE"><img alt="License" src="https://img.shields.io/github/license/tt-box/jellyfin-tizen"/></a>
