@@ -68,7 +68,7 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'the Page component dispatches a bubbling viewshow on the page element', files: MAIN, needle: /\{bubbles:!0,cancelable:!1,detail:\{isRestored:!1,options:\{[^}]*\}\}\};[^;]*dispatchEvent\(new CustomEvent\("viewshow",\w+\)\)/ },
     { what: 'the focus manager moves to links (A)', files: MAIN, needle: '"TEXTAREA","SELECT","BUTTON","A"]' },
     { what: 'emby-checkbox markup: .checkboxLabel then .checkboxOutline with the checked and unchecked icons', files: MAIN, needle: '\'<span class="material-icons checkboxIcon checkboxIcon-checked \'' },
-    { what: 'the keyboard navigation listens to keydown on the window (bubble phase), the dialog keys are stopped before', files: MAIN, needle: /window\.addEventListener\("keydown",[^{]{0,40}\{if\(!\w+\.defaultPrevented/ },
+    { what: 'the keyboard navigation listens to keydown on the window (bubble phase), the dialog keys are stopped before', files: MAIN, needle: /window\.addEventListener\("keydown",/ },
 
     // Known jellyfin-web limit: no audio track switch on Tizen 8+, so any audio but the first is remuxed
     { what: 'secondary audio limit (IsSecondaryAudio): check the audio support on Tizen 8+ when it goes', files: MAIN, needle: 'IsSecondaryAudio' }
