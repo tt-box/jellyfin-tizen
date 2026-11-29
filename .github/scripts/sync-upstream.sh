@@ -89,6 +89,7 @@ open_issue_once() { # <title> <body> <marker>: as open_issue, but no comment whe
 }
 
 # The upstream commit HEAD contains, whatever happens below (release notes cite it)
+# shellcheck disable=SC2329 # invoked by the EXIT trap below
 report_upstream() {
     if [ -n "${upstream:-}" ] && [ -n "${GITHUB_OUTPUT:-}" ]; then
         echo "upstream=$(git merge-base HEAD "$upstream")" >> "$GITHUB_OUTPUT"
