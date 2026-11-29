@@ -29,15 +29,16 @@ jobs:
       sha: ${{ steps.push.outputs.sha }}
       changed: ${{ steps.push.outputs.changed }}
       web: ${{ steps.check.outputs.web }}
-    env:
-      GH_TOKEN: ${{ github.token }}
+      validate: ${{ steps.check.outputs.validate }}
+      upstream: ${{ steps.sync.outputs.upstream }}
     steps:
+      # No token left in .git/config: upstream code is merged and run (npm scripts) in this job.
+      # The pushes get theirs from .github/scripts/git-push.sh (PUSH_TOKEN), for that command only.
       - uses: actions/checkout@v7
         with:
           ref: master
           fetch-depth: 0
-          # Optional SYNC_TOKEN (Contents + Workflows write) lets upstream merges touching .github/workflows be pushed
-          token: ${{ secrets.SYNC_TOKEN || github.token }}
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -50,26 +51,42 @@ jobs:
 
       # Never blocks the Jellyfin Web update: conflicts and changes to port are reported as issues
       - name: Sync with upstream
+        id: sync
         env:
           PUSH_BRANCH: maintain/next
+          # Optional SYNC_TOKEN (Contents + Workflows write) lets upstream merges touching .github/workflows be pushed
+          PUSH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          HAS_SYNC_TOKEN: ${{ secrets.SYNC_TOKEN != '' }}
+          GH_TOKEN: ${{ github.token }}
         run: .github/scripts/sync-upstream.sh
 
       - name: Update Jellyfin Web version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           latest=$(gh api repos/jellyfin/jellyfin-web/releases/latest --jq .tag_name)
           current=$(tr -d '[:space:]' < .jellyfin-web-version)
-          if [ -n "$latest" ] && [ "$latest" != "$current" ]; then
-            echo "$latest" > .jellyfin-web-version
-            git commit -qam "Update Jellyfin Web to $latest"
-            echo "Jellyfin Web: $current -> $latest" >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "$latest" ] || [ "$latest" = "$current" ]; then exit 0; fi
+          # Never goes down (semver order): an upstream release withdrawn or re-tagged could make
+          # "latest" older than the version already shipped
+          newest=$(printf '%s\n%s\n' "${current#v}" "${latest#v}" | sort -V | tail -1)
+          if [ "$newest" != "${latest#v}" ]; then
+            echo "::warning::Latest Jellyfin Web release $latest is older than $current: $current is kept"
+            exit 0
           fi
+          echo "$latest" > .jellyfin-web-version
+          git commit -qam "Update Jellyfin Web to $latest"
+          echo "Jellyfin Web: $current -> $latest" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check if a release is needed
         id: check
         env:
+          GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
-          # What ends up in the app: tests, tooling, workflows and docs do not make a release
-          APP_FILES: src tsconfig.json config.xml icon.png index.html scripts/build.ts scripts/adapter.ts .jellyfin-web-version
+          # What ends up in the app or how it is built: tests, other tooling, workflows and docs do not make a release
+          APP_FILES: >-
+            src tsconfig.json config.xml icon.png index.html scripts/build.ts scripts/adapter.ts scripts/stage.ts
+            .jellyfin-web-version jellyfin-web.build.json .node-version
         run: |
           web=$(tr -d '[:space:]' < .jellyfin-web-version)
           read -r -a app_files <<< "$APP_FILES"
@@ -77,6 +94,12 @@ jobs:
           release=false
           if [ "$FORCE" = "true" ] || [ -z "$last" ] \
              || ! git diff --quiet "$last" HEAD -- "${app_files[@]}"; then
+            release=true
+          fi
+          # Of the lock file only TypeScript changes the app (it compiles the adapter): other
+          # dependency updates (tests, types) do not replace the pending draft every week
+          ts_version() { git show "$1:package-lock.json" 2> /dev/null | jq -r '.packages["node_modules/typescript"].version // ""'; }
+          if [ -n "$last" ] && [ "$(ts_version "$last")" != "$(ts_version HEAD)" ]; then
             release=true
           fi
           # Version = Jellyfin Web major.minor + a patch counting this app's releases for it
@@ -93,24 +116,39 @@ jobs:
             next=${current##*.}
           fi
           version="$majmin.$next"
-          if [ "$release" = "true" ]; then
-            npm run --silent version:set -- "$version"
-            git diff --quiet || git commit -qam "Release $version"
+          # A new Jellyfin Web major or minor version since the latest published release: the
+          # draft must be tried on a TV before it is published
+          published=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
+          validate=false
+          if [ -n "$published" ] && [ "$(echo "${published#v}" | cut -d. -f1-2)" != "$majmin" ]; then
+            validate=true
           fi
           {
             echo "release=$release"
             echo "version=$version"
             echo "web=$web"
+            echo "validate=$validate"
           } >> "$GITHUB_OUTPUT"
-          echo "Last release: ${last:-none}, release needed: $release ($version)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Last tag: ${last:-none}, release needed: $release ($version), to validate on a TV: $validate" >> "$GITHUB_STEP_SUMMARY"
+
+      # Runs repository (maybe just merged upstream) code: no token in its environment
+      - name: Set the release version
+        if: steps.check.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          npm run --silent version:set -- "$VERSION"
+          git diff --quiet || git commit -qam "Release $VERSION"
 
       # master only moves to a commit that was built: see the publish job
       - name: Push to maintain/next
         id: push
+        env:
+          PUSH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
         run: |
           changed=false
           if [ "$(git rev-list --count origin/master..HEAD)" -gt 0 ]; then
-            git push -q -f origin HEAD:refs/heads/maintain/next
+            bash .github/scripts/git-push.sh -q -f origin HEAD:refs/heads/maintain/next
             changed=true
           fi
           {
@@ -174,64 +212,143 @@ jobs:
         with:
           subject-path: Jellyfin.wgt
 
-      - name: Create draft release
+      - name: Create or update the draft release
+        env:
+          UPSTREAM: ${{ needs.update.outputs.upstream }}
+          VALIDATE: ${{ needs.update.outputs.validate }}
         run: |
+          repo="$GITHUB_REPOSITORY"
           tag="v$VERSION"
-          upstream=$(gh api repos/jellyfin/jellyfin-tizen/commits/master --jq .sha)
-          tag_sha() { # commit of a tag, empty when there is none
-            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$1" > /dev/null 2>&1; then
-              gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/$1" --jq .object.sha
+          title="Jellyfin $VERSION"
+          tag_sha() { # commit of a tag (an annotated tag is dereferenced), empty when there is none
+            gh api "repos/$repo/git/ref/tags/$1" > /dev/null 2>&1 || return 0
+            local type sha
+            read -r type sha < <(gh api "repos/$repo/git/ref/tags/$1" --jq '.object.type + " " + .object.sha')
+            if [ "$type" = "tag" ]; then
+              gh api "repos/$repo/git/tags/$sha" --jq .object.sha
+            else
+              echo "$sha"
             fi
           }
 
           # Replace the previous draft releases of this workflow (v* tags) and their tags, but the one
           # of this very build (a re-run)
-          for old in $(gh release list -R "$GITHUB_REPOSITORY" --json tagName,isDraft \
+          for old in $(gh release list -R "$repo" --json tagName,isDraft \
               --jq '.[] | select(.isDraft and (.tagName | startswith("v"))) | .tagName'); do
             old_sha=$(tag_sha "$old")
             if [ "$old" = "$tag" ] && [ "$old_sha" = "$SHA" ]; then continue; fi
-            gh release delete "$old" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            gh release delete "$old" -R "$repo" --yes --cleanup-tag
           done
 
+          # A tag left without a release (deleted draft, failed run) does not block the release: it is
+          # moved to the built commit. A tag of a published release never is.
           current=$(tag_sha "$tag")
           if [ -z "$current" ]; then
-            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" > /dev/null
+            gh api "repos/$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" > /dev/null
           elif [ "$current" != "$SHA" ]; then
-            echo "::error::Tag $tag already exists on $current, not on $SHA"
-            exit 1
+            if [ "$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft 2> /dev/null)" = "false" ]; then
+              echo "::error::$tag is a published release (on ${current:0:7}): it is not moved to ${SHA:0:7}. Bump the version (npm run version:set) or delete that release, then run Maintain again."
+              exit 1
+            fi
+            echo "::warning::Tag $tag had no release (on ${current:0:7}): moved to ${SHA:0:7}"
+            gh api -X PATCH "repos/$repo/git/refs/tags/$tag" -f sha="$SHA" -F force=true > /dev/null
           fi
 
+          # Computed from the WGT uploaded by this run, also when it replaces the one of a draft
           checksum=$(sha256sum Jellyfin.wgt | cut -d' ' -f1)
-          notes="Jellyfin Web [$WEB](https://github.com/jellyfin/jellyfin-web/releases/tag/$WEB), jellyfin-tizen upstream ${upstream:0:7}.
+          checksum_line="- SHA-256 de \`Jellyfin.wgt\` : \`$checksum\`"
+          footer="## Vérification
+          $checksum_line
+          - Provenance : \`gh attestation verify Jellyfin.wgt -R $repo\`"
+          body="$RUNNER_TEMP/notes.md"
 
-          SHA-256 of \`Jellyfin.wgt\`: \`$checksum\` (build provenance: \`gh attestation verify Jellyfin.wgt -R $GITHUB_REPOSITORY\`)."
-          if gh release view "$tag" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$tag" Jellyfin.wgt -R "$GITHUB_REPOSITORY" --clobber
+          if gh release view "$tag" -R "$repo" > /dev/null 2>&1; then
+            # Re-run: new WGT, its checksum is updated in the notes; the rest of them (maybe edited by hand) is kept
+            gh release upload "$tag" Jellyfin.wgt -R "$repo" --clobber
+            gh release view "$tag" -R "$repo" --json body --jq .body > "$body"
+            if grep -q '^- SHA-256 de .Jellyfin[.]wgt. : ' "$body"; then
+              CHECKSUM_LINE="$checksum_line" awk '/^- SHA-256 de .Jellyfin[.]wgt. : / { print ENVIRON["CHECKSUM_LINE"]; next } { print }' \
+                "$body" > "$body.new"
+              mv "$body.new" "$body"
+            else
+              printf '\n%s\n' "$footer" >> "$body"
+            fi
+            gh release edit "$tag" -R "$repo" --title "$title" --notes-file "$body"
+            exit 0
+          fi
+
+          # Notes written in the repository for this version, else generated (.github/release.yml)
+          if gh api "repos/$repo/contents/docs/releases/$VERSION.md?ref=$SHA" \
+              -H 'Accept: application/vnd.github.raw+json' > "$body.repo" 2> /dev/null; then
+            mv "$body.repo" "$body"
           else
             # Changes since the latest published release
-            previous=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
-            gh release create "$tag" Jellyfin.wgt -R "$GITHUB_REPOSITORY" --draft --verify-tag \
-              --title "Jellyfin $VERSION" --notes "$notes" --generate-notes ${previous:+--notes-start-tag "$previous"}
+            previous=$(gh release view -R "$repo" --json tagName --jq .tagName 2> /dev/null || true)
+            header="Jellyfin Web [$WEB](https://github.com/jellyfin/jellyfin-web/releases/tag/$WEB)"
+            if [ -n "$UPSTREAM" ]; then
+              header="$header, jellyfin-tizen upstream [${UPSTREAM:0:7}](https://github.com/jellyfin/jellyfin-tizen/commit/$UPSTREAM)"
+            fi
+            {
+              echo "$header."
+              echo
+              gh api "repos/$repo/releases/generate-notes" -f tag_name="$tag" -f target_commitish="$SHA" \
+                ${previous:+-f previous_tag_name="$previous"} --jq .body
+            } > "$body"
           fi
+          {
+            if [ "$VALIDATE" = "true" ]; then
+              echo "> [!WARNING]"
+              echo "> **⚠️ À valider sur TV** : Jellyfin Web $WEB change de version majeure ou mineure. Installez ce brouillon sur une TV et vérifiez la lecture avant de le publier."
+              echo
+            fi
+            cat "$body"
+            printf '\n%s\n' "$footer"
+          } > "$body.final"
+          gh release create "$tag" Jellyfin.wgt -R "$repo" --draft --verify-tag --title "$title" --notes-file "$body.final"
 
-  # A failed run opens (or comments) an issue instead of failing silently in the Actions tab
+  # A failed run opens an issue (or comments the open one) instead of failing silently in the
+  # Actions tab; the next successful run closes it
   notify:
     needs: [update, build, publish, release]
-    if: failure()
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     permissions:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
+      FAILED: ${{ contains(needs.*.result, 'failure') }}
+      UPDATE: ${{ needs.update.result }}
+      BUILD: ${{ needs.build.result }}
+      PUBLISH: ${{ needs.publish.result }}
+      RELEASE: ${{ needs.release.result }}
     steps:
-      - name: Report the failure
+      - name: Report the result
         run: |
           title="Maintain failed"
-          body="Run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed. A build failure leaves master as it was (the changes stay on \`maintain/next\`)."
-          echo "::error::$body"
-          # Issues may be disabled on the repository: the annotation above stays
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # Issues may be disabled on the repository: the annotations stay
           existing=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
             --jq ".[] | select(.title == \"$title\") | .number" 2> /dev/null | head -1 || true)
+
+          if [ "$FAILED" != "true" ]; then
+            if [ -n "$existing" ]; then
+              gh issue close "$existing" -R "$GITHUB_REPOSITORY" --comment "Run $run succeeded." || true
+            fi
+            exit 0
+          fi
+
+          # What the failure left behind depends on the job that failed
+          if [ "$UPDATE" = "failure" ]; then
+            what="The update job failed (upstream sync, Jellyfin Web version or push to \`maintain/next\`): master and the releases are unchanged."
+          elif [ "$BUILD" = "failure" ]; then
+            what="The build failed: master was not moved, the changes stay on \`maintain/next\` until a run builds them."
+          elif [ "$PUBLISH" = "failure" ]; then
+            what="The build passed but master could not be fast-forwarded to it (master moved meanwhile, or the token may not update it): the changes stay on \`maintain/next\` and no release was drafted."
+          else
+            what="The draft release could not be created or updated (master is up to date): re-run the failed jobs."
+          fi
+          body="Run $run failed. $what"
+          echo "::error::$body"
           if [ -n "$existing" ]; then
             gh issue comment "$existing" -R "$GITHUB_REPOSITORY" --body "$body" || true
           else

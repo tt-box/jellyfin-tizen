@@ -2,8 +2,10 @@
 
 // Render PGS/VobSub on the TV (libbitsub) instead of burning them in on the server, which
 // transcodes the whole video. Only a default: the subtitle settings can still turn it off.
-if (localStorage.getItem('subtitlerenderpgs') === null) {
-    localStorage.setItem('subtitlerenderpgs', 'true');
+function applyProfileDefaults(): void {
+    if (readStorage('subtitlerenderpgs') === null) {
+        writeStorage('subtitlerenderpgs', 'true');
+    }
 }
 
 // Prefer fMP4-HLS for transcoding (keeps AV1/HEVC in copy), as a per user default:
@@ -42,13 +44,14 @@ function fixHevcProfile(profile: DeviceProfile): void {
         if (codecProfile.Type !== 'Video' || codecProfile.Codec !== 'hevc') continue;
 
         for (const condition of codecProfile.Conditions ?? []) {
-            if (condition.Property === 'VideoProfile' && !condition.Value.includes('main 10')) {
+            // Value may be missing in a profile: only a list of profiles is completed
+            if (condition.Property === 'VideoProfile' && typeof condition.Value === 'string' && !condition.Value.includes('main 10')) {
                 console.log('Forcing HEVC Main10 support');
                 condition.Value = 'main|main 10';
             }
 
             // Only raise it: never lower a level the TV reports
-            if (condition.Property === 'VideoLevel' && Number(condition.Value) < 153) {
+            if (condition.Property === 'VideoLevel' && typeof condition.Value === 'string' && Number(condition.Value) < 153) {
                 condition.Value = '153';
             }
         }

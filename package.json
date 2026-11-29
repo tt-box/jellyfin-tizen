@@ -7,11 +7,12 @@
     "url": "git+https://github.com/tt-box/jellyfin-tizen.git"
   },
   "scripts": {
-    "build": "node scripts/build.ts && npm run adapter",
-    "adapter": "tsc -p tsconfig.json && node scripts/adapter.ts",
+    "build": "node --env-file-if-exists=.env scripts/build.ts && npm run adapter",
+    "adapter": "node -e \"require('node:fs').rmSync('.adapter',{recursive:true,force:true})\" && tsc -p tsconfig.json && node scripts/adapter.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p scripts/tsconfig.json",
     "test": "npm run adapter && node --test \"test/**/*.test.ts\"",
     "test:coverage": "npm run adapter && node --test --experimental-test-coverage --test-coverage-include=www/tizen.js --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=90 \"test/**/*.test.ts\"",
+    "stage": "node scripts/stage.ts",
     "deploy": "npm run adapter && node --env-file-if-exists=.env scripts/deploy.ts",
     "version:set": "node scripts/set-version.ts"
   },

@@ -17,11 +17,9 @@ let lastReport: PlaybackReport = {};
 const trackedClients = new WeakSet<JellyfinApiClient>();
 const normalizeId = (id: string): string => id.replace(/-/g, '').toLowerCase();
 
-function trackPlaybackReports(): void {
-    const api = window.ApiClient;
-    if (!api || trackedClients.has(api)) return;
-    trackedClients.add(api);
-
+// The only place that overrides jellyfin-apiclient: if jellyfin-web stops reporting through
+// these methods (e.g. through the SDK), only the stream URL and the session are left
+function interceptPlaybackReports(api: JellyfinApiClient): void {
     for (const method of ['reportPlaybackStart', 'reportPlaybackProgress'] as const) {
         const report = api[method];
         if (typeof report !== 'function') continue;
@@ -38,6 +36,35 @@ function trackPlaybackReports(): void {
             return report.call(this, info, ...rest);
         };
     }
+}
+
+function trackPlaybackReports(): void {
+    const api = window.ApiClient;
+    if (!api || trackedClients.has(api)) return;
+    trackedClients.add(api);
+    interceptPlaybackReports(api);
+}
+
+// Warned once: playback has run this long and no report went through ApiClient
+const REPORT_WARN_DELAY = 30000;
+let reportWarned = false;
+let reportCheck = 0;
+
+function checkPlaybackReports(): void {
+    if (reportWarned || reportCheck || lastReport.ItemId) return;
+    reportCheck = setTimeout(() => {
+        reportCheck = 0;
+        // Paused or stopped meanwhile: the next 'playing' checks again
+        if (reportWarned || lastReport.ItemId || !isPlaying()) return;
+        reportWarned = true;
+        console.warn('No playback report captured after 30 s of playback: jellyfin-web may report through the SDK now, a restart after standby uses the server session instead');
+    }, REPORT_WARN_DELAY);
+}
+
+function onPlaying(): void {
+    // window.ApiClient is created by jellyfin-web after this script
+    trackPlaybackReports();
+    checkPlaybackReports();
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -62,6 +89,18 @@ const RESTART_ATTEMPTS = 8;
 const RESTART_RETRY_DELAY = 2500;
 const RESTART_CHECK_DELAY = 8000;
 
+// Streams of the server session, when it still plays this item (or does not say which)
+function getSessionState(session: JellyfinSession, itemId: string): PlaybackReport {
+    const playing = session.NowPlayingItem?.Id;
+    const state = session.PlayState;
+    if (!state || (playing && normalizeId(playing) !== normalizeId(itemId))) return {};
+    return {
+        MediaSourceId: state.MediaSourceId ?? undefined,
+        AudioStreamIndex: state.AudioStreamIndex,
+        SubtitleStreamIndex: state.SubtitleStreamIndex
+    };
+}
+
 // Plays the item again from a position, with the same media source and streams, through the
 // remote control API of the server (what "Resume" does)
 async function restartServerStream(media: HTMLMediaElement, position: number): Promise<void> {
@@ -75,20 +114,25 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
         throw new Error('The stream is not from the current server');
     }
 
-    const state = lastReport.ItemId === normalizeId(itemId) ? lastReport : {};
-    const query: Record<string, string | number> = { playCommand: 'PlayNow', itemIds: normalizeId(itemId) };
-
+    const reported = lastReport.ItemId === normalizeId(itemId) ? lastReport : undefined;
     // Live TV: a new tune of the channel, its media source is gone
     const live = url.searchParams.has('LiveStreamId') || !Number.isFinite(media.duration);
-    if (!live) {
-        query.startPositionTicks = Math.round(position * 1e7);
-        const mediaSourceId = state.MediaSourceId ?? url.searchParams.get('MediaSourceId');
-        if (mediaSourceId) query.mediaSourceId = mediaSourceId;
-    }
 
-    const audio = state.AudioStreamIndex ?? url.searchParams.get('AudioStreamIndex');
-    if (audio !== null && audio !== undefined) query.audioStreamIndex = audio;
-    query.subtitleStreamIndex = state.SubtitleStreamIndex ?? url.searchParams.get('SubtitleStreamIndex') ?? -1;
+    // Streams: the last report, else the play state of the server session, else the stream URL
+    const buildQuery = (state: PlaybackReport): Record<string, string | number> => {
+        const query: Record<string, string | number> = { playCommand: 'PlayNow', itemIds: normalizeId(itemId) };
+
+        if (!live) {
+            query.startPositionTicks = Math.round(position * 1e7);
+            const mediaSourceId = state.MediaSourceId ?? url.searchParams.get('MediaSourceId');
+            if (mediaSourceId) query.mediaSourceId = mediaSourceId;
+        }
+
+        const audio = state.AudioStreamIndex ?? url.searchParams.get('AudioStreamIndex');
+        if (audio !== null && audio !== undefined) query.audioStreamIndex = audio;
+        query.subtitleStreamIndex = state.SubtitleStreamIndex ?? url.searchParams.get('SubtitleStreamIndex') ?? -1;
+        return query;
+    };
 
     for (let attempt = 1; attempt <= RESTART_ATTEMPTS; attempt++) {
         try {
@@ -99,6 +143,7 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
             const [session] = await api.getSessions({ deviceId: api.deviceId() });
             if (!session) throw new Error('No session for this device yet');
 
+            const query = buildQuery(reported ?? getSessionState(session, itemId));
             console.log(`Restarting the playback at ${Math.round(position)} s (attempt ${attempt})`);
             const loaded = waitForNewSource(RESTART_CHECK_DELAY);
             await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) });
@@ -117,12 +162,9 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
 let hiddenAt = 0;
 const lastPause = new WeakMap<HTMLMediaElement, number>();
 
-document.addEventListener('pause', (e) => {
+function onPause(e: Event): void {
     if (e.target instanceof HTMLMediaElement) lastPause.set(e.target, Date.now());
-}, true);
-
-// window.ApiClient is created by jellyfin-web after this script
-document.addEventListener('playing', trackPlaybackReports, true);
+}
 
 function resumeMedia(media: HTMLMediaElement): void {
     if (media.paused) {
@@ -131,7 +173,7 @@ function resumeMedia(media: HTMLMediaElement): void {
 }
 
 // Pause the media while the app is in the background (Home, multitasking), resume it after
-document.addEventListener('visibilitychange', () => {
+function onVisibilityChange(): void {
     const now = Date.now();
     const medias = Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'));
 
@@ -174,4 +216,10 @@ document.addEventListener('visibilitychange', () => {
         }
         resumeMedia(media);
     }
-});
+}
+
+function installBackground(): void {
+    document.addEventListener('pause', onPause, true);
+    document.addEventListener('playing', onPlaying, true);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+}

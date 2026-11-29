@@ -1,13 +1,36 @@
 // Shared by the other parts: debug logs, Tizen version, product info
 
+// Parts only declare: the startup runs in src/main.ts, one install function per part
+
+// localStorage can throw (storage disabled or full): a failed read is "not set", a failed write is lost
+function readStorage(key: string): string | null {
+    try {
+        return localStorage.getItem(key);
+    } catch (error) {
+        console.warn(`Cannot read ${key}`, error);
+        return null;
+    }
+}
+
+function writeStorage(key: string, value: string): void {
+    try {
+        localStorage.setItem(key, value);
+    } catch (error) {
+        console.warn(`Cannot write ${key}`, error);
+    }
+}
+
 // Verbose logs of the NativeShell calls: localStorage.setItem('tizenDebug', 'true') and restart
-const DEBUG = localStorage.getItem('tizenDebug') === 'true';
+let DEBUG = false;
 
 function debugLog(...args: unknown[]): void {
     if (DEBUG) console.log(...args);
 }
 
-console.log('Tizen adapter');
+function installCore(): void {
+    console.log('Tizen adapter');
+    DEBUG = readStorage('tizenDebug') === 'true';
+}
 
 // Tizen platform version, from the user agent ("... Tizen 10.0) ...")
 const TIZEN_VERSION = parseFloat(/Tizen (\d+(?:\.\d+)?)/.exec(navigator.userAgent)?.[1] ?? '0');

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { advance, loadAdapter, plain, TIZEN_10 } from '../helpers/adapter.ts';
+import { loadAdapter, logged, type Page, plain, TIZEN_10 } from '../helpers/adapter.ts';
 
-const screenOf = async (page: object): Promise<unknown> => {
+const screenOf = async (page: Page): Promise<unknown> => {
     const { AppHost } = loadAdapter(TIZEN_10, page).NativeShell;
     await AppHost.init();
     return plain(AppHost.screen());
@@ -19,23 +19,50 @@ test('a UI already in UHD (3840 wide) is not scaled again, 3839 is', async () =>
     assert.deepEqual(await screenOf({ display: { resolutionWidth: 3839, resolutionHeight: 2160 } }), { width: 7678, height: 4320 });
 });
 
-test('a failing display info leaves no screen size, init still resolves', async () => {
-    assert.equal(await screenOf({ display: 'error' }), null);
-    assert.equal(await screenOf({ display: 'throw' }), null);
+test('no screen size before init', () => {
+    assert.equal(loadAdapter(TIZEN_10).NativeShell.AppHost.screen(), null);
 });
 
-test('init waits at most 2 s for the display info, a late answer is still applied', async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const context = loadAdapter(TIZEN_10, { display: 'never' });
+test('a failing display info (error callback or exception) leaves no screen size, init still resolves', async () => {
+    for (const display of ['error', 'throw'] as const) {
+        const adapter = loadAdapter(TIZEN_10, { display });
+        const info = plain(await adapter.NativeShell.AppHost.init());
+        assert.equal(info.appName, 'Jellyfin for Tizen');
+        assert.equal(adapter.NativeShell.AppHost.screen(), null);
+        assert.deepEqual(logged(adapter, 'error'), ['DISPLAY info failed'], display);
+    }
+});
+
+test('init waits at most 2 s for the display info, a late answer is still applied', async () => {
+    const adapter = loadAdapter(TIZEN_10, { display: 'never', storage: { _deviceId2: 'stored' } });
     let done = false;
-    context.NativeShell.AppHost.init().then(() => { done = true; });
+    const init = adapter.NativeShell.AppHost.init().then(() => { done = true; });
 
-    await advance(t, 1999, 1999);
+    await adapter.advance(1999);
     assert.equal(done, false);
-    await advance(t, 1, 1);
+    await adapter.advance(1);
     assert.equal(done, true);
-    assert.equal(context.NativeShell.AppHost.screen(), null);
+    await init;
+    assert.equal(adapter.NativeShell.AppHost.screen(), null);
+    assert.deepEqual(logged(adapter, 'warn'), ['DISPLAY info timed out']);
 
-    context.calls.display[0]({ resolutionWidth: 1920, resolutionHeight: 1080 });
-    assert.deepEqual(plain(context.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+    adapter.calls.display[0]!({ resolutionWidth: 1920, resolutionHeight: 1080 });
+    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+});
+
+test('the display info is read once, however many times init is called', async () => {
+    const adapter = loadAdapter(TIZEN_10, { display: 'never', storage: { _deviceId2: 'stored' } });
+    const first = adapter.NativeShell.AppHost.init();
+    const second = adapter.NativeShell.AppHost.init();
+    await adapter.advance(2000);
+    await Promise.all([first, second]);
+    assert.equal(adapter.calls.display.length, 1);
+    assert.equal(adapter.clock.pending, 0); // the timeout is gone
+});
+
+test('an answer in time cancels the timeout', async () => {
+    const adapter = loadAdapter(TIZEN_10);
+    await adapter.NativeShell.AppHost.init();
+    assert.equal(adapter.clock.pending, 0);
+    assert.deepEqual(logged(adapter, 'warn'), []);
 });

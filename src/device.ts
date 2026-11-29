@@ -21,7 +21,7 @@ async function hashDuid(duid: string): Promise<string> {
 // Kept once generated, so that existing server sessions stay the same device
 async function getDeviceId(): Promise<string> {
     const duid = getProductInfo((productinfo) => productinfo.getDuid?.());
-    let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+    let deviceId = readStorage(DEVICE_ID_KEY);
 
     // Ids created by 4d43276 were the base64 DUID: replace them by the hash
     if (deviceId && duid && deviceId === btoa(`tizen|${duid}`).replace(/=/g, '1')) {
@@ -35,18 +35,35 @@ async function getDeviceId(): Promise<string> {
             console.warn('Cannot hash the DUID', error);
             deviceId = randomId();
         }
-        localStorage.setItem(DEVICE_ID_KEY, deviceId);
+        writeStorage(DEVICE_ID_KEY, deviceId);
     }
 
     return deviceId;
 }
 
+// Version of config.xml; a placeholder if Tizen cannot tell, rather than no NativeShell at all
+function getAppVersion(): string {
+    try {
+        return tizen.application.getCurrentApplication().appInfo.version;
+    } catch (error) {
+        console.warn('Cannot read the app version', error);
+        return '0.0.0';
+    }
+}
+
+// Filled by installAppInfo() at startup
 const AppInfo: AppInfo = {
-    deviceId: localStorage.getItem(DEVICE_ID_KEY) ?? '',
-    deviceName: getDeviceName(),
+    deviceId: '',
+    deviceName: 'Samsung Smart TV',
     appName: 'Jellyfin for Tizen',
-    appVersion: tizen.application.getCurrentApplication().appInfo.version
+    appVersion: '0.0.0'
 };
+
+function installAppInfo(): void {
+    AppInfo.deviceId = readStorage(DEVICE_ID_KEY) ?? '';
+    AppInfo.deviceName = getDeviceName();
+    AppInfo.appVersion = getAppVersion();
+}
 
 // List of supported features (values of jellyfin-web AppFeature)
 const SupportedFeatures: AppFeature[] = [

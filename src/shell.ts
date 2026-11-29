@@ -1,6 +1,15 @@
-// NativeShell
+// NativeShell, given to jellyfin-web by src/main.ts
 
-window.NativeShell = {
+// A failing retouch is skipped: the profile of jellyfin-web is better than no profile
+function retouchProfile(name: string, retouch: () => void): void {
+    try {
+        retouch();
+    } catch (error) {
+        console.warn(`Profile retouch ${name} failed, skipped`, error);
+    }
+}
+
+const Shell: NativeShell = {
     AppHost: {
         init() {
             debugLog('AppHost.init', { deviceName: AppInfo.deviceName, appVersion: AppInfo.appVersion });
@@ -50,14 +59,14 @@ window.NativeShell = {
 
         getDeviceProfile(profileBuilder: ProfileBuilder) {
             debugLog('AppHost.getDeviceProfile');
-            preferFmp4Hls();
+            retouchProfile('preferFmp4Hls', preferFmp4Hls);
             const profile = profileBuilder({
                 enableSsaRender: true,
                 maxVideoWidth: getMaxVideoWidth()
             });
-            fixHevcProfile(profile);
-            removeWindowsMedia(profile);
-            removeOpusFromHls(profile);
+            retouchProfile('fixHevcProfile', () => fixHevcProfile(profile));
+            retouchProfile('removeWindowsMedia', () => removeWindowsMedia(profile));
+            retouchProfile('removeOpusFromHls', () => removeOpusFromHls(profile));
             return profile;
         },
 
@@ -93,7 +102,7 @@ window.NativeShell = {
 
     openUrl(url: string, target?: string) {
         // Only the host: the URL comes from server metadata and may carry query parameters
-        debugLog('openUrl', { host: URL.canParse(url) ? new URL(url).host : '', target });
+        debugLog('openUrl', { host: getUrlHost(url), target });
         openUrl(url);
     },
 

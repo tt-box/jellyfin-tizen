@@ -1,148 +1,214 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dispatchedCodes, loadAdapter, TIZEN_10 } from '../helpers/adapter.ts';
+import { type Adapter, dispatchedCodes, loadAdapter, logged, type Page, receivedKeys, TIZEN_10 } from '../helpers/adapter.ts';
 
-const KEY_COUNT = 27; // media, channel, colour, Info, Caption, MTS, digits
+// Media, channel, colour, Info, Caption, MTS, digits
+const KEYS = ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaTrackPrevious', 'MediaTrackNext', 'MediaRewind', 'MediaFastForward',
+    'ChannelUp', 'ChannelDown', 'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue', 'Info', 'Caption', 'MTS',
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
-test('the remote keys are registered at load, in one batch when the TV has it', () => {
+const DIALOG = '<div class="dialogContainer"><div class="dialog opened"></div></div>';
+const BUTTONS = '<button class="btnSubtitles"></button><button class="btnAudio hide"></button><button class="btnVideoOsdSettings"></button>';
+
+const video = (page: Page = {}): Adapter => loadAdapter(TIZEN_10, { hash: '#/video', ...page });
+
+/** Focuses a new element of the page (a text field of the search, for instance) */
+function focus(adapter: Adapter, html: string): void {
+    adapter.document.body.insertAdjacentHTML('beforeend', html);
+    const element = adapter.document.querySelector('#focused');
+    assert.ok(element, 'no #focused element');
+    element.focus();
+    assert.equal(adapter.document.activeElement, element);
+}
+
+test('the remote keys are registered at load, in one batch when the TV has it', async () => {
     const batch = loadAdapter(TIZEN_10, { keyBatch: 'ok' });
-    batch.fireWindow('load');
+    await batch.advance(0);
     assert.equal(batch.calls.batches, 1);
-    assert.equal(batch.calls.keys.length, KEY_COUNT);
+    assert.deepEqual(batch.calls.keys, KEYS);
 
     const single = loadAdapter(TIZEN_10);
-    single.fireWindow('load');
-    assert.equal(single.calls.keys.length, KEY_COUNT);
+    assert.deepEqual(single.calls.keys, KEYS);
 });
 
-test('a failing batch or key does not stop the other keys', () => {
-    const failedBatch = loadAdapter(TIZEN_10, { keyBatch: 'throw' });
-    failedBatch.fireWindow('load');
-    assert.equal(failedBatch.calls.keys.length, KEY_COUNT);
+test('a failing batch (exception or error callback) or key does not stop the other keys', async () => {
+    for (const keyBatch of ['throw', 'error'] as const) {
+        const failedBatch = loadAdapter(TIZEN_10, { keyBatch });
+        await failedBatch.advance(0);
+        assert.equal(failedBatch.calls.batches, 1);
+        assert.deepEqual(failedBatch.calls.keys, KEYS, keyBatch);
+    }
 
     const failedKey = loadAdapter(TIZEN_10, { failingKey: 'Info' });
-    failedKey.fireWindow('load');
-    assert.equal(failedKey.calls.keys.length, KEY_COUNT - 1);
-    assert.ok(!failedKey.calls.keys.includes('Info'));
+    assert.deepEqual(failedKey.calls.keys, KEYS.filter((key) => key !== 'Info'));
+    assert.deepEqual(logged(failedKey, 'warn'), ['Cannot register key Info']);
+});
+
+test('keys the TV cannot register yet at load are registered at the window load', () => {
+    const late = loadAdapter(TIZEN_10, { tvinputdevice: 'late' });
+    assert.deepEqual(late.calls.keys, []);
+    assert.equal(logged(late, 'warn').length, 1);
+    late.load();
+    assert.deepEqual(late.calls.keys, KEYS);
+    // The remapping does not wait for it
+    assert.ok(loadAdapter(TIZEN_10, { tvinputdevice: 'late' }).press(19).defaultPrevented);
+
+    const never = loadAdapter(TIZEN_10, { tvinputdevice: false });
+    never.load();
+    assert.deepEqual(never.calls.keys, []);
+    assert.equal(logged(never, 'error').length, 1);
+    assert.deepEqual(never.calls.errors, []);
 });
 
 test('Pause is remapped on every page, even in a text field', () => {
-    const context = loadAdapter(TIZEN_10);
-    context.location.hash = '#/home';
-    assert.ok(context.press(19).prevented);
-    context.document.activeElement = new context.HTMLInputElement();
-    assert.ok(context.press(19).prevented);
-    assert.deepEqual(dispatchedCodes(context), ['Pause', 'Pause']);
+    const adapter = loadAdapter(TIZEN_10, { hash: '#/home' });
+    assert.ok(adapter.press(19).defaultPrevented);
+    focus(adapter, '<input id="focused" type="search">');
+    assert.ok(adapter.press(19).defaultPrevented);
+    assert.deepEqual(dispatchedCodes(adapter), ['Pause', 'Pause']);
+    // Sent to the focused element, and the original key is stopped
+    assert.deepEqual(adapter.calls.keydowns.map((key) => key.target), ['body', 'input']);
+    assert.deepEqual(receivedKeys(adapter), []);
 });
 
 test('digits 0 to 9 and Channel +/- only drive the video player', () => {
-    const context = loadAdapter(TIZEN_10);
-    context.location.hash = '#/home';
-    assert.ok(!context.press(53).prevented);
-    assert.ok(!context.press(427).prevented);
-    assert.deepEqual(dispatchedCodes(context), []);
+    const adapter = loadAdapter(TIZEN_10, { hash: '#/home' });
+    assert.ok(!adapter.press(53).defaultPrevented);
+    assert.ok(!adapter.press(427).defaultPrevented);
+    assert.deepEqual(dispatchedCodes(adapter), []);
+    assert.deepEqual(receivedKeys(adapter), [53, 427]);
 
-    context.location.hash = '#/video?id=1';
-    for (const keyCode of [48, 57, 427, 428]) context.press(keyCode);
-    context.press(47); // around the digits: not remote keys of the adapter
-    context.press(58);
-    assert.deepEqual(dispatchedCodes(context), ['Digit0', 'Digit9', 'MediaTrackNext', 'MediaTrackPrevious']);
+    adapter.location.hash = '#/video?id=1';
+    for (const keyCode of [48, 57, 427, 428]) assert.ok(adapter.press(keyCode).defaultPrevented, String(keyCode));
+    // Around the digits: not remote keys of the adapter
+    assert.ok(!adapter.press(47).defaultPrevented);
+    assert.ok(!adapter.press(58).defaultPrevented);
+    assert.deepEqual(dispatchedCodes(adapter), ['Digit0', 'Digit9', 'MediaTrackNext', 'MediaTrackPrevious']);
+    assert.deepEqual(receivedKeys(adapter), [53, 427, 47, 58]);
+});
+
+test('the video page is #/video only, with or without query', () => {
+    for (const [hash, remapped] of [['#/video', true], ['#/video?id=1', true], ['#/videos', false], ['#/video/x', false], ['#/home?next=/video', false], ['', false]] as const) {
+        assert.equal(loadAdapter(TIZEN_10, { hash }).press(53).defaultPrevented, remapped, hash);
+    }
 });
 
 test('only trusted events are remapped, once, with their repeat flag', () => {
-    const context = loadAdapter(TIZEN_10);
-    context.location.hash = '#/video';
-    assert.ok(!context.press(53, { isTrusted: false }).prevented);
-    assert.ok(!context.press(19, { code: 'Pause' }).prevented); // already the right code
-    context.press(427, { repeat: true });
-    assert.deepEqual(context.calls.dispatched.map((event: { code: string; repeat: boolean }) => [event.code, event.repeat]), [['MediaTrackNext', true]]);
+    const adapter = video();
+    assert.ok(!adapter.press(53, { trusted: false }).defaultPrevented);
+    assert.ok(!adapter.press(19, { code: 'Pause' }).defaultPrevented); // already the right code
+    adapter.press(427, { repeat: true });
+    assert.deepEqual(adapter.calls.keydowns.map((key) => [key.code, key.trusted, key.repeat]), [
+        ['', false, false], // the untrusted one, as it was
+        ['Pause', true, false],
+        ['MediaTrackNext', false, true]
+    ]);
 });
 
-test('keys keep their default behavior in a dialog or a text field', () => {
-    const context = loadAdapter(TIZEN_10, { elements: { '.dialogContainer .dialog.opened': {} } });
-    context.location.hash = '#/video';
-    assert.ok(!context.press(53).prevented);
-    assert.ok(!context.press(403).prevented);
+test('keys keep their default behavior in an open dialog, not in a closed one', () => {
+    const adapter = video({ html: DIALOG + BUTTONS });
+    assert.ok(!adapter.press(53).defaultPrevented);
+    assert.ok(!adapter.press(403).defaultPrevented);
+    assert.ok(adapter.press(406).defaultPrevented); // Blue (search) everywhere
+    assert.deepEqual(receivedKeys(adapter), [53, 403]);
 
-    const withField = loadAdapter(TIZEN_10);
-    withField.location.hash = '#/video';
-    withField.document.activeElement = new withField.HTMLInputElement();
-    assert.ok(!withField.press(53).prevented);
-    assert.ok(!withField.press(406).prevented); // Blue does not leave a search field
-    assert.deepEqual(dispatchedCodes(withField), []);
+    const closed = video({ html: '<div class="dialogContainer"><div class="dialog"></div></div>' });
+    assert.ok(closed.press(53).defaultPrevented);
+});
+
+test('keys keep their default behavior in a text field, not on other inputs', () => {
+    for (const html of ['<input id="focused">', '<input id="focused" type="text">', '<textarea id="focused"></textarea>']) {
+        const adapter = video({ html: BUTTONS });
+        focus(adapter, html);
+        assert.ok(!adapter.press(53).defaultPrevented, html);
+        assert.ok(!adapter.press(406).defaultPrevented, html); // Blue does not leave a search field
+        assert.ok(!adapter.press(403).defaultPrevented, html);
+        assert.deepEqual(dispatchedCodes(adapter), [], html);
+    }
+
+    for (const type of ['button', 'checkbox', 'radio', 'range', 'submit']) {
+        const adapter = video();
+        focus(adapter, '<input id="focused" type="' + type + '">');
+        assert.ok(adapter.press(53).defaultPrevented, type);
+    }
 });
 
 test('the Samsung keyboard Done and Cancel leave the field, not outside of one', () => {
-    const context = loadAdapter(TIZEN_10);
-    const field = new context.HTMLInputElement();
-    context.document.activeElement = field;
-    assert.ok(context.press(65376).prevented);
-    assert.ok(context.press(65385).prevented);
-    assert.equal(field.blurred, 2);
-    assert.deepEqual(dispatchedCodes(context), ['ArrowDown', 'ArrowDown']);
+    const adapter = loadAdapter(TIZEN_10);
+    let blurs = 0;
+    for (const keyCode of [65376, 65385]) {
+        focus(adapter, '<input id="focused">');
+        adapter.document.querySelector('#focused')!.addEventListener('blur', () => blurs++);
+        assert.ok(adapter.press(keyCode).defaultPrevented);
+        assert.equal(adapter.document.activeElement, adapter.document.body);
+        adapter.document.querySelector('#focused')!.remove();
+    }
+    assert.equal(blurs, 2);
+    assert.deepEqual(adapter.calls.keydowns.filter((key) => !key.trusted).map((key) => [key.code, key.target]), [['ArrowDown', 'body'], ['ArrowDown', 'body']]);
 
-    context.document.activeElement = null;
-    assert.ok(!context.press(65376).prevented);
+    assert.ok(!adapter.press(65376).defaultPrevented);
+    // Done and Cancel go on to jellyfin-web (no field focused there any more)
+    assert.deepEqual(receivedKeys(adapter), [65376, 65385, 65376]);
 });
 
 test('colour keys click the visible player buttons of the video player only', () => {
-    let subtitles = 0;
-    let audio = 0;
-    let settings = 0;
-    const context = loadAdapter(TIZEN_10, {
-        elements: {
-            '.btnSubtitles': { classList: { contains: () => false }, click: () => subtitles++ },
-            '.btnAudio': { classList: { contains: (name: string) => name === 'hide' }, click: () => audio++ },
-            '.btnVideoOsdSettings': { classList: { contains: () => false }, click: () => settings++ }
-        }
-    });
+    const adapter = loadAdapter(TIZEN_10, { html: BUTTONS, hash: '#/home' });
+    const clicks: string[] = [];
+    for (const name of ['btnSubtitles', 'btnAudio', 'btnVideoOsdSettings']) {
+        adapter.document.querySelector('.' + name)!.addEventListener('click', () => clicks.push(name));
+    }
 
-    context.location.hash = '#/home';
-    assert.ok(!context.press(403).prevented);
+    assert.ok(!adapter.press(403).defaultPrevented);
 
-    context.location.hash = '#/video';
-    assert.ok(context.press(403).prevented); // Red
-    context.press(10221); // Caption
-    assert.ok(!context.press(404).prevented); // Green: hidden audio button, no audio track to choose
-    context.press(10195); // MTS
-    context.press(405); // Yellow
-    assert.deepEqual([subtitles, audio, settings], [2, 0, 1]);
+    adapter.location.hash = '#/video';
+    assert.ok(adapter.press(403).defaultPrevented); // Red
+    assert.ok(adapter.press(10221).defaultPrevented); // Caption
+    assert.ok(!adapter.press(404).defaultPrevented); // Green: hidden audio button, no audio track to choose
+    assert.ok(!adapter.press(10195).defaultPrevented); // MTS
+    assert.ok(adapter.press(405).defaultPrevented); // Yellow
+    assert.deepEqual(clicks, ['btnSubtitles', 'btnSubtitles', 'btnVideoOsdSettings']);
+    assert.deepEqual(receivedKeys(adapter), [403, 404, 10195]);
+
+    // The audio button shows up: an audio track to choose
+    adapter.document.querySelector('.btnAudio')!.classList.remove('hide');
+    adapter.press(404);
+    assert.deepEqual(clicks.slice(3), ['btnAudio']);
 });
 
 test('a colour key without its button on the page does nothing', () => {
-    const context = loadAdapter(TIZEN_10);
-    context.location.hash = '#/video';
-    assert.ok(!context.press(405).prevented);
+    const adapter = video();
+    assert.ok(!adapter.press(405).defaultPrevented);
+    assert.deepEqual(receivedKeys(adapter), [405]);
 });
 
 test('Info shows the video OSD and Blue opens the search', () => {
-    const context = loadAdapter(TIZEN_10);
-    context.location.hash = '#/home';
-    context.press(457);
-    context.press(406);
-    context.location.hash = '#/video';
-    context.press(457);
-    assert.deepEqual(dispatchedCodes(context), ['Find', 'ArrowUp']);
+    const adapter = loadAdapter(TIZEN_10, { hash: '#/home' });
+    adapter.press(457);
+    adapter.press(406);
+    adapter.location.hash = '#/video';
+    adapter.press(457);
+    assert.deepEqual(dispatchedCodes(adapter), ['Find', 'ArrowUp']);
+    assert.deepEqual(receivedKeys(adapter), [457]);
 });
 
-test('Back hides the app when jellyfin-web exits less than 1 s after it, the Exit menu quits', () => {
-    const context = loadAdapter(TIZEN_10);
-    context.NativeShell.AppHost.exit();
-    assert.deepEqual([context.calls.exit, context.calls.hide], [1, 0]);
+test('Back hides the app when jellyfin-web exits less than 1 s after it, the Exit menu quits', async () => {
+    const adapter = loadAdapter(TIZEN_10);
+    adapter.NativeShell.AppHost.exit();
+    assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [1, 0]);
 
-    context.press(10009);
-    context.clock.offset = 999;
-    context.NativeShell.AppHost.exit();
-    assert.deepEqual([context.calls.exit, context.calls.hide], [1, 1]);
+    assert.ok(!adapter.press(10009).defaultPrevented); // jellyfin-web handles Back
+    await adapter.advance(999);
+    adapter.NativeShell.AppHost.exit();
+    assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [1, 1]);
 
-    context.clock.offset = 1000;
-    context.NativeShell.AppHost.exit();
-    assert.deepEqual([context.calls.exit, context.calls.hide], [2, 1]);
+    await adapter.advance(1);
+    adapter.NativeShell.AppHost.exit();
+    assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [2, 1]);
 });
 
 test('without hide(), Back on the home screen quits', () => {
-    const context = loadAdapter(TIZEN_10, { hide: false });
-    context.press(10009);
-    context.NativeShell.AppHost.exit();
-    assert.equal(context.calls.exit, 1);
+    const adapter = loadAdapter(TIZEN_10, { hide: false });
+    adapter.press(10009);
+    adapter.NativeShell.AppHost.exit();
+    assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [1, 0]);
 });

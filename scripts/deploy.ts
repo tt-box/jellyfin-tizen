@@ -6,7 +6,8 @@
  *   TV_IP=192.168.1.50 npm run deploy -- path/to/app.wgt  install an existing WGT (e.g. a CI build)
  *   TV_IP=192.168.1.50 npm run deploy -- --debug [app.wgt]  launch it with the web inspector (Chrome DevTools)
  *
- * npm run deploy builds the adapter (src/) first and reads a .env file when there is one (not committed):
+ * npm run deploy builds the adapter (src/) first and reads a .env file when there is one (not committed,
+ * see .env.example):
  *   TV_IP=192.168.1.50
  *   TIZEN_HOME=C:\tizen-studio
  *
@@ -17,8 +18,8 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { stage } from './stage.ts';
 
 const windows = process.platform === 'win32';
 const home = process.env.TIZEN_HOME;
@@ -70,21 +71,12 @@ const wgtArg = args.find((arg) => !arg.startsWith('--'));
 let wgt = wgtArg ? path.resolve(wgtArg) : '';
 
 if (!wgt) {
-    if (!existsSync('www/index.html') || !existsSync('www/tizen.js')) {
-        throw new Error('www/ is not built: run JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build');
-    }
-
     // tizen build-web is broken in Tizen Studio 6.x: stage the files as it did
-    const stage = path.resolve('.buildResult');
-    await rm(stage, { recursive: true, force: true });
-    await mkdir(stage);
-    for (const file of ['config.xml', 'icon.png', 'index.html', 'www']) {
-        await cp(file, path.join(stage, file), { recursive: true });
-    }
+    const staged = await stage('.buildResult');
 
     const profile = process.env.TIZEN_PROFILE ? ['-s', process.env.TIZEN_PROFILE] : [];
     // Absolute output: Tizen Studio 6.x resolves a relative one from its own directory
-    await run(tizenCli, ['package', '-t', 'wgt', ...profile, '-o', process.cwd(), '--', stage]);
+    await run(tizenCli, ['package', '-t', 'wgt', ...profile, '-o', process.cwd(), '--', staged]);
     wgt = path.resolve('Jellyfin.wgt');
 }
 

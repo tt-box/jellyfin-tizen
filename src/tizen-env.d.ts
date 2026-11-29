@@ -80,7 +80,7 @@ interface ProfileOptions {
 interface ProfileCondition {
     Condition: string;
     Property: string;
-    Value: string;
+    Value?: string | null;
     IsRequired?: boolean;
 }
 
@@ -141,11 +141,22 @@ interface PlaybackReport {
     SubtitleStreamIndex?: number | null;
 }
 
+/** A session of the server (the fields the adapter reads) */
+interface JellyfinSession {
+    Id: string;
+    NowPlayingItem?: { Id?: string } | null;
+    PlayState?: {
+        MediaSourceId?: string | null;
+        AudioStreamIndex?: number | null;
+        SubtitleStreamIndex?: number | null;
+    } | null;
+}
+
 /** The jellyfin-apiclient instance of jellyfin-web (window.ApiClient) */
 interface JellyfinApiClient {
     deviceId(): string;
     serverAddress(): string;
-    getSessions(query: Record<string, string>): Promise<{ Id: string }[]>;
+    getSessions(query: Record<string, string>): Promise<JellyfinSession[]>;
     getUrl(name: string, params?: Record<string, string | number>): string;
     ajax(request: { type: string; url: string }): Promise<unknown>;
     reportPlaybackStart(info: PlaybackReport, ...rest: unknown[]): Promise<unknown>;

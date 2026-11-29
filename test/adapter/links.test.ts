@@ -1,36 +1,61 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadAdapter, TIZEN_10 } from '../helpers/adapter.ts';
+import { flush, loadAdapter, logged, TIZEN_10 } from '../helpers/adapter.ts';
+
+const VIEW = 'http://tizen.org/appcontrol/operation/view';
 
 test('only http and https links are opened in the browser', () => {
-    const context = loadAdapter(TIZEN_10);
-    for (const url of ['file:///etc/passwd', 'tizen://settings', 'data:text/html,x', 'javascript:alert(1)', 'relative/page', 'http://[', '']) {
-        context.NativeShell.openUrl(url);
+    const adapter = loadAdapter(TIZEN_10);
+    for (const url of ['file:///etc/passwd', 'tizen://settings', 'data:text/html,x', 'javascript:alert(1)', 'mailto:a@b.c', 'relative/page', '']) {
+        adapter.NativeShell.openUrl(url);
     }
-    context.NativeShell.openUrl('https://www.imdb.com/title/tt4154756/');
-    context.NativeShell.openUrl('HTTP://Example.com/a');
-    assert.deepEqual(context.calls.appControls, ['https://www.imdb.com/title/tt4154756/', 'http://example.com/a']);
+    adapter.NativeShell.openUrl('https://www.imdb.com/title/tt4154756/');
+    adapter.NativeShell.openUrl('HTTP://Example.com/a');
+    assert.deepEqual(adapter.calls.appControls, [
+        { operation: VIEW, uri: 'https://www.imdb.com/title/tt4154756/' },
+        { operation: VIEW, uri: 'http://example.com/a' }
+    ]);
+    assert.equal(logged(adapter, 'warn').filter((message) => message === 'openUrl: scheme refused').length, 7);
 });
 
-test('a failing browser launch does not throw', () => {
-    assert.doesNotThrow(() => loadAdapter(TIZEN_10, { launchThrows: true }).NativeShell.openUrl('https://jellyfin.org/'));
+test('an invalid URL is refused', () => {
+    const adapter = loadAdapter(TIZEN_10);
+    adapter.NativeShell.openUrl('http://[');
+    assert.deepEqual(adapter.calls.appControls, []);
+    assert.deepEqual(logged(adapter, 'warn'), ['openUrl: invalid URL']);
+});
+
+test('a failing browser launch (exception or error callback) does not throw, it is logged', async () => {
+    for (const launch of ['throw', 'error'] as const) {
+        const adapter = loadAdapter(TIZEN_10, { launch });
+        assert.doesNotThrow(() => adapter.NativeShell.openUrl('https://jellyfin.org/'));
+        await flush();
+        assert.deepEqual(logged(adapter, 'error'), ['openUrl failed'], launch);
+        assert.deepEqual(adapter.calls.appControls, []);
+    }
 });
 
 test('a click on an external web link opens the browser instead of the app window', () => {
-    const context = loadAdapter(TIZEN_10);
-    const click = (href: string, defaultPrevented = false): { prevented?: boolean } => {
-        const event: { target: unknown; defaultPrevented: boolean; prevented?: boolean; preventDefault(): void } = {
-            target: new context.Anchor(href),
-            defaultPrevented,
-            preventDefault() { this.prevented = true; }
-        };
-        context.fireWindow('click', event);
-        return event;
-    };
+    const adapter = loadAdapter(TIZEN_10, { html: [
+        '<a id="external" href="https://www.themoviedb.org/movie/299536"><span>TMDB</span></a>',
+        '<a id="app" href="#/details?id=1">Details</a>',
+        '<a id="mail" href="mailto:a@b.c">Mail</a>',
+        '<a id="handled" href="https://handled.example/">Handled by jellyfin-web</a>',
+        '<a id="nohref">No link</a>',
+        '<a id="invalid" href="http://[">Invalid link</a>'
+    ].join('') });
+    const element = (selector: string) => adapter.document.querySelector(selector)!;
+    // jellyfin-web handles some links itself
+    element('#handled').addEventListener('click', (event) => event.preventDefault());
 
-    assert.ok(click('https://www.themoviedb.org/movie/299536').prevented);
-    assert.ok(!click('file:///opt/usr/apps/www/index.html#/home').prevented); // the app itself
-    assert.ok(!click('https://handled.example/', true).prevented); // handled by jellyfin-web
-    context.fireWindow('click', { target: null, defaultPrevented: false });
-    assert.deepEqual(context.calls.appControls, ['https://www.themoviedb.org/movie/299536']);
+    assert.equal(adapter.click(element('#external span')), false); // on the text of the link
+    assert.equal(adapter.click(element('#app')), true); // the app itself
+    assert.equal(adapter.click(element('#mail')), true);
+    assert.equal(adapter.click(element('#handled')), false);
+    assert.equal(adapter.click(element('#nohref')), true);
+    assert.equal(adapter.click(element('#invalid')), true); // left to the app window
+    assert.equal(adapter.click(adapter.document.body), true);
+    assert.equal(adapter.click(adapter.document), true);
+    assert.deepEqual(adapter.calls.appControls, [{ operation: VIEW, uri: 'https://www.themoviedb.org/movie/299536' }]);
+    assert.deepEqual(adapter.calls.errors, []);
 });

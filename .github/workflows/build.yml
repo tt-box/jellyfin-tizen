@@ -40,9 +40,6 @@ env:
   TIZEN_STUDIO_VER: '6.1'
   # SHA-256 of web-cli_Tizen_Studio_6.1_ubuntu-64.bin: update it with TIZEN_STUDIO_VER
   TIZEN_STUDIO_SHA256: 7f33fe09eda4eb5d50463cf997e8f676d455060720470070ae1932994413aaf4
-  # Jellyfin Web is built for the oldest supported TV browser (Tizen 7 = Chromium 94),
-  # not for old desktop browsers: less polyfills and transpiled code to parse at startup
-  WEB_BROWSERSLIST: chrome >= 94
   ACTIONLINT_VERSION: 1.7.12
 
 jobs:
@@ -83,12 +80,15 @@ jobs:
           path: jellyfin-web
           persist-credentials: false
 
+      # Jellyfin Web build options (jellyfin-web.build.json): browserslist for the oldest supported TV
+      # browser (Tizen 7 = Chromium 94), not old desktop browsers (less polyfills and transpiled code
+      # to parse at startup), and the TV system fonts instead of bundled ones
       - name: Jellyfin Web cache key
         id: web-key
         run: |
           sha=$(git -C jellyfin-web rev-parse HEAD)
           node=$(tr -d '[:space:]' < jellyfin-tizen/.node-version)
-          options=$(echo "USE_SYSTEM_FONTS=1 BROWSERSLIST=$WEB_BROWSERSLIST" | sha256sum | cut -c1-12)
+          options=$(sha256sum jellyfin-tizen/jellyfin-web.build.json | cut -c1-12)
           echo "key=jellyfin-web-dist-$sha-node$node-$options" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache@v6
@@ -108,13 +108,18 @@ jobs:
         if: steps.web-cache.outputs.cache-hit != 'true'
         working-directory: jellyfin-web
         run: |
+          options=../jellyfin-tizen/jellyfin-web.build.json
+          BROWSERSLIST=$(jq -er '.browserslist' "$options")
+          export BROWSERSLIST
+          if [ "$(jq -r '.useSystemFonts' "$options")" = "true" ]; then export USE_SYSTEM_FONTS=1; fi
           npm ci --no-audit
-          BROWSERSLIST="$WEB_BROWSERSLIST" USE_SYSTEM_FONTS=1 npm run build:production
+          npm run build:production
 
       - name: Build Jellyfin Tizen
         working-directory: jellyfin-tizen
         run: |
-          npm ci --no-audit
+          # Its dev dependencies need no install script: none runs for the app that gets signed
+          npm ci --no-audit --ignore-scripts
           JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build
           npm run typecheck
           npm run test:coverage
@@ -131,9 +136,8 @@ jobs:
         working-directory: jellyfin-tizen
         run: |
           # Tizen Studio 6.x web-cli cannot run 'tizen build-web' (missing Eclipse runtime):
-          # stage the app files ourselves, which is all build-web did.
-          mkdir ../app
-          cp -r config.xml icon.png index.html www ../app/
+          # stage the app files ourselves, which is all build-web did (same files as npm run deploy)
+          node scripts/stage.ts ../app
 
       - uses: actions/upload-artifact@v7
         with:

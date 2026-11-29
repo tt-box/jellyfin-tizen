@@ -26,9 +26,18 @@ function openUrl(url: string): void {
     }
 }
 
+// Host of a URL for the logs, '' when it is not valid (URL.canParse is Chromium 120+)
+function getUrlHost(url: string): string {
+    try {
+        return new URL(url).host;
+    } catch {
+        return '';
+    }
+}
+
 // Links that jellyfin-web does not handle itself (e.g. in an overview) must open in the
 // browser instead of navigating the app window away
-window.addEventListener('click', (e) => {
+function onLinkClick(e: MouseEvent): void {
     if (e.defaultPrevented) return;
 
     const anchor = (e.target as Element | null)?.closest?.('a[href]');
@@ -44,4 +53,8 @@ window.addEventListener('click', (e) => {
         e.preventDefault();
         openUrl(url.href);
     }
-});
+}
+
+function installLinks(): void {
+    window.addEventListener('click', onLinkClick);
+}

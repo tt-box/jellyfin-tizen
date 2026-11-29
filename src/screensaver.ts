@@ -68,8 +68,10 @@ function refreshScreenSaver(): void {
     }
 }
 
-for (const event of ['playing', 'pause', 'ended', 'emptied', 'error']) {
-    document.addEventListener(event, (e) => {
-        if (e.target instanceof HTMLMediaElement) refreshScreenSaver();
-    }, true);
+function installScreensaver(): void {
+    for (const event of ['playing', 'pause', 'ended', 'emptied', 'error']) {
+        document.addEventListener(event, (e) => {
+            if (e.target instanceof HTMLMediaElement) refreshScreenSaver();
+        }, true);
+    }
 }

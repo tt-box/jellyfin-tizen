@@ -27,20 +27,28 @@ const Keys = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'
 ];
 
+let keysRegistered = false;
+
+// Called again (load retry), it does nothing: each key is registered once
 function registerKeys(): void {
+    if (keysRegistered) return;
+    const input = tizen.tvinputdevice;
+    if (!input) throw new Error('No tizen.tvinputdevice');
+    keysRegistered = true;
+
     const registerEach = (): void => {
         for (const key of Keys) {
             try {
-                tizen.tvinputdevice.registerKey(key);
+                input.registerKey(key);
             } catch (error) {
                 console.warn(`Cannot register key ${key}`, error);
             }
         }
     };
 
-    if (tizen.tvinputdevice.registerKeyBatch) {
+    if (input.registerKeyBatch) {
         try {
-            tizen.tvinputdevice.registerKeyBatch(Keys, undefined, registerEach);
+            input.registerKeyBatch(Keys, undefined, registerEach);
             return;
         } catch (error) {
             console.warn('registerKeyBatch failed', error);
@@ -80,15 +88,13 @@ const KeyCodes: Record<number, string> = {
     [KEY_CHANNEL_UP]: 'MediaTrackNext',
     [KEY_CHANNEL_DOWN]: 'MediaTrackPrevious',
     [KEY_INFO]: 'ArrowUp', // shows the video OSD
-    [KEY_BLUE]: 'Find' // search
+    [KEY_BLUE]: 'Find', // search
+    // Seek to N*10% in the video OSD
+    ...Object.fromEntries(Array.from({ length: 10 }, (_, digit) => [48 + digit, `Digit${digit}`]))
 };
 
 // Remapped on every page, the others only drive the video player
 const GLOBAL_KEYS = [KEY_PAUSE, KEY_BLUE];
-
-for (let digit = 0; digit <= 9; digit++) {
-    KeyCodes[48 + digit] = `Digit${digit}`; // Seek to N*10% in the video OSD
-}
 
 function isTextInput(element: Element | null): element is HTMLInputElement | HTMLTextAreaElement {
     return element instanceof HTMLTextAreaElement
@@ -103,7 +109,7 @@ function isDialogOpen(): boolean {
     return !!document.querySelector('.dialogContainer .dialog.opened');
 }
 
-window.addEventListener('keydown', (e) => {
+function onKeyDown(e: KeyboardEvent): void {
     if (!e.isTrusted) return;
 
     const target = document.activeElement;
@@ -148,6 +154,22 @@ window.addEventListener('keydown', (e) => {
         bubbles: true,
         cancelable: true
     }));
-}, true);
+}
 
-window.addEventListener('load', registerKeys);
+function installKeys(): void {
+    window.addEventListener('keydown', onKeyDown, true);
+
+    // Registered at once: keys pressed before 'load' must not go to the TV
+    try {
+        registerKeys();
+    } catch (error) {
+        console.warn('Cannot register the keys yet, retrying at load', error);
+        window.addEventListener('load', () => {
+            try {
+                registerKeys();
+            } catch (retryError) {
+                console.error('Cannot register the keys', retryError);
+            }
+        });
+    }
+}

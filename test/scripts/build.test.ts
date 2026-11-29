@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
-import { CSP, isUnusedAsset, stripBareCoreJsImports, transformIndex } from '../../scripts/build.ts';
+import { build, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, stripBareCoreJsImports, transformIndex, UserError } from '../../scripts/build.ts';
 
 const INDEX = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Jellyfin</title></head>
 <body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js"></script></body></html>`;
@@ -75,4 +78,91 @@ test('bare core-js imports are removed from the libbitsub worker glue', () => {
     // Only the bare imports: dynamic imports, other packages and strings stay
     const kept = 'import("core-js/a.js");import"./core-js/b.js";import"regenerator-runtime";var s="core-js/c.js";';
     assert.deepEqual(stripBareCoreJsImports(kept), { code: kept, count: 0 });
+});
+
+// --- build(): a whole dist in a temporary directory
+
+const tmp = (): string => mkdtempSync(path.join(tmpdir(), 'jellyfin-tizen-build-'));
+const MAIN_INDEX = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js?v=1"></script></body></html>';
+
+/** A minimal jellyfin-web dist: index.html, main bundle with its version, libbitsub glue, service worker */
+function makeDist(root: string, { version = '12.4.0', glue = true }: { version?: string | null; glue?: boolean } = {}): string {
+    const dist = path.join(root, 'dist');
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(path.join(dist, 'index.html'), MAIN_INDEX);
+    writeFileSync(path.join(dist, 'main.jellyfin.bundle.js'), version ? `n.AppHost.getDeviceProfile(a,"${version}")` : 'var x;');
+    if (glue) writeFileSync(path.join(dist, 'libbitsub.abc.js'), 'import"core-js/modules/es.array.at.js";var glue=1;');
+    writeFileSync(path.join(dist, 'serviceworker.js'), 'self.x=1;');
+    return dist;
+}
+
+test('a dist is built into a temporary directory, then replaces the output', async () => {
+    const root = tmp();
+    try {
+        const dist = makeDist(root);
+        const out = path.join(root, 'www');
+        mkdirSync(out);
+        writeFileSync(path.join(out, 'stale.js'), 'old');
+        await build(dist, out, { expectedVersion: 'v12.4' });
+
+        assert.match(readFileSync(path.join(out, 'index.html'), 'utf8'), /<script defer src="tizen\.js">/);
+        assert.equal(readFileSync(path.join(out, 'libbitsub.abc.js'), 'utf8'), 'var glue=1;');
+        assert.deepEqual(readdirSync(out).sort(), ['index.html', 'libbitsub.abc.js', 'main.jellyfin.bundle.js']);
+        assert.equal(existsSync(out + '.tmp'), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('a failing build leaves the previous output as it was, and no temporary directory', async () => {
+    const root = tmp();
+    try {
+        const out = path.join(root, 'www');
+        mkdirSync(out);
+        writeFileSync(path.join(out, 'marker'), 'kept');
+
+        // Fails after the copy: no libbitsub glue
+        await assert.rejects(build(makeDist(root, { glue: false }), out), (error) => error instanceof UserError && /libbitsub/.test(error.message));
+        assert.deepEqual(readdirSync(out), ['marker']);
+        assert.equal(existsSync(out + '.tmp'), false);
+
+        // Fails before writing anything: no index.html, or another jellyfin-web version
+        await assert.rejects(build(path.join(root, 'nothing'), out), (error) => error instanceof UserError && /No index\.html/.test(error.message));
+        await assert.rejects(build(makeDist(root), out, { expectedVersion: 'v12.5' }), /JELLYFIN_WEB_SKIP_VERSION_CHECK/);
+        assert.deepEqual(readdirSync(out), ['marker']);
+        assert.equal(existsSync(out + '.tmp'), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('the version is only checked when one is expected, and a missing bundle is an error', async () => {
+    const root = tmp();
+    try {
+        await build(makeDist(root, { version: '10.9.0' }), path.join(root, 'www'));
+        assert.ok(existsSync(path.join(root, 'www', 'index.html')));
+
+        const dist = makeDist(root);
+        rmSync(path.join(dist, 'main.jellyfin.bundle.js'));
+        await assert.rejects(build(dist, path.join(root, 'www'), { expectedVersion: 'v12.4' }), (error) => error instanceof UserError && /dist is incomplete/.test(error.message));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('the jellyfin-web version of a main bundle, compared on major.minor', () => {
+    assert.equal(findWebVersion('console.info("[".concat("jellyfin-web","]\\nversion: ").concat("12.4.0", "\\n"))'), '12.4.0');
+    assert.equal(findWebVersion('window.NativeShell.AppHost.getDeviceProfile(e,"12.4.1")'), '12.4.1');
+    assert.equal(findWebVersion('x'), null);
+    // The first pattern wins over the second
+    assert.equal(findWebVersion('"]\\nversion: ").concat("12.4.2");getDeviceProfile(e,"12.4.1")'), '12.4.2');
+
+    assert.equal(majorMinor('v12.4'), '12.4');
+    assert.equal(majorMinor('12.4.0'), '12.4');
+    assert.equal(majorMinor('v12.10\n'), '12.10');
+    assert.equal(majorMinor('x'), null);
+
+    assert.equal(checkWebVersion('getDeviceProfile(a,"12.4.3")', 'v12.4\n'), '12.4.3');
+    assert.throws(() => checkWebVersion('getDeviceProfile(a,"12.5.0")', 'v12.4'), (error) => error instanceof UserError && /12\.5\.0.*v12\.4.*JELLYFIN_WEB_SKIP_VERSION_CHECK/.test(error.message));
+    assert.throws(() => checkWebVersion('x', 'v12.4'), /No jellyfin-web version.*JELLYFIN_WEB_SKIP_VERSION_CHECK/);
 });
