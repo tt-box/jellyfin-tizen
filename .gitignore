@@ -1,5 +1,6 @@
 *.wgt
 /www/
+/.adapter/
 /node_modules/
 .env
 

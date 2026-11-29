@@ -69,7 +69,7 @@ jobs:
         env:
           FORCE: ${{ inputs.force }}
           # What ends up in the app: tests, tooling, workflows and docs do not make a release
-          APP_FILES: src tsconfig.json config.xml icon.png index.html scripts/build.ts .jellyfin-web-version
+          APP_FILES: src tsconfig.json config.xml icon.png index.html scripts/build.ts scripts/adapter.ts .jellyfin-web-version
         run: |
           web=$(tr -d '[:space:]' < .jellyfin-web-version)
           read -r -a app_files <<< "$APP_FILES"

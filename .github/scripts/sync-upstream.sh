@@ -5,7 +5,7 @@
 # This fork replaced the upstream gulp build (TypeScript 7 + Node script), so some
 # paths are owned by the fork: they always keep the fork version. Upstream changes
 # to them are reported in an issue to be ported by hand
-# (tizen.js -> src/tizen.ts, gulpfile.babel.js -> scripts/build.ts, ...).
+# (tizen.js -> src/*.ts, gulpfile.babel.js -> scripts/build.ts, ...).
 #
 # It never fails: a conflict or a refused push becomes an issue, so the
 # Jellyfin Web update that follows in the workflow always runs.
@@ -46,7 +46,7 @@ fi
 before=$(git rev-parse HEAD)
 base=$(git merge-base HEAD "$upstream")
 
-# no-renames: upstream tizen.js changes must not be merged blindly into src/tizen.ts
+# no-renames: upstream tizen.js changes must not be merged blindly into src/
 git merge --no-ff --no-commit -X no-renames "$upstream" > /dev/null 2>&1 || true
 
 # Fork-owned paths: keep the fork version (or keep them deleted)
@@ -86,7 +86,7 @@ ported=$(git diff --name-only "$base" "$upstream" -- "${OWNED[@]}")
 if [ -n "$ported" ]; then
     files=$(tr '\n' ' ' <<< "$ported")
     diff=$(git diff "$base" "$upstream" -- "${OWNED[@]}" | head -c 50000)
-    open_issue "Upstream sync: changes to port" "Upstream [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) changed files that this fork replaced or owns. They were kept as they are in the fork: port what is relevant (\`tizen.js\` → \`src/tizen.ts\`, \`gulpfile.babel.js\` → \`scripts/build.ts\`, \`config.xml\` changes by hand).
+    open_issue "Upstream sync: changes to port" "Upstream [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) changed files that this fork replaced or owns. They were kept as they are in the fork: port what is relevant (\`tizen.js\` → \`src/\`, \`gulpfile.babel.js\` → \`scripts/build.ts\`, \`config.xml\` changes by hand).
 
 Files: $files
 

@@ -3,7 +3,7 @@
  *  - copies the jellyfin-web assets, without the files the TV never loads,
  *  - injects the Tizen specific tags into index.html.
  *
- * src/tizen.ts is compiled into www/ by `tsc` afterwards (see package.json).
+ * The adapter (src/) is built into www/tizen.js afterwards by scripts/adapter.ts (see package.json).
  *
  * Runs directly with Node.js (native TypeScript type stripping).
  */
@@ -113,7 +113,7 @@ export function transformIndex(html: string): string {
     appMode.textContent = "window.appMode='cordova';";
     injectTarget.insertBefore(appMode, apploader);
 
-    // inject tizen.js (compiled from src/tizen.ts)
+    // inject tizen.js (the adapter built from src/)
     const tizen = document.createElement('script');
     tizen.setAttribute('src', 'tizen.js');
     tizen.setAttribute('defer', '');

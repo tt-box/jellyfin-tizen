@@ -1,4 +1,4 @@
-// Minimal typings for the Tizen / Samsung web APIs used by tizen.ts,
+// Minimal typings for the Tizen / Samsung web APIs used by the adapter (src/),
 // and for the jellyfin-web NativeShell contract it implements
 
 interface TizenDisplayInfo {

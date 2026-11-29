@@ -32,7 +32,7 @@ The app version follows Jellyfin: `major.minor` is the Jellyfin Web version it i
 
 The [Maintain](.github/workflows/maintain.yml) workflow runs every day:
 
-1. merges [jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen) ([sync-upstream.sh](.github/scripts/sync-upstream.sh)). Files this fork replaced or owns (`.github`, `README.md`, `config.xml`, `package*.json`, `gulpfile.babel.js`, `tizen.js`) keep the fork version and upstream changes to them are reported in an issue to be ported (`tizen.js` → `src/tizen.ts`). A conflict or a refused push opens an issue and never blocks the next steps;
+1. merges [jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen) ([sync-upstream.sh](.github/scripts/sync-upstream.sh)). Files this fork replaced or owns (`.github`, `README.md`, `config.xml`, `package*.json`, `gulpfile.babel.js`, `tizen.js`) keep the fork version and upstream changes to them are reported in an issue to be ported (`tizen.js` → `src/`). A conflict or a refused push opens an issue and never blocks the next steps;
 2. follows the latest Jellyfin Web release (`.jellyfin-web-version`);
 3. when the app changed (dependency-only updates do not count), sets the next version (after the latest published release);
 4. builds these commits from the `maintain/next` branch and only then fast-forwards master to them: an update that breaks the build never reaches master;
@@ -136,11 +136,11 @@ JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build
 
 > Files the TV never loads (legacy subtitle worker, icon font fallbacks, service worker) are left out of `www/`. The build prints the size of `www/`, and fails if Jellyfin Web changed what it patches (main bundle script, PGS worker).
 
-If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above. `npm run watch` recompiles `src/tizen.ts` on each change.
+If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above. `npm run adapter` rebuilds only `www/tizen.js` after a change in `src/`.
 
-> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) followed by TypeScript 7 (`tsc`), which compiles `src/tizen.ts` to `www/tizen.js`. Use `npm run typecheck` to check types without building.
+> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) followed by the adapter build: TypeScript 7 (`tsc`) compiles the parts of the adapter in `src/` (device, display, profile, links, shell, keys, screensaver, background), and `scripts/adapter.ts` joins them, in order, into one closure, `www/tizen.js`. Use `npm run typecheck` to check types without building.
 
-> `src/tizen.ts` is compiled to ES2022: it needs a TV with Tizen 7.0+ (2022 models and later).
+> The adapter is compiled to ES2022: it needs a TV with Tizen 7.0+ (2022 models and later).
 
 > `npm test` runs the tests (`node --test`): the build of `index.html`, the version script, the adapter (`www/tizen.js` with fake Tizen APIs) and, once `www/` is built, a check that Jellyfin Web still has the features, entry points and player buttons the adapter relies on. `npm run test:coverage` also measures the coverage of the adapter (at least 85 % of its lines, checked by the CI).
 
@@ -164,7 +164,7 @@ tizen package -t wgt -o "$PWD" -- .buildResult
 
 ### Quick deploy
 
-With the TV in Developer Mode (its *Host PC IP* set to this computer) and `tizen`/`sdb` in the PATH (or `TIZEN_HOME` set to the Tizen Studio directory). `npm run deploy` compiles `src/tizen.ts` first, and reads a `.env` file when there is one (not committed), which also works in PowerShell:
+With the TV in Developer Mode (its *Host PC IP* set to this computer) and `tizen`/`sdb` in the PATH (or `TIZEN_HOME` set to the Tizen Studio directory). `npm run deploy` builds the adapter (`src/`) first, and reads a `.env` file when there is one (not committed), which also works in PowerShell:
 
 ```sh
 # .env

@@ -1,5 +1,5 @@
 /**
- * Checks that the jellyfin-web bundle in www/ still has what src/tizen.ts relies on.
+ * Checks that the jellyfin-web bundle in www/ still has what the adapter (src/) relies on.
  * Skipped locally until www/ is built from a jellyfin-web dist, but fails in CI.
  */
 import assert from 'node:assert/strict';
@@ -13,7 +13,9 @@ const bundle = bundleName ? readFileSync(new URL(bundleName, www), 'utf8') : '';
 // Every jellyfin-web script: the player buttons, for instance, are in lazy-loaded chunks
 const scriptNames = bundleName ? readdirSync(www).filter((name) => name.endsWith('.js') && name !== 'tizen.js') : [];
 const scripts = scriptNames.map((name) => readFileSync(new URL(name, www), 'utf8')).join('\n');
-const adapter = readFileSync(new URL('../src/tizen.ts', import.meta.url), 'utf8');
+const srcDir = new URL('../src/', import.meta.url);
+const adapter = readdirSync(srcDir).filter((name) => name.endsWith('.ts') && !name.endsWith('.d.ts'))
+    .map((name) => readFileSync(new URL(name, srcDir), 'utf8')).join('\n');
 const skip = !bundle && !process.env.CI && 'www/ not built';
 
 test('www/ has a jellyfin-web main bundle', { skip }, () => {
@@ -39,7 +41,7 @@ test('index.html loads the Tizen scripts before the bundle, and every local scri
 
 test('jellyfin-web still knows the features the adapter declares', { skip }, () => {
     const declared = /SupportedFeatures: AppFeature\[\] = \[([^\]]*)\]/.exec(adapter)?.[1];
-    assert.ok(declared, 'SupportedFeatures not found in src/tizen.ts');
+    assert.ok(declared, 'SupportedFeatures not found in src/');
 
     for (const [, feature] of declared.matchAll(/'([a-z]+)'/g)) {
         assert.ok(bundle.includes(`="${feature}"`), `AppFeature "${feature}" is gone from jellyfin-web`);
@@ -66,7 +68,7 @@ test('jellyfin-web still has what the remote keys and the background restart rel
     // Player buttons the colour keys click
     const buttons = /const OsdButtons[^}]*}/.exec(adapter)?.[0] ?? '';
     const selectors = [...buttons.matchAll(/'\.([\w-]+)'/g)].map(([, name]) => name ?? '');
-    assert.ok(selectors.length >= 3, 'OsdButtons not found in src/tizen.ts');
+    assert.ok(selectors.length >= 3, 'OsdButtons not found in src/');
     for (const name of selectors) {
         assert.ok(scripts.includes(name), `player button .${name} is gone from jellyfin-web`);
     }

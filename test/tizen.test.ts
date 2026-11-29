@@ -127,6 +127,14 @@ function sampleProfile(): Json {
     };
 }
 
+test('the adapter runs once when its script is loaded twice', () => {
+    const context = loadAdapter(TIZEN_10);
+    const adapter = new URL('../www/tizen.js', import.meta.url);
+    vm.runInContext(readFileSync(adapter, 'utf8'), context);
+    context.press(19);
+    assert.deepEqual(context.calls.dispatched.map((event: Json) => event.code), ['Pause']);
+});
+
 test('init gives a stable hashed device id', async () => {
     const shell = loadAdapter(TIZEN_10).NativeShell;
     const info = plain(await shell.AppHost.init());

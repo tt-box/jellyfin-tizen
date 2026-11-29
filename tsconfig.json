@@ -15,7 +15,7 @@
     "noImplicitReturns": true,
     "noUncheckedIndexedAccess": true,
     "rootDir": "src",
-    "outDir": "www",
+    "outDir": ".adapter",
     "noEmitOnError": true,
     "removeComments": false,
     "skipLibCheck": true
