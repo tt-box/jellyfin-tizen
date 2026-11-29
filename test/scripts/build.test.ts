@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
-import { CSP, isUnusedAsset, stripBareCoreJsImports, transformIndex } from '../scripts/build.ts';
+import { CSP, isUnusedAsset, stripBareCoreJsImports, transformIndex } from '../../scripts/build.ts';
 
 const INDEX = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Jellyfin</title></head>
 <body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js"></script></body></html>`;
@@ -28,6 +28,11 @@ test('index.html gets the CSP first and the Tizen scripts before the bundle', ()
 test('an index.html without the main bundle or already transformed is refused', () => {
     assert.throws(() => transformIndex('<html><head></head><body></body></html>'), /No main bundle/);
     assert.throws(() => transformIndex(transformIndex(INDEX)), /already has the Tizen tags/);
+});
+
+test('without a charset meta, the CSP is the first tag of the head', () => {
+    const { document } = parseHTML(transformIndex('<html><head><title>x</title></head><body><script src="main.jellyfin.bundle.js"></script></body></html>'));
+    assert.equal(document.head.firstElementChild?.getAttribute('http-equiv'), 'Content-Security-Policy');
 });
 
 test('the CSP allows no data: scripts', () => {
@@ -66,4 +71,8 @@ test('bare core-js imports are removed from the libbitsub worker glue', () => {
     const glue = 'import"core-js/modules/es.typed-array.set.js";import "core-js/modules/esnext.symbol.dispose.js";var a=1;import("./x.js");';
     assert.deepEqual(stripBareCoreJsImports(glue), { code: 'var a=1;import("./x.js");', count: 2 });
     assert.deepEqual(stripBareCoreJsImports('var a=1;'), { code: 'var a=1;', count: 0 });
+    assert.deepEqual(stripBareCoreJsImports(''), { code: '', count: 0 });
+    // Only the bare imports: dynamic imports, other packages and strings stay
+    const kept = 'import("core-js/a.js");import"./core-js/b.js";import"regenerator-runtime";var s="core-js/c.js";';
+    assert.deepEqual(stripBareCoreJsImports(kept), { code: kept, count: 0 });
 });

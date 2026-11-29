@@ -99,9 +99,10 @@ The adapter (`src/`) is what this fork adds to Jellyfin Web: it plugs jellyfin-w
 | `scripts/adapter.ts` | Joins the compiled parts of `src/` into `www/tizen.js` (one closure, loaded once) |
 | `scripts/deploy.ts` | `npm run deploy`: package, install and launch on a TV, `--debug` for the web inspector |
 | `scripts/set-version.ts` | `npm run version:set`: version in `package.json`, `package-lock.json` and `config.xml` |
-| `test/tizen.test.ts` | Adapter run with fake Tizen APIs: profile, background, keys, links, screen saver, device id |
+| `test/adapter/*.test.ts` | One file per part of the adapter (same names as `src/`): the built `www/tizen.js` runs with fake Tizen APIs, nominal cases, limits and failures |
+| `test/helpers/adapter.ts` | Test harness: fake Tizen and Samsung APIs, remote keys, clock, mocked timers, playback in the background |
 | `test/contract.test.ts` | Checks that the built Jellyfin Web still has what the adapter relies on |
-| `test/build.test.ts`, `test/adapter.test.ts`, `test/set-version.test.ts` | Build of `index.html`, CSP, unused files, PGS worker fix, adapter bundle, version script |
+| `test/scripts/*.test.ts` | Build of `index.html`, CSP, unused files, PGS worker fix, adapter bundle, version script |
 | `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges, start page (`www/index.html`), icon |
 | `.jellyfin-web-version`, `.node-version` | Jellyfin Web release the app is built from, Node.js version of the CI |
 | `.github/workflows/build.yml` | Build: lint, Jellyfin Web and the adapter with tests, WGT signed with the Samsung certificate |
@@ -172,7 +173,9 @@ If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` direc
 
 > The adapter is compiled to ES2022: it needs a TV with Tizen 7.0+ (2022 models and later).
 
-> `npm test` runs the tests (`node --test`): the build of `index.html`, the version script, the adapter (`www/tizen.js` with fake Tizen APIs) and, once `www/` is built, a check that Jellyfin Web still has the features, entry points and player buttons the adapter relies on. `npm run test:coverage` also measures the coverage of the adapter (at least 85 % of its lines, checked by the CI).
+> `npm test` runs the tests (`node --test`): the build of `index.html`, the version script, the adapter (`www/tizen.js` with fake Tizen APIs) and, once `www/` is built, a check that Jellyfin Web still has the features, entry points and player buttons the adapter relies on. `npm run test:coverage` also measures the coverage of the adapter, checked by the CI: at least 95 % of its lines, 90 % of its branches and functions.
+
+> The tests check the nominal cases, the failures and each limit on both sides: Tizen pause window (1499/1500 ms), long background (59 999/60 000 ms), position restore (5/5.5 s), Back to the home screen (999/1000 ms), restart attempts (8), HEVC level (152/153/156), Tizen 9.0, display info time limit (2 s), screen saver retries (5 s doubling up to 60 s), version limits (255, 65535).
 
 > Verbose logs of the adapter: run `localStorage.setItem('tizenDebug', 'true')` in the app inspector and restart the app.
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bundle, PARTS } from '../scripts/adapter.ts';
+import { bundle, PARTS } from '../../scripts/adapter.ts';
 
 const parts = (names: string[]): Map<string, string> => new Map(names.map((name) => [name, `"use strict";\nconst ${name}Part = 1;\n`]));
 

@@ -103,7 +103,8 @@ function removeOpusFromHls(profile: DeviceProfile): void {
 
     for (const transcoding of profile.TranscodingProfiles ?? []) {
         if (transcoding.Protocol === 'hls' && transcoding.Type === 'Video' && transcoding.AudioCodec) {
-            transcoding.AudioCodec = removeFromList(transcoding.AudioCodec, ['opus']);
+            // An empty list would let the server choose any audio: AAC always plays in HLS
+            transcoding.AudioCodec = removeFromList(transcoding.AudioCodec, ['opus']) || 'aac';
         }
     }
 
