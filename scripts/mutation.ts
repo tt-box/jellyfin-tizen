@@ -20,8 +20,12 @@ import { MUTANTS, type Mutant } from '../test/fixtures/mutants.ts';
 import { runMain, UserError } from './errors.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-// A mutant that makes the tests hang (an endless loop) is detected too
-const RUN_TIMEOUT = 120_000;
+// A mutant that makes the tests hang (an endless loop) is detected too, and one that makes them eat
+// memory (an endless insertion) fails on a small heap instead of exhausting the CI runner
+const RUN_TIMEOUT = 60_000;
+const HEAP_MB = 512;
+// One test of a mutant that waits forever fails alone
+const TEST_TIMEOUT = 20_000;
 
 /** The adapter with one mutant applied: its needle must be in its part exactly once */
 export function applyMutant(adapter: string, mutant: Mutant): string {
@@ -38,19 +42,43 @@ export function applyMutant(adapter: string, mutant: Mutant): string {
     return adapter.slice(0, start) + part.replace(mutant.find, () => mutant.replace) + adapter.slice(end);
 }
 
+/** Kills a process and its children (node --test runs each test file in its own process) */
+function killTree(pid: number): void {
+    if (process.platform === 'win32') {
+        spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { stdio: 'ignore' });
+    } else {
+        try {
+            process.kill(-pid, 'SIGKILL'); // the group of the detached child
+        } catch {
+            // already gone
+        }
+    }
+}
+
 /** Runs the adapter tests on a build: true when they pass */
 function testsPass(adapterFile: string, testFiles: string[]): Promise<boolean> {
     // Without NODE_TEST_CONTEXT, a node --test started from a test runs its files
     const { NODE_TEST_CONTEXT: _, ...env } = process.env;
     return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ['--test', '--test-reporter=dot', ...testFiles], {
+        const child = spawn(process.execPath, ['--test', '--test-reporter=dot', `--test-timeout=${TEST_TIMEOUT}`, ...testFiles], {
             cwd: ROOT,
-            env: { ...env, TIZEN_ADAPTER: adapterFile },
+            env: { ...env, TIZEN_ADAPTER: adapterFile, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --max-old-space-size=${HEAP_MB}`.trim() },
             stdio: 'ignore',
-            timeout: RUN_TIMEOUT
+            // Its own process group, so that a hanging run is killed with the test files it started:
+            // a test file left in an endless loop would otherwise starve the CI runner
+            detached: process.platform !== 'win32'
         });
-        child.on('error', reject);
-        child.on('exit', (code) => resolve(code === 0));
+        const timer = setTimeout(() => {
+            if (child.pid !== undefined) killTree(child.pid);
+        }, RUN_TIMEOUT);
+        child.on('error', (error) => {
+            clearTimeout(timer);
+            reject(error);
+        });
+        child.on('exit', (code) => {
+            clearTimeout(timer);
+            resolve(code === 0);
+        });
     });
 }
 
