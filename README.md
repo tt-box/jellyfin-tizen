@@ -97,16 +97,24 @@ The adapter (`src/`) is what this fork adds to Jellyfin Web: it plugs jellyfin-w
 | `src/screensaver.ts` | TV screen saver off during the playback only |
 | `src/background.ts` | Pause and resume around the background (Home, multitasking), position restore, restart of a server stream after a long background |
 | `src/tizen-env.d.ts` | Typings of the Tizen and Samsung APIs, of the jellyfin-web objects the adapter uses |
-| `scripts/build.ts` | Builds `www/` from a Jellyfin Web dist: copy without the unused files, CSP and Tizen scripts in `index.html`, PGS worker fix |
-| `scripts/adapter.ts` | Joins the compiled parts of `src/` into `www/tizen.js` (one closure, loaded once) |
-| `scripts/deploy.ts` | `npm run deploy`: package, install and launch on a TV, `--debug` for the web inspector |
-| `scripts/set-version.ts` | `npm run version:set`: version in `package.json`, `package-lock.json` and `config.xml` |
 | `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges, start page (`www/index.html`), icon |
-| `.jellyfin-web-version`, `.node-version` | Jellyfin Web release the app is built from, Node.js version of the CI |
-| `.github/workflows/build.yml` | Build: lint, Jellyfin Web and the adapter with tests, WGT signed with the Samsung certificate |
-| `.github/workflows/maintain.yml` | Daily: upstream sync, Jellyfin Web update, version, build, draft release |
-| `.github/scripts/sync-upstream.sh` | Merge of jellyfin/jellyfin-tizen, keeping the files this fork owns |
-| `.github/dependabot.yml`, `.github/workflows/dependabot-automerge.yml` | Weekly npm and GitHub Actions updates, automatic merge of the green npm minor/patch PR |
+
+### Build
+
+`npm run build` makes `www/` (Jellyfin Web + the adapter); the CI then signs it into `Jellyfin.wgt`.
+
+| Step | Command | File | Input → output |
+| --- | --- | --- | --- |
+| Jellyfin Web | `npm run build:production` (in jellyfin-web) | `.jellyfin-web-version` | Jellyfin Web release, built for Chromium 94+ (`BROWSERSLIST`) → `jellyfin-web/dist/` |
+| App files | `node scripts/build.ts` | `scripts/build.ts` | `dist/` → `www/`: copy without the unused files, CSP and Tizen scripts in `index.html`, PGS worker fix, fails on an unexpected Jellyfin Web |
+| Adapter | `npm run adapter` | `tsconfig.json`, `scripts/adapter.ts` | `src/*.ts` → `.adapter/*.js` (`tsc`, ES2022) → `www/tizen.js` (one closure, in `PARTS` order) |
+| Checks | `npm run typecheck`, `npm run test:coverage` | `scripts/tsconfig.json` | Types of `src/`, `scripts/`, `test/`; tests and coverage of `www/tizen.js` |
+| Version | `npm run version:set -- 12.4.3` | `scripts/set-version.ts` | `package.json`, `package-lock.json`, `config.xml` |
+| Package | `tizen package -t wgt` | `config.xml`, `index.html`, `icon.png` | `.buildResult/` (app files + `www/`) → `Jellyfin.wgt`, signed with the security profile |
+| Deploy | `npm run deploy [-- --debug] [app.wgt]` | `scripts/deploy.ts` | WGT → TV in Developer Mode, launched (with the web inspector) |
+| CI build | push, pull request | `.github/workflows/build.yml` | lint (actionlint, shellcheck) → Jellyfin Web (cached) + app + tests → WGT signed with the Samsung certificate (`signing` environment) |
+| CI release | daily, or run by hand | `.github/workflows/maintain.yml`, `.github/scripts/sync-upstream.sh` | upstream sync + Jellyfin Web update → version → build on `maintain/next` → master → draft release (SHA-256, provenance) |
+| Updates | weekly | `.github/dependabot.yml`, `.github/workflows/dependabot-automerge.yml` | npm and GitHub Actions updates, green npm minor/patch PR merged automatically |
 
 ### Tests
 
