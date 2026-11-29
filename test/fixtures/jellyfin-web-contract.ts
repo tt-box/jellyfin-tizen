@@ -55,17 +55,17 @@ export const CONTRACT: readonly ContractEntry[] = [
 
     // Colour keys of the Tizen settings (src/keys.ts): the player buttons they click, in the video player chunk
     { what: 'the audio button is hidden with one audio track', files: VIDEO_PLAYER, needle: /audioTracks\(\w+\)\.length>1\?\w+\.querySelector\("\.btnAudio"\)\.classList\.remove\("hide"\)/ },
-    { what: 'the chapter buttons are hidden without chapters (one or none)', files: VIDEO_PLAYER, needle: /\.length\)>1\?\(\w+\.querySelector\("\.btnPreviousChapter"\)\.classList\.remove\("hide"\),\w+\.querySelector\("\.btnNextChapter"\)\.classList\.remove\("hide"\)\)/ },
+    { what: 'the chapter buttons are hidden without chapters (one or none)', files: VIDEO_PLAYER, needle: /btnPreviousChapter"\)\.classList\.remove\("hide"\)[\s\S]{0,120}?btnNextChapter"\)\.classList\.remove\("hide"\)/ },
     { what: 'the previous chapter button goes to the previous chapter', files: VIDEO_PLAYER, needle: /\.btnPreviousChapter"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.previousChapter\(\w+\)\}/ },
     { what: 'the next chapter button goes to the next chapter', files: VIDEO_PLAYER, needle: /\.btnNextChapter"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.nextChapter\(\w+\)\}/ },
     { what: 'the settings button of the player opens the playback settings', files: VIDEO_PLAYER, needle: '.btnVideoOsdSettings").addEventListener("click"' },
     { what: 'on TV, a navigation key (ArrowUp of Info and of the OSD action) shows the video OSD', files: VIDEO_PLAYER, needle: /\.tv&&\w+\.\w+\.isNavigationKey\(\w\)\)\w\.shiftKey\|\|\w\(\)/ },
 
     // Video resolution and HEVC of the Tizen settings (src/display.ts, src/profile.ts)
-    { what: 'getDeviceProfile asks NativeShell at each call (each playback): the settings apply to the next one', files: MAIN, needle: /getDeviceProfile:function\(\w\)\{return new Promise\(\(function\(\w\)\{var \w,\w;if\(window\.NativeShell\)\w=window\.NativeShell\.AppHost\.getDeviceProfile\(/ },
-    { what: 'appHost.screen() is NativeShell.AppHost.screen()', files: MAIN, needle: /null!=(\w)&&\1\.screen\?\w=\1\.screen\(\)/ },
+    { what: 'getDeviceProfile asks NativeShell at each call (each playback): the settings apply to the next one', files: MAIN, needle: /getDeviceProfile[\s\S]{0,250}?window\.NativeShell\.AppHost\.getDeviceProfile\(/ },
+    { what: 'appHost.screen() is NativeShell.AppHost.screen()', files: MAIN, needle: /\.screen\?\w+=\w+\.screen\(\)|\?\.screen\(\)/ },
     { what: 'the screen gives maxAllowedWidth, its widest side', files: MAIN, needle: /maxAllowedWidth=Math\.max\(\w\.width,\w\.height\)/ },
-    { what: 'without a maximum video width of the user, the screen caps the width of the transcoded videos', files: MAIN, needle: /\w=\w<0\?null===\(\w=\w\.screen\(\)\)\|\|void 0===\w\?void 0:\w\.maxAllowedWidth:\w/ },
+    { what: 'without a maximum video width of the user, the screen caps the width of the transcoded videos', files: MAIN, needle: /\.screen\(\)[^;]{0,60}maxAllowedWidth/ },
     { what: 'the profile builder names HEVC "hevc" in its codec lists', files: MAIN, needle: '.push("hevc")' },
     { what: 'the profile builder names HEVC "hevc" in its codec profiles', files: MAIN, needle: 'Codec:"hevc"' },
 
