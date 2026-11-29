@@ -79,6 +79,36 @@ The colour keys are on the "123" on-screen keypad of the SolarCell remotes.
 
 The playback pauses while the app is in the background and resumes when it comes back. After more than a minute, a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks.
 
+## Project layout
+
+The adapter (`src/`) is what this fork adds to Jellyfin Web: it plugs jellyfin-web into the Tizen APIs through `window.NativeShell`. Its parts are joined, in this order, into one script, `www/tizen.js` (see [Prepare Interface](#prepare-interface)).
+
+| File | Content |
+| --- | --- |
+| `src/core.ts` | Debug logs (`tizenDebug`), Tizen version, access to the TV product info |
+| `src/device.ts` | Device id (hash of the TV DUID, migration of the older one), device name (TV model), app info, features declared to jellyfin-web |
+| `src/display.ts` | Screen and panel resolution (UHD, 8K), read once at startup with a time limit |
+| `src/profile.ts` | Playback profile fixes: PGS rendered by the TV, fMP4-HLS by default, HEVC Main10 on UHD panels, no Windows Media on Tizen 9+, no Opus in HLS |
+| `src/links.ts` | External links (http/https only) opened in the TV browser |
+| `src/shell.ts` | `window.NativeShell`: init, device profile, exit (Back on the home screen hides the app), layout, screen, features |
+| `src/keys.ts` | Remote keys: registration, Pause, Channel +/−, digits, colour keys, Info, Blue, Samsung keyboard Done/Cancel |
+| `src/screensaver.ts` | TV screen saver off during the playback only |
+| `src/background.ts` | Pause and resume around the background (Home, multitasking), position restore, restart of a server stream after a long background |
+| `src/tizen-env.d.ts` | Typings of the Tizen and Samsung APIs, of the jellyfin-web objects the adapter uses |
+| `scripts/build.ts` | Builds `www/` from a Jellyfin Web dist: copy without the unused files, CSP and Tizen scripts in `index.html`, PGS worker fix |
+| `scripts/adapter.ts` | Joins the compiled parts of `src/` into `www/tizen.js` (one closure, loaded once) |
+| `scripts/deploy.ts` | `npm run deploy`: package, install and launch on a TV, `--debug` for the web inspector |
+| `scripts/set-version.ts` | `npm run version:set`: version in `package.json`, `package-lock.json` and `config.xml` |
+| `test/tizen.test.ts` | Adapter run with fake Tizen APIs: profile, background, keys, links, screen saver, device id |
+| `test/contract.test.ts` | Checks that the built Jellyfin Web still has what the adapter relies on |
+| `test/build.test.ts`, `test/adapter.test.ts`, `test/set-version.test.ts` | Build of `index.html`, CSP, unused files, PGS worker fix, adapter bundle, version script |
+| `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges, start page (`www/index.html`), icon |
+| `.jellyfin-web-version`, `.node-version` | Jellyfin Web release the app is built from, Node.js version of the CI |
+| `.github/workflows/build.yml` | Build: lint, Jellyfin Web and the adapter with tests, WGT signed with the Samsung certificate |
+| `.github/workflows/maintain.yml` | Daily: upstream sync, Jellyfin Web update, version, build, draft release |
+| `.github/scripts/sync-upstream.sh` | Merge of jellyfin/jellyfin-tizen, keeping the files this fork owns |
+| `.github/dependabot.yml`, `.github/workflows/dependabot-automerge.yml` | Weekly npm and GitHub Actions updates, automatic merge of the green npm minor/patch PR |
+
 ## Build Process
 _Also look [Wiki](https://github.com/jellyfin/jellyfin-tizen/wiki)._
 
