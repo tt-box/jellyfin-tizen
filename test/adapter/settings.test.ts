@@ -60,7 +60,7 @@ function openDialog(options: Page = {}): Adapter {
 
 test('the Tizen entry is added once to the preferences of the Settings page, as the native ones', () => {
     const adapter = loadAdapter(TIZEN_10, { html: MENU });
-    assert.deepEqual(entries(adapter), []); // not before the page is shown
+    assert.equal(entries(adapter).length, 0); // a count: a failing diff of DOM nodes takes gigabytes // not before the page is shown
     const menu = show(adapter);
     show(adapter); // shown again
     const added = entries(adapter);
@@ -89,17 +89,17 @@ test('no entry on the other pages, nor on a Settings page without its list (logg
     const other = loadAdapter(TIZEN_10, { html: page('homePage') });
     show(other, 'homePage');
     other.document.body.dispatchEvent(new FakeEvent('viewshow', { bubbles: true }));
-    assert.deepEqual(entries(other), []);
+    assert.equal(entries(other).length, 0); // a count: a failing diff of DOM nodes takes gigabytes
 
     const empty = loadAdapter(TIZEN_10, { html: page('myPreferencesMenuPage', false), storage: { tizenDebug: 'true' } });
     show(empty);
-    assert.deepEqual(entries(empty), []);
+    assert.equal(entries(empty).length, 0); // a count: a failing diff of DOM nodes takes gigabytes
     assert.ok(logged(empty, 'log').includes('Tizen settings: no preferences list in the Settings page'));
 
     // A section without the native entries
     const changed = loadAdapter(TIZEN_10, { html: '<div id="myPreferencesMenuPage"><div class="verticalSection"><a class="other"></a></div></div>' });
     show(changed);
-    assert.deepEqual(entries(changed), []);
+    assert.equal(entries(changed).length, 0); // a count: a failing diff of DOM nodes takes gigabytes
 });
 
 // --- The dialog -----------------------------------------------------------------------------------

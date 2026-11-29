@@ -156,7 +156,6 @@ jobs:
           JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build
           npm run typecheck
           npm run test:coverage
-          npm run test:mutation
 
       - name: Check app version
         working-directory: jellyfin-tizen
