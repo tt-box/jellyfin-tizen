@@ -48,6 +48,9 @@ declare const webapis: {
         getRealModel?: () => string;
         getModel?: () => string;
     };
+    avinfo?: {
+        isHdrTvSupport?: () => boolean;
+    };
     appcommon?: {
         AppCommonScreenSaverState: { SCREEN_SAVER_OFF: number; SCREEN_SAVER_ON: number };
         setScreenSaver(state: number, onSuccess?: () => void, onError?: (error: Error) => void): void;

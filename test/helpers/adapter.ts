@@ -255,6 +255,11 @@ htmlElement.focus = function (this: DomElement): void {
     focused.set(this.ownerDocument, this);
     this.dispatchEvent(new FakeEvent('focus'));
 };
+// The scrolls asked by the adapter, by document (linkedom has no layout)
+const scrolls = new WeakMap<object, DomElement[]>();
+htmlElement.scrollIntoView = function (this: DomElement): void {
+    scrolls.get(this.ownerDocument)?.push(this);
+};
 htmlElement.blur = function (this: DomElement): void {
     if (focused.get(this.ownerDocument) !== this) return;
     focused.delete(this.ownerDocument);
@@ -367,6 +372,7 @@ export interface DomElement extends DomTarget {
     remove(): void;
     click(): void;
     focus(): void;
+    textContent: string | null;
     blur(): void;
 }
 
@@ -653,6 +659,7 @@ export interface Page {
     keyBatch?: Outcome; // registerKeyBatch (default: not available)
     failingKey?: string; // registerKey throws for this key
     appcommon?: boolean; // webapis.appcommon available (default true)
+    hdr?: boolean | 'throw' | 'missing'; // webapis.avinfo.isHdrTvSupport answer (default true), throws, or no avinfo
     screenSaverFailures?: number; // first setScreenSaver calls that fail
     screenSaverFailure?: 'error' | 'throw'; // how they fail (default 'error')
     hide?: boolean; // application hide() available (default true)
@@ -677,6 +684,7 @@ export interface Calls {
     keydowns: KeyRecord[]; // keydown events that reached jellyfin-web (window, bubble phase)
     errors: unknown[]; // exceptions of event listeners and timers: see takeErrors
     productinfo: string[]; // webapis.productinfo methods called
+    scrolled: DomElement[]; // elements the adapter scrolled into view
 }
 
 export interface Adapter {
@@ -759,7 +767,7 @@ const NODE_LIST = `(() => {
 /** Loads the adapter in a new page of a TV */
 export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     const chromium = chromiumVersion(userAgent);
-    const calls: Calls = { appControls: [], exit: 0, hide: 0, keys: [], batches: 0, screenSaver: [], screenSaverAttempts: 0, display: [], logs: [], keydowns: [], errors: [], productinfo: [] };
+    const calls: Calls = { appControls: [], exit: 0, hide: 0, keys: [], batches: 0, screenSaver: [], screenSaverAttempts: 0, display: [], logs: [], keydowns: [], errors: [], productinfo: [], scrolled: [] };
     const store = new Map<string, string>(Object.entries(page.storage ?? {}));
     const clock = new FakeClock(calls.errors);
     // Tizen answers its asynchronous calls later, never within the call
@@ -773,6 +781,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     void html.addEventListener; // creates the window event target, parent of the document
     const windowTarget = (document as unknown as { _getParent(): DomTarget })._getParent();
     errorSinks.set(document, calls.errors);
+    scrolls.set(document, calls.scrolled);
     errorSinks.set(windowTarget, calls.errors);
     canPlayAnswers.set(document, page.canPlay ?? '');
     Object.defineProperties(document, {
@@ -990,6 +999,12 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         },
         webapis: {
             productinfo,
+            avinfo: page.hdr === 'missing' ? undefined : {
+                isHdrTvSupport: (): boolean => {
+                    if (page.hdr === 'throw') throw new Error('avinfo');
+                    return page.hdr !== false;
+                }
+            },
             appcommon: page.appcommon === false ? undefined : {
                 AppCommonScreenSaverState: { SCREEN_SAVER_OFF: 0, SCREEN_SAVER_ON: 1 },
                 setScreenSaver: (state: number, onSuccess?: () => void, onError?: (error: Error) => void): void => {

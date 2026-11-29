@@ -1,6 +1,12 @@
 // External links
 
 function openUrl(url: string): void {
+    // Ignored in the Tizen settings: a link still never navigates the app window (onLinkClick)
+    if (readChoice('externalLinks') === 'ignore') {
+        debugLog('openUrl: ignored by the Tizen settings', getUrlHost(url));
+        return;
+    }
+
     let parsed: URL;
 
     try {

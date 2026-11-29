@@ -213,3 +213,89 @@ test('without hide(), Back on the home screen quits', () => {
     adapter.NativeShell.AppHost.exit();
     assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [1, 0]);
 });
+
+// --- Colour keys of the Tizen settings ------------------------------------------------------------
+
+const CHAPTERS = '<button class="btnPreviousChapter"></button><button class="btnNextChapter"></button><button class="btnSubtitles"></button><button class="btnAudio"></button><button class="btnVideoOsdSettings"></button>';
+
+/** The player buttons clicked, by class */
+function recordClicks(adapter: Adapter): string[] {
+    const clicks: string[] = [];
+    for (const name of ['btnPreviousChapter', 'btnNextChapter', 'btnSubtitles', 'btnAudio', 'btnVideoOsdSettings']) {
+        adapter.document.querySelector('.' + name)?.addEventListener('click', () => clicks.push(name));
+    }
+    return clicks;
+}
+
+test('each colour key clicks the player button of its action', () => {
+    const adapter = video({ html: CHAPTERS, storage: { 'tizen.keyRed': 'previousChapter', 'tizen.keyGreen': 'nextChapter', 'tizen.keyYellow': 'subtitles', 'tizen.keyBlue': 'audio' } });
+    const clicks = recordClicks(adapter);
+    for (const keyCode of [403, 404, 405, 406]) assert.ok(adapter.press(keyCode).defaultPrevented, String(keyCode));
+    assert.deepEqual(clicks, ['btnPreviousChapter', 'btnNextChapter', 'btnSubtitles', 'btnAudio']);
+    adapter.store.set('tizen.keyRed', 'settings');
+    adapter.press(403);
+    assert.deepEqual(clicks.slice(4), ['btnVideoOsdSettings']);
+    assert.deepEqual(receivedKeys(adapter), []);
+    assert.deepEqual(dispatchedCodes(adapter), []);
+});
+
+test('CC and MTS stay the subtitles and the audio track whatever the colour keys', () => {
+    const adapter = video({ html: CHAPTERS, storage: { 'tizen.keyRed': 'none', 'tizen.keyGreen': 'nextChapter' } });
+    const clicks = recordClicks(adapter);
+    adapter.press(10221);
+    adapter.press(10195);
+    assert.deepEqual(clicks, ['btnSubtitles', 'btnAudio']);
+});
+
+test('a chapter button hidden (one chapter or none) or out of the video player: the key goes on to jellyfin-web', () => {
+    const adapter = video({ html: '<button class="btnNextChapter hide"></button>', storage: { 'tizen.keyRed': 'nextChapter' } });
+    const clicks = recordClicks(adapter);
+    assert.ok(!adapter.press(403).defaultPrevented);
+    adapter.location.hash = '#/home';
+    adapter.document.querySelector('.btnNextChapter')!.classList.remove('hide');
+    assert.ok(!adapter.press(403).defaultPrevented);
+    assert.deepEqual(clicks, []);
+    assert.deepEqual(receivedKeys(adapter), [403, 403]);
+});
+
+test('a colour key set to None goes to jellyfin-web as it is, on every page', () => {
+    const adapter = video({ html: BUTTONS, storage: { 'tizen.keyRed': 'none', 'tizen.keyBlue': 'none' } });
+    const clicks = recordClicks(adapter);
+    assert.ok(!adapter.press(403).defaultPrevented);
+    assert.ok(!adapter.press(406).defaultPrevented);
+    adapter.location.hash = '#/home';
+    assert.ok(!adapter.press(406).defaultPrevented);
+    assert.deepEqual(clicks, []);
+    assert.deepEqual(dispatchedCodes(adapter), []);
+    assert.deepEqual(receivedKeys(adapter), [403, 406, 406]);
+});
+
+test('the search on another colour key works on every page and in a dialog, not in a text field', () => {
+    const adapter = loadAdapter(TIZEN_10, { hash: '#/home', storage: { 'tizen.keyYellow': 'search' } });
+    assert.ok(adapter.press(405).defaultPrevented);
+    adapter.document.body.insertAdjacentHTML('beforeend', DIALOG);
+    assert.ok(adapter.press(405).defaultPrevented);
+    focus(adapter, '<input id="focused" type="search">');
+    assert.ok(!adapter.press(405).defaultPrevented);
+    assert.deepEqual(dispatchedCodes(adapter), ['Find', 'Find']);
+});
+
+test('the player controls on a colour key: in the video player only, as Info', () => {
+    const adapter = loadAdapter(TIZEN_10, { hash: '#/home', storage: { 'tizen.keyBlue': 'osd' } });
+    assert.ok(!adapter.press(406).defaultPrevented); // no search any more
+    adapter.location.hash = '#/video';
+    assert.ok(adapter.press(406).defaultPrevented);
+    adapter.document.body.insertAdjacentHTML('beforeend', DIALOG);
+    assert.ok(!adapter.press(406).defaultPrevented);
+    assert.deepEqual(dispatchedCodes(adapter), ['ArrowUp']);
+    assert.deepEqual(receivedKeys(adapter), [406, 406]);
+});
+
+test('a colour key action changed in the settings applies at the next key, an unknown one is the default', () => {
+    const adapter = video({ html: CHAPTERS, storage: { 'tizen.keyRed': 'unknown' } });
+    const clicks = recordClicks(adapter);
+    adapter.press(403);
+    adapter.store.set('tizen.keyRed', 'nextChapter');
+    adapter.press(403);
+    assert.deepEqual(clicks, ['btnSubtitles', 'btnNextChapter']);
+});

@@ -2,8 +2,13 @@
 
 const DEVICE_ID_KEY = '_deviceId2'; // same key as jellyfin-web
 
+// The TV model (QE75QN90F...), undefined when the product info cannot tell
+function getModel(): string | undefined {
+    return getProductInfo((productinfo) => productinfo.getRealModel?.() || productinfo.getModel?.()) || undefined;
+}
+
 function getDeviceName(): string {
-    const model = getProductInfo((productinfo) => productinfo.getRealModel?.() || productinfo.getModel?.());
+    const model = getModel();
     return model ? `Samsung ${model}` : 'Samsung Smart TV';
 }
 

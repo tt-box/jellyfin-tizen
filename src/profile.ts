@@ -25,9 +25,11 @@ function preferFmp4Hls(): void {
     }
 }
 
-// Widest video the TV can direct play: the panel resolution (DCI 4K included on a UHD panel)
+// Widest video the TV can direct play: the panel resolution (DCI 4K included on a UHD panel), or
+// Full HD when the Tizen settings limit the videos to 1080p
 function getMaxVideoWidth(): number | undefined {
     const width = systeminfo?.resolutionWidth ?? 1920 * getPanelScale();
+    if (isVideoLimitedTo1080p()) return Math.min(width, FULL_HD_WIDTH);
     if (width >= 7680) return undefined; // 8K panel: no limit
     return width >= 3840 ? 4096 : width;
 }
@@ -93,6 +95,30 @@ function removeWindowsMedia(profile: DeviceProfile): void {
 
         return true;
     });
+}
+
+// HEVC disabled in the Tizen settings: the server converts it to H.264 (or another codec of the
+// transcoding profiles). A direct play profile without codec list (any video) is left as it is.
+const HEVC_CODECS = ['hevc', 'h265'];
+
+function removeHevc(profile: DeviceProfile): void {
+    profile.DirectPlayProfiles = (profile.DirectPlayProfiles ?? []).filter((directPlay) => {
+        if (!directPlay.VideoCodec) return true;
+        directPlay.VideoCodec = removeFromList(directPlay.VideoCodec, HEVC_CODECS);
+        // An empty list would mean "any video": drop the profile instead
+        return !!directPlay.VideoCodec;
+    });
+
+    for (const transcoding of profile.TranscodingProfiles ?? []) {
+        if (transcoding.Type === 'Video' && transcoding.VideoCodec) {
+            // An empty list would let the server choose any video: H.264 always plays
+            transcoding.VideoCodec = removeFromList(transcoding.VideoCodec, HEVC_CODECS) || 'h264';
+        }
+    }
+
+    if (profile.CodecProfiles) {
+        profile.CodecProfiles = profile.CodecProfiles.filter((codecProfile) => !HEVC_CODECS.includes((codecProfile.Codec ?? '').toLowerCase()));
+    }
 }
 
 // HLS goes through the Samsung player, which is not known to play Opus in HLS segments:

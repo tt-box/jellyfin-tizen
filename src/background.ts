@@ -4,8 +4,10 @@
 // it is visible: a pause this close to the hide was not the user's
 const PLATFORM_PAUSE_WINDOW = 1500;
 // The server stops a remux/transcode after a minute without news from the player, and later
-// ends the session
-const SERVER_STREAM_TIMEOUT = 60000;
+// ends the session: the default delay of the restart (restartDelay of the Tizen settings)
+function getRestartDelay(): number {
+    return Number(readChoice('restartDelay'));
+}
 // Further than this from the position saved at the hide, the playback did not resume where it was
 const RESTART_TOLERANCE = 5;
 // HLS stream remuxed or transcoded by the server
@@ -238,7 +240,7 @@ function onVisibilityChange(): void {
         return;
     }
 
-    const longBackground = now - hiddenAt >= SERVER_STREAM_TIMEOUT;
+    const longBackground = now - hiddenAt >= getRestartDelay();
 
     for (const media of medias) {
         if (!media.dataset.tizenResume) continue;

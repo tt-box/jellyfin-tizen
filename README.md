@@ -78,26 +78,34 @@ Keep using the same author certificate: a WGT signed by another author cannot up
 | ⏮ ⏭ | previous / next item of the queue |
 | Channel + / − | next / previous item of the queue (video player) |
 | 0–9 | seek to 0 %–90 % (video player) |
-| Red (or CC) | subtitle menu (video player) |
-| Green (or MTS) | audio track menu (video player) |
-| Yellow | playback settings (video player) |
+| Red | subtitle menu (video player) by default, configurable |
+| Green | audio track menu (video player) by default, configurable |
+| Yellow | playback settings (video player) by default, configurable |
+| Blue | search (every page) by default, configurable |
+| CC, MTS | subtitle menu, audio track menu (video player) |
 | Info | shows the player controls |
-| Blue | search |
 | Back on the home screen | puts the app in the background (instant return); *Exit* in the menu quits it (see the *Tizen* settings) |
 
-The colour keys are on the "123" on-screen keypad of the SolarCell remotes.
+The colour keys are on the "123" on-screen keypad of the SolarCell remotes. Each one can be given another action in the *Tizen* settings: subtitles, audio track, playback settings (speed, quality), previous or next chapter (clicks of the buttons of the video player, which jellyfin-web hides when there is nothing to choose: one audio track, no chapters), show the player controls (as Info), search (on every page, as Blue) or none (the key goes to Jellyfin Web as it is). The other actions only work in the video player.
 
-The playback pauses while the app is in the background and resumes when it comes back. After more than a minute, a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks; the restart is given up when the app is hidden again, the player is closed or another item is played meanwhile.
+The playback pauses while the app is in the background and resumes when it comes back. After a minute (the delay of the *Tizen* settings), a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks; the restart is given up when the app is hidden again, the player is closed or another item is played meanwhile.
 
 ### Tizen settings
 
-*Settings* (user menu, `#/mypreferencesmenu`) has a **Tizen** entry, last of the user preferences: it opens a dialog for the remote (Up/Down to move, Enter to toggle, Back to close it without leaving the page), in French when Jellyfin Web or the TV is in French, else in English. Each option is stored on the TV (`localStorage`, `'true'` or `'false'`):
+*Settings* (user menu, `#/mypreferencesmenu`) has a **Tizen** entry, last of the user preferences: it opens a dialog for the remote, in sections (*Playback*, *Remote control*, *Display*, *Advanced*, *About*): Up/Down to move (the focused option is scrolled into view), Enter to toggle a checkbox, Left/Right or Enter to change a selector (round), Back to close it without leaving the page. It is in French when Jellyfin Web or the TV is in French, else in English. Each option is stored on the TV (`localStorage`: `'true'` or `'false'`, or the value of a selector; anything else is the default) and read where it is used, so a change applies at once unless said otherwise; when `localStorage` cannot write, a change applies until the app restarts.
 
-| Option | Default | Key | Effect |
-| --- | --- | --- | --- |
-| Debug logs | off | `tizenDebug` | verbose logs of the adapter in the web inspector, at once (the key that was set by hand before) |
-| Restart the playback after a long background | on | `tizen.restartAfterBackground` | off: after more than a minute in the background, a server stream only resumes (pause and resume, position restore), no new playback is asked to the server |
-| Back on the home screen keeps the app in the background | on | `tizen.backHidesApp` | when Jellyfin Web quits less than 1 s after a Back, the app is only hidden (instant return); off: it quits. *Exit* in the menu always quits |
+| Section | Option | Default | Key | Effect |
+| --- | --- | --- | --- | --- |
+| Playback | Restart the playback after a long background | on | `tizen.restartAfterBackground` | off: after the delay below in the background, a server stream only resumes (pause and resume, position restore), no new playback is asked to the server |
+| Playback | Delay before the restart | 1 min | `tizen.restartDelay` | `30000`, `60000`, `120000` or `300000` ms in the background before a server stream is played again; the server stops a converted stream after about a minute, so with 2 or 5 min such a stream may resume at a wrong position. Next background |
+| Playback | Block the screen saver during the playback | on | `tizen.blockScreenSaver` | off: the adapter never calls `setScreenSaver` (the TV setting applies) and its retries stop; turned off during a playback, the screen saver it had blocked is turned on again once |
+| Playback | Disable HEVC (H.265) | off | `tizen.disableHevc` | on: `hevc`/`h265` are removed from the direct play and transcoding codec lists of the device profile, and their codec profiles: the server converts HEVC to H.264. A direct play profile without codec list is kept. Next playback |
+| Remote control | Red / Green / Yellow / Blue key | subtitles / audio track / playback settings / search | `tizen.keyRed`, `tizen.keyGreen`, `tizen.keyYellow`, `tizen.keyBlue` | `subtitles`, `audio`, `settings`, `previousChapter`, `nextChapter`, `osd`, `search` or `none` (see [Remote control](#remote-control)); CC and MTS are not configurable |
+| Remote control | Back on the home screen keeps the app in the background | on | `tizen.backHidesApp` | when Jellyfin Web quits less than 1 s after a Back, the app is only hidden (instant return); off: it quits. *Exit* in the menu always quits |
+| Display | Video resolution | panel | `tizen.maxVideoResolution` | `panel` or `1080p`. The resolution given to Jellyfin Web for the videos (`AppHost.screen()` and the `maxVideoWidth` of the profile): 1080p caps both at 1920 × 1080, so the server converts the 4K videos to 1080p. It does not change the interface, whose resolution the TV chooses (the 3840 test of `src/display.ts` only avoids scaling a UI already reported in UHD). Next playback |
+| Advanced | External links | open in the TV browser | `tizen.externalLinks` | `browser` or `ignore`: nothing opens (a debug log), a link still never navigates the app window |
+| Advanced | Debug logs | off | `tizenDebug` | verbose logs of the adapter in the web inspector, at once (the key that was set by hand before) |
+| About | (read only) | | | app version, Tizen and Chromium versions (user agent), TV model, panel (Full HD, 4K UHD, 8K, and its resolution once known), HDR (`webapis.avinfo`), first 8 characters of the device id; a dash when the TV cannot tell |
 
 ## Project layout
 
@@ -109,14 +117,14 @@ The adapter (`src/`) is what this fork adds to Jellyfin Web: it plugs jellyfin-w
 | --- | --- |
 | `src/core.ts` | Debug logs (`tizenDebug`), Tizen version, access to the TV product info |
 | `src/device.ts` | Device id (hash of the TV DUID, migration of the older one), device name (TV model), app info, features declared to jellyfin-web |
-| `src/display.ts` | Screen and panel resolution (UHD, 8K), read once at startup with a time limit |
-| `src/profile.ts` | Playback profile fixes: PGS rendered by the TV, fMP4-HLS by default, HEVC Main10 on UHD panels, no Windows Media on Tizen 9+, no Opus in HLS |
-| `src/links.ts` | External links (http/https only) opened in the TV browser |
+| `src/display.ts` | Screen and panel resolution (UHD, 8K), read once at startup with a time limit; screen given to jellyfin-web, at most 1080p when the Tizen settings limit the videos |
+| `src/profile.ts` | Playback profile fixes: PGS rendered by the TV, fMP4-HLS by default, HEVC Main10 on UHD panels, no Windows Media on Tizen 9+, no Opus in HLS; widest video at most 1920 and no HEVC when the Tizen settings ask for it |
+| `src/links.ts` | External links (http/https only) opened in the TV browser, or ignored (Tizen settings) |
 | `src/shell.ts` | `window.NativeShell`: init, device profile, exit (Back on the home screen hides the app), layout, screen, features |
-| `src/keys.ts` | Remote keys: registration, Pause, Channel +/−, digits, colour keys, Info, Blue, Samsung keyboard Done/Cancel |
-| `src/screensaver.ts` | TV screen saver off during the playback only (a call without an answer is retried after 10 s) |
+| `src/keys.ts` | Remote keys: registration, Pause, Channel +/−, digits, colour keys (action of the Tizen settings: player button, search, player controls or none), CC/MTS, Info, Samsung keyboard Done/Cancel |
+| `src/screensaver.ts` | TV screen saver off during the playback only (a call without an answer is retried after 10 s), unless turned off in the Tizen settings |
 | `src/background.ts` | Pause and resume around the background (Home, multitasking), position restore, restart of a server stream after a long background (streams of the last playback report, else of the server session) |
-| `src/settings.ts` | Tizen settings: options in `localStorage` (defaults, typed read and write), the *Tizen* entry added to the Settings page of jellyfin-web on its `viewshow`, and its dialog (remote keys, Back closes it, French or English) |
+| `src/settings.ts` | Tizen settings: options in `localStorage` (checkboxes and selectors, defaults, typed read and write, kept in memory when `localStorage` cannot write), the *Tizen* entry added to the Settings page of jellyfin-web on its `viewshow`, and its dialog (sections, selectors, About, remote keys, scroll to the focused option, Back closes it, French or English) |
 | `src/main.ts` | Startup, last part: gives `window.NativeShell` to jellyfin-web first, then runs each install (logs, app info, defaults, links, settings, keys, screen saver, background) on its own, a failing one logged |
 | `src/tizen-env.d.ts` | Typings of the Tizen and Samsung APIs, of the jellyfin-web objects the adapter uses |
 | `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges, start page (`www/index.html`), icon |
@@ -155,10 +163,10 @@ The adapter (`src/`) is what this fork adds to Jellyfin Web: it plugs jellyfin-w
 | `test/adapter/links.test.ts` | Only http/https opened (file:, tizen:, data:, javascript:, relative, invalid refused), launch error, clicks on external links |
 | `test/adapter/shell.test.ts` | Supported features (any case), layout, app name and version, adapter loaded twice, failing install, `localStorage` that throws, unreadable app version |
 | `test/adapter/tizen7.test.ts` | Each TV gets only the builtins, methods and selectors of its Chromium (Tizen 7/8 none newer than Chromium 94, Tizen 10 does); Tizen 7 (Chromium 94) smoke test |
-| `test/adapter/keys.test.ts` | Key registration (batch, failing batch or key), Pause, digits 0–9, Channel +/−, trusted events only, dialogs and text fields, Samsung keyboard, colour keys, Info, Blue, Back 999/1000 ms |
+| `test/adapter/keys.test.ts` | Key registration (batch, failing batch or key), Pause, digits 0–9, Channel +/−, trusted events only, dialogs and text fields, Samsung keyboard, colour keys (default mapping, each action of the settings: player buttons, hidden chapter buttons, None, search on every page, player controls in the video player only, CC/MTS fixed, change applied at the next key), Info, Blue, Back 999/1000 ms |
 | `test/adapter/screensaver.test.ts` | Off during the playback only, several media, retries after 5 s doubling up to 60 s, call without an answer (9 999/10 000 ms) and its late answer, no appcommon API |
 | `test/adapter/background.test.ts` | Short background, Tizen pause 1499/1500 ms, position 5/5.5 s, long background 59 999/60 000 ms, server stream restart (streams of the report, of the session, of the URL; live TV, NaN duration, position 0, other server), waits for the session and the network, 8 attempts, restart given up (hidden again, player closed, another source), what counts as the new playback (theme song, same source, new video element), no-report warning at 29 999/30 000 ms once per playback and re-armed after a pause; media events queued as tasks (a Tizen pause whose event comes after the hide) |
-| `test/adapter/settings.test.ts` | Tizen entry once on the Settings page only (shown again, new page, other pages, no list), dialog (defaults, stored and unknown values, Up/Down/Left/Right, Enter, pointer change, Back and Escape and Close, no key to jellyfin-web or to the Back of `src/keys.ts`, focus back on the entry), French or English, each option: debug logs at once, restart off (no PlayNow), Back hide off (999/1000 ms), `localStorage` that throws |
+| `test/adapter/settings.test.ts` | Tizen entry once on the Settings page only (shown again, new page, other pages, no list), dialog (sections, defaults, stored and unknown values, Up/Down through every option with scroll into view, Left/Right/Enter on selectors round both ways, Enter on checkboxes, pointer change, Back and Escape and Close, no key to jellyfin-web or to the Back of `src/keys.ts`, focus back on the entry), French or English, About (values, Full HD/UHD/8K, missing or throwing APIs, values shown as text), each option: debug logs at once, restart off (no PlayNow), restart delay 30 s/1 min/2 min/5 min on both sides, Back hide off (999/1000 ms), screen saver not blocked (no call, block turned off during a playback, retry cancelled), HEVC disabled (lists, codec profiles, next profile), video resolution 1080p (UHD, 8K, Full HD, smaller screen, before init), external links ignored, `localStorage` that throws |
 | `test/adapter/harness.test.ts` | The harness itself: `takeErrors()`, a test that leaves an exception of the adapter unchecked fails, media elements from HTML, NodeLists and other objects of the adapter realm, a stale `www/tizen.js` |
 | `test/helpers/adapter.ts` | Test harness: runs the built `www/tizen.js` (or `TIZEN_ADAPTER`) in a linkedom page with fake Tizen and Samsung APIs, remote keys, clicks, a clock moved by the test only, playback in the background. An exception of a listener or timer of the adapter fails the test, unless the test takes it (`adapter.takeErrors()`) |
 | `test/fixtures/chromium.ts` | The one list of the APIs newer than Chromium 94 (with their version): what the contract test looks for in the adapter, and what the harness removes on older TVs |
@@ -243,7 +251,7 @@ If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` direc
 
 > `npm test` runs the tests (`node --test`): the build of `index.html`, the version script, the adapter (`www/tizen.js` with fake Tizen APIs) and, once `www/` is built, a check that Jellyfin Web still has the features, entry points and player buttons the adapter relies on. `npm run test:coverage` also measures the coverage of the adapter, checked by the CI: at least 95 % of its lines, 90 % of its branches and functions. `npm run test:mutation`, also run by the CI, checks that the adapter tests detect each mutant of `test/fixtures/mutants.ts`.
 
-> The tests check the nominal cases, the failures and each limit on both sides: Tizen pause window (1499/1500 ms), long background (59 999/60 000 ms), position restore (5/5.5 s), Back to the home screen (999/1000 ms), restart attempts (8), HEVC level (152/153/156), Tizen 9.0, display info time limit (2 s), screen saver retries (5 s doubling up to 60 s) and unanswered calls (10 s), version limits (255, 65535). An exception thrown by a listener or a timer of the adapter fails the test that did not expect it.
+> The tests check the nominal cases, the failures and each limit on both sides: Tizen pause window (1499/1500 ms), long background (59 999/60 000 ms, and on both sides of each delay of the settings: 30 s, 2 min, 5 min), position restore (5/5.5 s), Back to the home screen (999/1000 ms), restart attempts (8), HEVC level (152/153/156), Tizen 9.0, display info time limit (2 s), screen saver retries (5 s doubling up to 60 s) and unanswered calls (10 s), version limits (255, 65535). An exception thrown by a listener or a timer of the adapter fails the test that did not expect it.
 
 > Verbose logs of the adapter: *Settings* › *Tizen* › *Debug logs*, or run `localStorage.setItem('tizenDebug', 'true')` in the app inspector and restart the app.
 

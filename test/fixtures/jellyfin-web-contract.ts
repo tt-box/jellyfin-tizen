@@ -14,6 +14,8 @@ export interface ContractEntry {
 
 const MAIN = 'main.*.bundle.js';
 const ANY = '*.js';
+// The video player (its template and its controller)
+const VIDEO_PLAYER = 'playback-video*.js';
 
 export const CONTRACT: readonly ContractEntry[] = [
     // NativeShell: the calls of jellyfin-web to the entry points (src/shell.ts), not their bare names
@@ -50,6 +52,22 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'dialogs are in a .dialogContainer', files: MAIN, needle: 'classList.add("dialogContainer")' },
     { what: 'an open dialog has the class opened', files: MAIN, needle: 'classList.add("opened")' },
     { what: 'jellyfin-web finds the open dialog with the selector of the adapter', files: MAIN, needle: '".dialogContainer .dialog.opened"' },
+
+    // Colour keys of the Tizen settings (src/keys.ts): the player buttons they click, in the video player chunk
+    { what: 'the audio button is hidden with one audio track', files: VIDEO_PLAYER, needle: /audioTracks\(\w+\)\.length>1\?\w+\.querySelector\("\.btnAudio"\)\.classList\.remove\("hide"\)/ },
+    { what: 'the chapter buttons are hidden without chapters (one or none)', files: VIDEO_PLAYER, needle: /\.length\)>1\?\(\w+\.querySelector\("\.btnPreviousChapter"\)\.classList\.remove\("hide"\),\w+\.querySelector\("\.btnNextChapter"\)\.classList\.remove\("hide"\)\)/ },
+    { what: 'the previous chapter button goes to the previous chapter', files: VIDEO_PLAYER, needle: /\.btnPreviousChapter"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.previousChapter\(\w+\)\}/ },
+    { what: 'the next chapter button goes to the next chapter', files: VIDEO_PLAYER, needle: /\.btnNextChapter"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.nextChapter\(\w+\)\}/ },
+    { what: 'the settings button of the player opens the playback settings', files: VIDEO_PLAYER, needle: '.btnVideoOsdSettings").addEventListener("click"' },
+    { what: 'on TV, a navigation key (ArrowUp of Info and of the OSD action) shows the video OSD', files: VIDEO_PLAYER, needle: /\.tv&&\w+\.\w+\.isNavigationKey\(\w\)\)\w\.shiftKey\|\|\w\(\)/ },
+
+    // Video resolution and HEVC of the Tizen settings (src/display.ts, src/profile.ts)
+    { what: 'getDeviceProfile asks NativeShell at each call (each playback): the settings apply to the next one', files: MAIN, needle: /getDeviceProfile:function\(\w\)\{return new Promise\(\(function\(\w\)\{var \w,\w;if\(window\.NativeShell\)\w=window\.NativeShell\.AppHost\.getDeviceProfile\(/ },
+    { what: 'appHost.screen() is NativeShell.AppHost.screen()', files: MAIN, needle: /null!=(\w)&&\1\.screen\?\w=\1\.screen\(\)/ },
+    { what: 'the screen gives maxAllowedWidth, its widest side', files: MAIN, needle: /maxAllowedWidth=Math\.max\(\w\.width,\w\.height\)/ },
+    { what: 'without a maximum video width of the user, the screen caps the width of the transcoded videos', files: MAIN, needle: /\w=\w<0\?null===\(\w=\w\.screen\(\)\)\|\|void 0===\w\?void 0:\w\.maxAllowedWidth:\w/ },
+    { what: 'the profile builder names HEVC "hevc" in its codec lists', files: MAIN, needle: '.push("hevc")' },
+    { what: 'the profile builder names HEVC "hevc" in its codec profiles', files: MAIN, needle: 'Codec:"hevc"' },
 
     // Background restart (src/background.ts)
     { what: 'the playback manager reports the start', files: MAIN, needle: /,"reportPlaybackStart"\)/ },

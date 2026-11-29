@@ -28,6 +28,25 @@ function applyDisplayInfo(result: TizenDisplayInfo): void {
     };
 }
 
+// Full HD: the most the videos get when the Tizen settings limit them to 1080p
+const FULL_HD_WIDTH = 1920;
+const FULL_HD_HEIGHT = 1080;
+
+function isVideoLimitedTo1080p(): boolean {
+    return readChoice('maxVideoResolution') === '1080p';
+}
+
+// The screen of AppHost.screen(): jellyfin-web caps the width of the transcoded videos with it
+// (unless its own maximum video width is set). The panel, or at most Full HD.
+function getScreenSize(): { width: number; height: number } | null {
+    if (!systeminfo) return null;
+    const limited = isVideoLimitedTo1080p();
+    return {
+        width: limited ? Math.min(systeminfo.resolutionWidth, FULL_HD_WIDTH) : systeminfo.resolutionWidth,
+        height: limited ? Math.min(systeminfo.resolutionHeight, FULL_HD_HEIGHT) : systeminfo.resolutionHeight
+    };
+}
+
 function getSystemInfo(): Promise<TizenDisplayInfo | undefined> {
     systeminfoPromise ??= new Promise((resolve) => {
         const timer = setTimeout(() => {

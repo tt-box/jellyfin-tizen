@@ -68,14 +68,42 @@ const KEY_INFO = 457;
 const KEY_CAPTION = 10221;
 const KEY_MTS = 10195;
 
-// Video player buttons for the remote keys jellyfin-web has no use for
-const OsdButtons: Record<number, string> = {
-    [KEY_RED]: '.btnSubtitles',
-    [KEY_CAPTION]: '.btnSubtitles',
-    [KEY_GREEN]: '.btnAudio',
-    [KEY_MTS]: '.btnAudio',
-    [KEY_YELLOW]: '.btnVideoOsdSettings'
+// Actions of the remote keys jellyfin-web has no use for: the colour keys have the one of the Tizen
+// settings (src/settings.ts), CC and MTS always the subtitles and the audio track
+type OsdAction = 'subtitles' | 'audio' | 'settings' | 'previousChapter' | 'nextChapter';
+type ColourKeyAction = OsdAction | 'osd' | 'search' | 'none';
+
+// Video player buttons of the actions (hidden by jellyfin-web when there is nothing to choose)
+const OsdButtons: Record<OsdAction, string> = {
+    subtitles: '.btnSubtitles',
+    audio: '.btnAudio',
+    settings: '.btnVideoOsdSettings',
+    previousChapter: '.btnPreviousChapter',
+    nextChapter: '.btnNextChapter'
 };
+
+// The other actions: the KeyboardEvent.code jellyfin-web knows for them
+const ActionCodes: Record<'osd' | 'search', string> = {
+    osd: 'ArrowUp', // shows the video OSD
+    search: 'Find'
+};
+
+const ColourKeys: Record<number, 'keyRed' | 'keyGreen' | 'keyYellow' | 'keyBlue'> = {
+    [KEY_RED]: 'keyRed',
+    [KEY_GREEN]: 'keyGreen',
+    [KEY_YELLOW]: 'keyYellow',
+    [KEY_BLUE]: 'keyBlue'
+};
+
+// Read at each key: a change of the settings applies at once
+function getKeyAction(keyCode: number): ColourKeyAction | undefined {
+    if (keyCode === KEY_CAPTION) return 'subtitles';
+    if (keyCode === KEY_MTS) return 'audio';
+    const setting = ColourKeys[keyCode];
+    return setting ? readChoice(setting) : undefined;
+}
+
+const isOsdAction = (action: ColourKeyAction): action is OsdAction => Object.prototype.hasOwnProperty.call(OsdButtons, action);
 
 // Tizen key codes that jellyfin-web does not know: re-dispatched with the KeyboardEvent.code
 // jellyfin-web falls back to (keyboardNavigation getKeyName)
@@ -83,14 +111,11 @@ const KeyCodes: Record<number, string> = {
     [KEY_PAUSE]: 'Pause',
     [KEY_CHANNEL_UP]: 'MediaTrackNext',
     [KEY_CHANNEL_DOWN]: 'MediaTrackPrevious',
-    [KEY_INFO]: 'ArrowUp', // shows the video OSD
-    [KEY_BLUE]: 'Find', // search
+    [KEY_INFO]: ActionCodes.osd,
     // Seek to N*10% in the video OSD
     ...Object.fromEntries(Array.from({ length: 10 }, (_, digit) => [48 + digit, `Digit${digit}`]))
 };
 
-// Remapped on every page, the others only drive the video player
-const GLOBAL_KEYS = [KEY_PAUSE, KEY_BLUE];
 
 function isTextInput(element: Element | null): element is HTMLInputElement | HTMLTextAreaElement {
     return element instanceof HTMLTextAreaElement
@@ -120,10 +145,13 @@ function onKeyDown(e: KeyboardEvent): void {
 
     if (e.keyCode === KEY_BACK) lastBackAt = Date.now();
 
-    const button = OsdButtons[e.keyCode];
-    if (button) {
+    const action = getKeyAction(e.keyCode);
+    // None: the key goes to jellyfin-web as it is
+    if (action === 'none') return;
+
+    if (action && isOsdAction(action)) {
         if (!isVideoPage() || isDialogOpen() || isTextInput(target)) return;
-        const element = document.querySelector<HTMLElement>(button);
+        const element = document.querySelector<HTMLElement>(OsdButtons[action]);
         if (element && !element.classList.contains('hide')) {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -132,13 +160,14 @@ function onKeyDown(e: KeyboardEvent): void {
         return;
     }
 
-    const code = KeyCodes[e.keyCode];
+    const code = action ? ActionCodes[action] : KeyCodes[e.keyCode];
     if (!code || e.code === code) return;
 
-    // Digits, Channel +/- and Info only drive the video player: elsewhere (dialogs, other pages)
-    // they keep their default behavior, and text fields keep every key but Pause
+    // Digits, Channel +/-, Info and the OSD action only drive the video player: elsewhere (dialogs,
+    // other pages) they keep their default behavior; Pause and the search work on every page, and
+    // text fields keep every key but Pause
     if (e.keyCode !== KEY_PAUSE && isTextInput(target)) return;
-    if (!GLOBAL_KEYS.includes(e.keyCode) && (!isVideoPage() || isDialogOpen())) return;
+    if (e.keyCode !== KEY_PAUSE && action !== 'search' && (!isVideoPage() || isDialogOpen())) return;
 
     e.preventDefault();
     e.stopImmediatePropagation();

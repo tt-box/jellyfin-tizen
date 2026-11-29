@@ -66,7 +66,16 @@ function setScreenSaver(enabled: boolean): void {
 // Media events are lost when the player removes its element (Stop): while the screen saver
 // is off, check again periodically
 function refreshScreenSaver(): void {
-    const enabled = !isPlaying();
+    // Not blocked (Tizen settings): the screen saver of the TV is left alone, only one the adapter
+    // turned off is turned on again
+    const blocking = readSetting('blockScreenSaver');
+    const enabled = !blocking || !isPlaying();
+
+    if (!blocking && screenSaverEnabled) {
+        clearTimeout(screenSaverRetry);
+        screenSaverRetry = 0;
+        screenSaverRetryDelay = 5000;
+    }
 
     if (enabled !== screenSaverEnabled) {
         setScreenSaver(enabled);
