@@ -83,6 +83,8 @@ The playback pauses while the app is in the background and resumes when it comes
 
 The adapter (`src/`) is what this fork adds to Jellyfin Web: it plugs jellyfin-web into the Tizen APIs through `window.NativeShell`. Its parts are joined, in this order, into one script, `www/tizen.js` (see [Prepare Interface](#prepare-interface)).
 
+### Code
+
 | File | Content |
 | --- | --- |
 | `src/core.ts` | Debug logs (`tizenDebug`), Tizen version, access to the TV product info |
@@ -99,16 +101,32 @@ The adapter (`src/`) is what this fork adds to Jellyfin Web: it plugs jellyfin-w
 | `scripts/adapter.ts` | Joins the compiled parts of `src/` into `www/tizen.js` (one closure, loaded once) |
 | `scripts/deploy.ts` | `npm run deploy`: package, install and launch on a TV, `--debug` for the web inspector |
 | `scripts/set-version.ts` | `npm run version:set`: version in `package.json`, `package-lock.json` and `config.xml` |
-| `test/adapter/*.test.ts` | One file per part of the adapter (same names as `src/`): the built `www/tizen.js` runs with fake Tizen APIs, nominal cases, limits and failures |
-| `test/helpers/adapter.ts` | Test harness: fake Tizen and Samsung APIs, remote keys, clock, mocked timers, playback in the background |
-| `test/contract.test.ts` | Checks that the built Jellyfin Web still has what the adapter relies on |
-| `test/scripts/*.test.ts` | Build of `index.html`, CSP, unused files, PGS worker fix, adapter bundle, version script |
 | `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges, start page (`www/index.html`), icon |
 | `.jellyfin-web-version`, `.node-version` | Jellyfin Web release the app is built from, Node.js version of the CI |
 | `.github/workflows/build.yml` | Build: lint, Jellyfin Web and the adapter with tests, WGT signed with the Samsung certificate |
 | `.github/workflows/maintain.yml` | Daily: upstream sync, Jellyfin Web update, version, build, draft release |
 | `.github/scripts/sync-upstream.sh` | Merge of jellyfin/jellyfin-tizen, keeping the files this fork owns |
 | `.github/dependabot.yml`, `.github/workflows/dependabot-automerge.yml` | Weekly npm and GitHub Actions updates, automatic merge of the green npm minor/patch PR |
+
+### Tests
+
+`npm test` runs them all (`node --test`); `npm run test:coverage` also checks the coverage of the adapter. Each part of `src/` has its test file in `test/adapter/`, with the nominal cases, the failures and each limit on both sides.
+
+| File | Content |
+| --- | --- |
+| `test/adapter/device.test.ts` | Device id: hash of the DUID, same id after a reinstall, stored id kept, migration of the base64 id, random id without DUID or crypto; generic name without model |
+| `test/adapter/display.test.ts` | Full HD, UHD and 8K panels, UI already in UHD (3839/3840), display info error, 2 s time limit and late answer |
+| `test/adapter/profile.test.ts` | Windows Media on Tizen 8 / 9.0, Opus in HLS, widest video per panel, HEVC Main10 and level (152/153/156), PGS and fMP4-HLS defaults, unreadable credentials |
+| `test/adapter/links.test.ts` | Only http/https opened (file:, tizen:, data:, javascript:, relative, invalid refused), launch error, clicks on external links |
+| `test/adapter/shell.test.ts` | Supported features (any case), layout, app name and version, adapter loaded twice |
+| `test/adapter/keys.test.ts` | Key registration (batch, failing batch or key), Pause, digits 0–9, Channel +/−, trusted events only, dialogs and text fields, Samsung keyboard, colour keys, Info, Blue, Back 999/1000 ms |
+| `test/adapter/screensaver.test.ts` | Off during the playback only, several media, retries after 5 s doubling up to 60 s, no appcommon API |
+| `test/adapter/background.test.ts` | Short background, Tizen pause 1499/1500 ms, position 5/5.5 s, long background 59 999/60 000 ms, server stream restart (streams, live TV, position 0, other server), waits for the session and the network, 8 attempts |
+| `test/helpers/adapter.ts` | Test harness: runs the built `www/tizen.js` with fake Tizen and Samsung APIs, remote keys, clicks, a clock moved by the test only, mocked timers, playback in the background |
+| `test/contract.test.ts` | Checks that the built Jellyfin Web still has what the adapter relies on: features, entry points, player buttons, key codes, no bare core-js import |
+| `test/scripts/build.test.ts` | `index.html` transform (CSP, Tizen scripts, refused inputs), unused files, PGS worker fix |
+| `test/scripts/adapter.test.ts` | Adapter bundle: order of the parts, one strict mode, load guard, missing or unknown part |
+| `test/scripts/set-version.test.ts` | Version limits (255, 65535, invalid forms), `config.xml` widget version only |
 
 ## Build Process
 _Also look [Wiki](https://github.com/jellyfin/jellyfin-tizen/wiki)._
