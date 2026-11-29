@@ -26,6 +26,7 @@ function interceptPlaybackReports(api: JellyfinApiClient): void {
 
         api[method] = function (this: JellyfinApiClient, info: PlaybackReport, ...rest: unknown[]): Promise<unknown> {
             if (info?.ItemId) {
+                reportSeen = true;
                 lastReport = {
                     ItemId: normalizeId(info.ItemId),
                     MediaSourceId: info.MediaSourceId,
@@ -45,23 +46,47 @@ function trackPlaybackReports(): void {
     interceptPlaybackReports(api);
 }
 
-// Warned once: playback has run this long and no report went through ApiClient
+// Warned once per playback: it has run this long and no report went through ApiClient
 const REPORT_WARN_DELAY = 30000;
+let reportSeen = false;
 let reportWarned = false;
 let reportCheck = 0;
+// Source of each media at its last 'playing': another one is a new playback
+const playingSrc = new WeakMap<HTMLMediaElement, string>();
 
 function checkPlaybackReports(): void {
-    if (reportWarned || reportCheck || lastReport.ItemId) return;
+    if (reportWarned || reportCheck || reportSeen) return;
     reportCheck = setTimeout(() => {
         reportCheck = 0;
         // Paused or stopped meanwhile: the next 'playing' checks again
-        if (reportWarned || lastReport.ItemId || !isPlaying()) return;
+        if (reportWarned || reportSeen || !isPlaying()) return;
         reportWarned = true;
         console.warn('No playback report captured after 30 s of playback: jellyfin-web may report through the SDK now, a restart after standby uses the server session instead');
     }, REPORT_WARN_DELAY);
 }
 
-function onPlaying(): void {
+// End of a playback: the next one is checked (and may be warned) again
+function resetPlaybackReports(): void {
+    clearTimeout(reportCheck);
+    reportCheck = 0;
+    reportSeen = false;
+    reportWarned = false;
+}
+
+function onPlaybackEnd(e: Event): void {
+    if (!(e.target instanceof HTMLMediaElement)) return;
+    eventPlaying.delete(e.target);
+    resetPlaybackReports();
+}
+
+function onPlaying(e: Event): void {
+    const media = e.target;
+    if (media instanceof HTMLMediaElement) {
+        const src = playingSrc.get(media);
+        if (src !== undefined && src !== media.currentSrc) resetPlaybackReports();
+        playingSrc.set(media, media.currentSrc);
+        eventPlaying.add(media);
+    }
     // window.ApiClient is created by jellyfin-web after this script
     trackPlaybackReports();
     checkPlaybackReports();
@@ -69,15 +94,21 @@ function onPlaying(): void {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Resolves true when the player loads a new source within the delay
-function waitForNewSource(ms: number): Promise<boolean> {
+// Resolves true when the player (this media, or another of its kind) loads another source
+// within the delay: not a theme song, not a reload of the same source
+function waitForNewSource(media: HTMLMediaElement, src: string, ms: number): Promise<boolean> {
     return new Promise((resolve) => {
         const done = (loaded: boolean): void => {
             clearTimeout(timer);
             document.removeEventListener('loadstart', onLoad, true);
             resolve(loaded);
         };
-        const onLoad = (): void => done(true);
+        const onLoad = (e: Event): void => {
+            const target = e.target;
+            if (!(target instanceof HTMLMediaElement)) return;
+            if (target !== media && target.localName !== media.localName) return;
+            if (target.currentSrc !== src) done(true);
+        };
         const timer = setTimeout(() => done(false), ms);
         document.addEventListener('loadstart', onLoad, true);
     });
@@ -103,8 +134,10 @@ function getSessionState(session: JellyfinSession, itemId: string): PlaybackRepo
 
 // Plays the item again from a position, with the same media source and streams, through the
 // remote control API of the server (what "Resume" does)
-async function restartServerStream(media: HTMLMediaElement, position: number): Promise<void> {
-    const url = new URL(media.currentSrc);
+// Resolves false when given up: app hidden again, player gone or playing something else
+async function restartServerStream(media: HTMLMediaElement, position: number): Promise<boolean> {
+    const src = media.currentSrc;
+    const url = new URL(src);
     const itemId = /\/videos\/([^/]+)\/master\.m3u8/i.exec(url.pathname)?.[1];
     if (!itemId) throw new Error('No item in the stream URL');
 
@@ -116,7 +149,8 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
 
     const reported = lastReport.ItemId === normalizeId(itemId) ? lastReport : undefined;
     // Live TV: a new tune of the channel, its media source is gone
-    const live = url.searchParams.has('LiveStreamId') || !Number.isFinite(media.duration);
+    // (a NaN duration is only not known yet)
+    const live = url.searchParams.has('LiveStreamId') || media.duration === Infinity;
 
     // Streams: the last report, else the play state of the server session, else the stream URL
     const buildQuery = (state: PlaybackReport): Record<string, string | number> => {
@@ -134,7 +168,10 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
         return query;
     };
 
+    const abandoned = (): boolean => document.hidden || !media.isConnected || media.currentSrc !== src;
+
     for (let attempt = 1; attempt <= RESTART_ATTEMPTS; attempt++) {
+        if (abandoned()) return false;
         try {
             const api = window.ApiClient;
             if (!api) throw new Error('No ApiClient');
@@ -145,10 +182,11 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
 
             const query = buildQuery(reported ?? getSessionState(session, itemId));
             console.log(`Restarting the playback at ${Math.round(position)} s (attempt ${attempt})`);
-            const loaded = waitForNewSource(RESTART_CHECK_DELAY);
+            if (abandoned()) return false;
+            const loaded = waitForNewSource(media, src, RESTART_CHECK_DELAY);
             await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) });
             // The server accepts the command even when it cannot deliver it to the app yet
-            if (await loaded) return;
+            if (await loaded) return true;
             console.warn('The restart command was not delivered');
         } catch (error) {
             console.warn('Cannot restart the playback yet', error);
@@ -161,9 +199,14 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
 
 let hiddenAt = 0;
 const lastPause = new WeakMap<HTMLMediaElement, number>();
+// Medias whose last event was 'playing': one of them paused at the hide was paused so recently
+// that its 'pause' event (queued as a task) is not delivered yet, by Tizen just before the hide
+const eventPlaying = new WeakSet<HTMLMediaElement>();
 
 function onPause(e: Event): void {
-    if (e.target instanceof HTMLMediaElement) lastPause.set(e.target, Date.now());
+    if (!(e.target instanceof HTMLMediaElement)) return;
+    lastPause.set(e.target, Date.now());
+    eventPlaying.delete(e.target);
 }
 
 function resumeMedia(media: HTMLMediaElement): void {
@@ -181,7 +224,10 @@ function onVisibilityChange(): void {
         hiddenAt = now;
 
         for (const media of medias) {
-            const pausedByTizen = media.paused && now - (lastPause.get(media) ?? 0) < PLATFORM_PAUSE_WINDOW;
+            // Paused just before the hide: its 'pause' event came within the window, or is not
+            // delivered yet (an ended media is not paused by Tizen)
+            const pausedByTizen = media.paused && !media.ended &&
+                (now - (lastPause.get(media) ?? 0) < PLATFORM_PAUSE_WINDOW || eventPlaying.has(media));
 
             if (!media.paused || pausedByTizen) {
                 media.dataset.tizenResume = '1';
@@ -200,11 +246,13 @@ function onVisibilityChange(): void {
         delete media.dataset.tizenResume;
         delete media.dataset.tizenPosition;
 
-        if (longBackground && position > 0 && SERVER_STREAM.test(media.currentSrc)) {
+        if (longBackground && position > 0 && SERVER_STREAM.test(media.currentSrc) && readSetting('restartAfterBackground')) {
             // The server stopped the stream: Tizen reloads it from its beginning while the clock
             // keeps the old position, so only a new playback at that position plays the right part
             media.pause();
-            restartServerStream(media, position).catch((error: unknown) => {
+            restartServerStream(media, position).then((restarted) => {
+                if (!restarted) console.log('Restart given up: the playback changed meanwhile');
+            }, (error: unknown) => {
                 console.warn('Cannot restart the playback', error);
                 resumeMedia(media);
             });
@@ -221,5 +269,7 @@ function onVisibilityChange(): void {
 function installBackground(): void {
     document.addEventListener('pause', onPause, true);
     document.addEventListener('playing', onPlaying, true);
+    document.addEventListener('ended', onPlaybackEnd, true);
+    document.addEventListener('emptied', onPlaybackEnd, true);
     document.addEventListener('visibilitychange', onVisibilityChange);
 }

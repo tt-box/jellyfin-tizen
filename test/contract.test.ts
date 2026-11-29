@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
+import { LATER_APIS } from './fixtures/chromium.ts';
 import { CONTRACT } from './fixtures/jellyfin-web-contract.ts';
 import { findWebVersion, majorMinor } from '../scripts/build.ts';
 
@@ -106,37 +107,23 @@ test('no jellyfin-web script has a bare core-js import (the PGS worker fix of sc
 
 // --- The adapter on Chromium 94 (Tizen 7) ---------------------------------------------------------
 
-/** APIs newer than Chromium 94: the adapter must not use them (tsc does not check the runtime APIs) */
-const POST_CHROMIUM_94: readonly [string, RegExp][] = [
-    ['URL.canParse (Chromium 120)', /\bURL\.canParse\b/],
-    ['URL.parse (Chromium 126)', /\bURL\.parse\(/],
-    ['structuredClone (Chromium 98)', /\bstructuredClone\b/],
-    ['Array findLast (Chromium 97)', /\.findLast\(/],
-    ['Array findLastIndex (Chromium 97)', /\.findLastIndex\(/],
-    ['Array toSorted (Chromium 110)', /\.toSorted\(/],
-    ['Array toReversed (Chromium 110)', /\.toReversed\(/],
-    ['Array toSpliced (Chromium 110)', /\.toSpliced\(/],
-    ['Object.groupBy (Chromium 117)', /\bObject\.groupBy\b/],
-    ['Map.groupBy (Chromium 117)', /\bMap\.groupBy\b/],
-    ['Promise.withResolvers (Chromium 119)', /\bPromise\.withResolvers\b/],
-    ['Promise.try (Chromium 128)', /\bPromise\.try\b/],
-    ['Array.fromAsync (Chromium 121)', /\bArray\.fromAsync\b/],
-    ['String isWellFormed (Chromium 111)', /\.isWellFormed\(/],
-    ['String toWellFormed (Chromium 111)', /\.toWellFormed\(/],
-    ['Set methods (Chromium 122)', /\.(?:union|intersection|symmetricDifference|isSubsetOf|isSupersetOf|isDisjointFrom)\(/]
-];
-
 /** The code without its comments, which may name the APIs to avoid (a // after a : is a URL) */
 const withoutComments = (code: string): string => code.replace(/(^|[^:\\])\/\/.*$/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
-const postChromium94 = (code: string): string[] => POST_CHROMIUM_94.filter(([, pattern]) => pattern.test(withoutComments(code))).map(([name]) => name);
+/** APIs newer than Chromium 94 (test/fixtures/chromium.ts) the code uses: tsc does not check the runtime APIs */
+const postChromium94 = (code: string): string[] => LATER_APIS.filter(({ pattern }) => pattern.test(withoutComments(code))).map(({ name, since }) => `${name} (Chromium ${since})`);
 
 test('the adapter uses no API newer than Chromium 94 (Tizen 7)', () => {
     assert.deepEqual(postChromium94(readFileSync(new URL('tizen.js', www), 'utf8')), []);
 });
 
 test('the API check finds the APIs, not their names in comments', () => {
-    assert.deepEqual(postChromium94('if (URL.canParse(url)) list.findLast(x);'), ['URL.canParse (Chromium 120)', 'Array findLast (Chromium 97)']);
+    assert.deepEqual(postChromium94('if (URL.canParse(url)) list.findLast(x);'), ['Array findLast (Chromium 97)', 'URL.canParse (Chromium 120)']);
     assert.deepEqual(postChromium94('// URL.canParse is Chromium 120\n/* structuredClone */ const a = "http://x"; // [].toSorted()'), []);
+    // The ones the harness cannot remove from the Node.js objects it gives
+    assert.deepEqual(postChromium94('list.with(0, 1); document.querySelector("div:has(video)"); url.searchParams.size; buffer.transfer();'),
+        [':has() selectors (Chromium 105)', 'Array with (Chromium 110)', 'URLSearchParams size (Chromium 113)', 'ArrayBuffer transfer (Chromium 114)']);
+    assert.deepEqual(postChromium94('Error.isError(e); RegExp.escape(s); new Float16Array(1); [].values().map(f); AbortSignal.timeout(1); element.checkVisibility();').length, 6);
+    assert.deepEqual(postChromium94('s.startsWith("a"); new URLSearchParams(q); set.size; [].at(-1); Object.hasOwn(o, "a");'), []);
 });
 
 test('tsc compiles the adapter to ES2022 at most, which Chromium 94 runs', () => {

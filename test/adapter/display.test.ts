@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadAdapter, logged, type Page, plain, TIZEN_10 } from '../helpers/adapter.ts';
+import { loadAdapter, logged, type Page, plain, sampleProfile, TIZEN_10 } from '../helpers/adapter.ts';
 
 const screenOf = async (page: Page): Promise<unknown> => {
     const { AppHost } = loadAdapter(TIZEN_10, page).NativeShell;
@@ -65,4 +65,12 @@ test('an answer in time cancels the timeout', async () => {
     await adapter.NativeShell.AppHost.init();
     assert.equal(adapter.clock.pending, 0);
     assert.deepEqual(logged(adapter, 'warn'), []);
+});
+
+test('the panel is read once from the product info', async () => {
+    const adapter = loadAdapter(TIZEN_10, { uhd: false });
+    await adapter.NativeShell.AppHost.init(); // the panel scales the display info
+    adapter.NativeShell.AppHost.getDeviceProfile(sampleProfile); // and decides the HEVC fix
+    adapter.NativeShell.AppHost.getDeviceProfile(sampleProfile);
+    assert.deepEqual(adapter.calls.productinfo.filter((name) => name.endsWith('PanelSupported')), ['is8KPanelSupported', 'isUdPanelSupported']);
 });

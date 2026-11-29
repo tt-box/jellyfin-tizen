@@ -20,7 +20,8 @@ function writeStorage(key: string, value: string): void {
     }
 }
 
-// Verbose logs of the NativeShell calls: localStorage.setItem('tizenDebug', 'true') and restart
+// Verbose logs of the NativeShell calls: the Tizen settings (src/settings.ts), or
+// localStorage.setItem('tizenDebug', 'true') and restart
 let DEBUG = false;
 
 function debugLog(...args: unknown[]): void {
@@ -29,7 +30,7 @@ function debugLog(...args: unknown[]): void {
 
 function installCore(): void {
     console.log('Tizen adapter');
-    DEBUG = readStorage('tizenDebug') === 'true';
+    DEBUG = readSetting('debug');
 }
 
 // Tizen platform version, from the user agent ("... Tizen 10.0) ...")

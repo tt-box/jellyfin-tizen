@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { bundle, PARTS } from '../../scripts/adapter.ts';
+import { bundle, buildAdapter, PARTS } from '../../scripts/adapter.ts';
+import { UserError } from '../../scripts/errors.ts';
 
 const parts = (names: string[]): Map<string, string> => new Map(names.map((name) => [name, `"use strict";\nconst ${name}Part = 1;\n`]));
 
@@ -63,4 +64,44 @@ test('a missing part on the command line is one line and exit code 1, nothing wr
 
 test('main is the last part', () => {
     assert.equal(PARTS.at(-1), 'main');
+});
+
+// --- buildAdapter(): tsc of node_modules on a small src/, in a temporary repository
+
+const REPO = path.resolve(path.dirname(SCRIPT), '..');
+
+function makeRepo(source: (name: string) => string): string {
+    const root = mkdtempSync(path.join(tmpdir(), 'jellyfin-tizen-tsc-'));
+    mkdirSync(path.join(root, 'src'));
+    mkdirSync(path.join(root, 'node_modules'));
+    // The repository TypeScript, linked (a junction needs no rights on Windows)
+    symlinkSync(path.join(REPO, 'node_modules', 'typescript'), path.join(root, 'node_modules', 'typescript'), 'junction');
+    writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { target: 'es2022', lib: ['es2022', 'dom'], moduleDetection: 'legacy', types: [], strict: true, rootDir: 'src', outDir: '.adapter', noEmitOnError: true },
+        include: ['src/**/*.ts']
+    }));
+    for (const name of PARTS) writeFileSync(path.join(root, 'src', name + '.ts'), source(name));
+    return root;
+}
+
+test('buildAdapter compiles src/ into a fresh .adapter/ and bundles it', async () => {
+    const root = makeRepo((name) => `const ${name}Part: number = 1;\n`);
+    try {
+        mkdirSync(path.join(root, '.adapter'));
+        writeFileSync(path.join(root, '.adapter', 'stale.js'), 'x');
+        const code = await buildAdapter(root);
+        for (const name of PARTS) assert.ok(code.includes(`const ${name}Part = 1;`), name);
+        assert.equal(existsSync(path.join(root, '.adapter', 'stale.js')), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('a type error in src/ fails buildAdapter with a UserError', async () => {
+    const root = makeRepo((name) => (name === 'keys' ? 'const keysPart: number = "x";\n' : `const ${name}Part = 1;\n`));
+    try {
+        await assert.rejects(buildAdapter(root), (error) => error instanceof UserError && /tsc failed/.test(error.message));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
 });

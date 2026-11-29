@@ -43,8 +43,39 @@ env:
   ACTIONLINT_VERSION: 1.7.12
 
 jobs:
+  # Maintain builds and signs maintain/next, then fast-forwards master to it. With a SYNC_TOKEN (a
+  # PAT) that fast-forward is a push, which starts this workflow on the very commit Maintain just
+  # built: Maintain marks such a commit with a "Maintain / build" success status before moving
+  # master (its publish job), and the push run then skips its jobs. Only a push is checked; the
+  # status can only be written with write access to the repository.
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: read
+    outputs:
+      built: ${{ steps.status.outputs.built }}
+    steps:
+      - name: Already built by Maintain?
+        id: status
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Keep in step with BUILT_STATUS in maintain.yml
+          CONTEXT: Maintain / build
+        run: |
+          # An API error builds the commit again: never a reason to skip
+          built=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses" --paginate \
+            --jq "[.[] | select(.context == \"$CONTEXT\" and .state == \"success\")] | length > 0" 2> /dev/null \
+            | grep -qx true && echo true || echo false)
+          echo "built=$built" >> "$GITHUB_OUTPUT"
+          if [ "$built" = "true" ]; then
+            echo "Commit ${GITHUB_SHA:0:7} already built and signed by Maintain: build skipped" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   # Workflow and shell script checks (actionlint runs shellcheck on the run: blocks too)
   lint:
+    needs: gate
+    if: needs.gate.outputs.built != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +91,8 @@ jobs:
 
   # Builds www/ without any secret: npm runs third-party install scripts here
   web:
+    needs: gate
+    if: needs.gate.outputs.built != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -123,6 +156,7 @@ jobs:
           JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build
           npm run typecheck
           npm run test:coverage
+          npm run test:mutation
 
       - name: Check app version
         working-directory: jellyfin-tizen
@@ -138,6 +172,8 @@ jobs:
           # Tizen Studio 6.x web-cli cannot run 'tizen build-web' (missing Eclipse runtime):
           # stage the app files ourselves, which is all build-web did (same files as npm run deploy)
           node scripts/stage.ts ../app
+          # The staging marker is for stage.ts only, not part of the app
+          rm ../app/.staged
 
       - uses: actions/upload-artifact@v7
         with:

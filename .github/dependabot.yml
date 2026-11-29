@@ -8,10 +8,13 @@ updates:
     cooldown:
       default-days: 3
     open-pull-requests-limit: 10
-    # One PR for all minor/patch updates: fewer PRs conflicting on package-lock.json
+    # One PR for all minor/patch updates: fewer PRs conflicting on package-lock.json. TypeScript
+    # compiles the adapter shipped in the app: its updates get their own PR, which
+    # dependabot-automerge.yml never merges (reviewed by hand)
     groups:
       npm-minor-patch:
         update-types: [minor, patch]
+        exclude-patterns: [typescript, '@typescript/*']
     ignore:
       # @types/node follows the Node.js version used by the CI, bumped by hand
       - dependency-name: '@types/node'

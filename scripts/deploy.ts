@@ -2,12 +2,12 @@
  * Packages the app and installs it on a TV in developer mode, then launches it.
  *
  * Usage:
- *   TV_IP=192.168.1.50 npm run deploy                     package www/ and install it
+ *   TV_IP=192.168.1.50 npm run deploy                     build the adapter, package www/ and install it
  *   TV_IP=192.168.1.50 npm run deploy -- path/to/app.wgt  install an existing WGT (e.g. a CI build)
  *   TV_IP=192.168.1.50 npm run deploy -- --debug [app.wgt]  launch it with the web inspector (Chrome DevTools)
  *
- * npm run deploy builds the adapter (src/) first and reads a .env file when there is one (not committed,
- * see .env.example):
+ * Without a WGT, the adapter (src/) is compiled into www/tizen.js first. npm run deploy reads a .env
+ * file when there is one (not committed, see .env.example):
  *   TV_IP=192.168.1.50
  *   TIZEN_HOME=C:\tizen-studio
  *
@@ -17,17 +17,44 @@
  *   TIZEN_HOME     Tizen Studio directory, when `tizen` and `sdb` are not in the PATH
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { stage } from './stage.ts';
+import { buildAdapter } from './adapter.ts';
+import { runMain, UserError } from './errors.ts';
+import { DEFAULT_STAGE_DIR, STAGE_MARKER, stage } from './stage.ts';
+
+// The repository root: paths do not depend on the current directory
+const ROOT = path.resolve(import.meta.dirname, '..');
+// The package written by tizen package (the widget name of config.xml)
+const WGT_NAME = 'Jellyfin.wgt';
 
 const windows = process.platform === 'win32';
 const home = process.env.TIZEN_HOME;
 const tizenCli = home ? path.join(home, 'tools', 'ide', 'bin', windows ? 'tizen.bat' : 'tizen') : 'tizen';
 const sdb = home ? path.join(home, 'tools', windows ? 'sdb.exe' : 'sdb') : 'sdb';
 
+// Options of tizen and sdb followed by a value
+const OPTIONS_WITH_VALUE = new Set(['-s', '-t', '-o', '-n', '-p']);
+
+/** The subcommand of a tizen or sdb command line: its first argument that is not an option (or its value) */
+export function subcommand(args: readonly string[]): string {
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i] ?? '';
+        if (OPTIONS_WITH_VALUE.has(arg)) i++;
+        else if (!arg.startsWith('-')) return arg.split(' ')[0] ?? arg;
+    }
+    return '';
+}
+
+/** Whether a tool run failed: exit code, or an error in its output (the Tizen CLI may exit with 0 on errors) */
+export function failed(status: number | null, output: string): boolean {
+    return status !== 0 || /\b(error|failed)\b/i.test(output);
+}
+
 // Runs a tool, its output shown as it comes (password prompts included) and returned
-async function run(command: string, args: string[], cwd = process.cwd()): Promise<string> {
+async function run(command: string, args: string[], cwd = ROOT): Promise<string> {
+    const name = `${path.basename(command)} ${subcommand(args)}`.trim();
     console.info(`> ${path.basename(command)} ${args.join(' ')}`);
 
     // .bat files only run through the shell on Windows, which quotes nothing itself
@@ -45,55 +72,66 @@ async function run(command: string, args: string[], cwd = process.cwd()): Promis
     });
 
     const status = await new Promise<number | null>((resolve, reject) => {
-        child.on('error', (error) => reject(new Error(`Cannot run ${command}: ${error.message}. Is it installed? Set TIZEN_HOME to the Tizen Studio directory.`)));
+        child.on('error', (error) => reject(new UserError(`Cannot run ${command}: ${error.message}. Is it installed? Set TIZEN_HOME to the Tizen Studio directory.`)));
         child.on('close', resolve);
     });
 
-    // The Tizen CLI may exit with 0 on errors: check its output too
-    if (status !== 0 || /\b(error|failed)\b/i.test(output)) {
-        throw new Error(`${path.basename(command)} ${args[0]} failed${status ? ` (exit code ${status})` : ''}`);
+    if (failed(status, output)) {
+        throw new UserError(`${name} failed${status ? ` (exit code ${status})` : ''}: see its output above`);
     }
     return output;
 }
 
-const ip = process.env.TV_IP;
-if (!ip) {
-    console.error('Set TV_IP to the TV address, e.g. TV_IP=192.168.1.50 npm run deploy');
-    process.exit(1);
-}
+/** Builds the adapter, stages the app and packages it: returns the WGT path */
+async function packageApp(): Promise<string> {
+    // The adapter of src/ as it is now: www/ (npm run build) holds the jellyfin-web part
+    await writeFile(path.join(ROOT, 'www', 'tizen.js'), await buildAdapter(ROOT)).catch((error: NodeJS.ErrnoException) => {
+        throw error.code === 'ENOENT' ? new UserError('www/ is not built: run npm run build first') : error;
+    });
 
-const appId = /<tizen:application\s[^>]*\bid="([^"]+)"/.exec(readFileSync('config.xml', 'utf8'))?.[1];
-if (!appId) throw new Error('No <tizen:application id="..."> in config.xml');
-
-const args = process.argv.slice(2);
-const debug = args.includes('--debug');
-const wgtArg = args.find((arg) => !arg.startsWith('--'));
-let wgt = wgtArg ? path.resolve(wgtArg) : '';
-
-if (!wgt) {
     // tizen build-web is broken in Tizen Studio 6.x: stage the files as it did
-    const staged = await stage('.buildResult');
+    const staged = await stage(path.join(ROOT, DEFAULT_STAGE_DIR), ROOT);
+    // Not part of the app
+    await rm(path.join(staged, STAGE_MARKER), { force: true });
 
+    // A WGT left by an earlier run would hide a failed packaging
+    const wgt = path.join(ROOT, WGT_NAME);
+    await rm(wgt, { force: true });
     const profile = process.env.TIZEN_PROFILE ? ['-s', process.env.TIZEN_PROFILE] : [];
     // Absolute output: Tizen Studio 6.x resolves a relative one from its own directory
-    await run(tizenCli, ['package', '-t', 'wgt', ...profile, '-o', process.cwd(), '--', staged]);
-    wgt = path.resolve('Jellyfin.wgt');
+    await run(tizenCli, ['package', '-t', 'wgt', ...profile, '-o', ROOT, '--', staged]);
+    if (!existsSync(wgt)) throw new UserError(`tizen package produced no ${wgt}`);
+    return wgt;
 }
 
-if (!existsSync(wgt)) throw new Error(`${wgt} not found`);
+async function main(): Promise<void> {
+    const ip = process.env.TV_IP;
+    if (!ip) throw new UserError('Set TV_IP to the TV address, e.g. TV_IP=192.168.1.50 npm run deploy');
 
-const serial = ip.includes(':') ? ip : `${ip}:26101`;
-await run(sdb, ['connect', serial]);
-await run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
+    const appId = /<tizen:application\s[^>]*\bid="([^"]+)"/.exec(await readFile(path.join(ROOT, 'config.xml'), 'utf8'))?.[1];
+    if (!appId) throw new UserError('No <tizen:application id="..."> in config.xml');
 
-if (!debug) {
-    await run(tizenCli, ['run', '-p', appId, '-s', serial]);
-    console.info(`${appId} installed and launched on ${serial}`);
-} else {
+    const args = process.argv.slice(2);
+    const debug = args.includes('--debug');
+    const wgtArg = args.find((arg) => !arg.startsWith('--'));
+    // A given WGT is relative to the directory the command was typed in (npm runs from the root)
+    const wgt = wgtArg ? path.resolve(process.env.INIT_CWD || process.cwd(), wgtArg) : await packageApp();
+    if (!existsSync(wgt)) throw new UserError(`${wgt} not found`);
+
+    const serial = ip.includes(':') ? ip : `${ip}:26101`;
+    await run(sdb, ['connect', serial]);
+    await run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
+
+    if (!debug) {
+        await run(tizenCli, ['run', '-p', appId, '-s', serial]);
+        console.info(`${appId} installed and launched on ${serial}`);
+        return;
+    }
+
     // One shell argument: "sdb shell 0 debug <app>" without quotes is closed by the TV
     const output = await run(sdb, ['-s', serial, 'shell', `0 debug ${appId}`]);
     const port = /port:\s*(\d+)/.exec(output)?.[1];
-    if (!port) throw new Error('No debug port in the sdb output');
+    if (!port) throw new UserError('No debug port in the sdb output');
 
     await run(sdb, ['-s', serial, 'forward', `tcp:${port}`, `tcp:${port}`]);
 
@@ -107,4 +145,8 @@ if (!debug) {
     const frontend = pages[0]?.devtoolsFrontendUrl;
     console.info(`${appId} launched in debug mode on ${serial}`);
     console.info(frontend ? `Inspector: http://127.0.0.1:${port}${frontend}` : `Inspector: http://127.0.0.1:${port}/json`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+    await runMain(main, 'Deploy failed: ');
 }

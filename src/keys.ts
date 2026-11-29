@@ -27,14 +27,10 @@ const Keys = [
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'
 ];
 
-let keysRegistered = false;
-
-// Called again (load retry), it does nothing: each key is registered once
+// Runs once: installKeys only calls it again at 'load' when it threw here, before any key
 function registerKeys(): void {
-    if (keysRegistered) return;
     const input = tizen.tvinputdevice;
     if (!input) throw new Error('No tizen.tvinputdevice');
-    keysRegistered = true;
 
     const registerEach = (): void => {
         for (const key of Keys) {

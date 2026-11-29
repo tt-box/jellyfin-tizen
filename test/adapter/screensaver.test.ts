@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FakeEvent, flush, loadAdapter, logged, TIZEN_10 } from '../helpers/adapter.ts';
+import { FakeEvent, type FakeMedia, flush, loadAdapter, logged, TIZEN_10 } from '../helpers/adapter.ts';
 
 const OFF = 0;
 const ON = 1;
@@ -69,6 +69,25 @@ test('a player removed while playing (Stop) is noticed by the check every 5 s, w
     assert.equal(adapter.clock.pending, 0); // the check every 5 s is gone
 });
 
+test('a source emptied (Stop) or a media error turns the screen saver back on at once, not at the 5 s check', async () => {
+    const ends: [string, (media: FakeMedia) => void][] = [
+        ['emptied', (media) => media.empty()],
+        ['error', (media) => {
+            media.paused = true; // the player stops on the error, without a 'pause' event
+            media.fail();
+        }]
+    ];
+    for (const [name, end] of ends) {
+        const adapter = loadAdapter(TIZEN_10, { medias: 1 });
+        const [media] = adapter.medias;
+        media!.play();
+        await flush();
+        end(media!);
+        await flush();
+        assert.deepEqual(adapter.calls.screenSaver, [OFF, ON], name);
+    }
+});
+
 test('events of other elements are ignored', async () => {
     const adapter = loadAdapter(TIZEN_10, { html: '<div id="other"></div>', medias: 1 });
     adapter.medias[0]!.play();
@@ -98,6 +117,29 @@ test('a failed call is retried after 5 s, then less and less often, and the dela
     media!.pause();
     await flush();
     assert.deepEqual(adapter.calls.screenSaver, [OFF, ON]);
+});
+
+test('pause and play while a retry is scheduled do not schedule another one', async () => {
+    const adapter = loadAdapter(TIZEN_10, { medias: 1, screenSaverFailures: 100 });
+    const [media] = adapter.medias;
+    media!.play();
+    await flush(); // failed: retried in 5 s
+    const pending = adapter.clock.pending;
+    for (let i = 0; i < 3; i++) {
+        media!.pause();
+        await flush();
+        media!.play(); // a new call, that fails too
+        await flush();
+    }
+    assert.equal(adapter.calls.screenSaverAttempts, 4);
+    assert.equal(adapter.clock.pending, pending);
+
+    await adapter.advance(5_000); // one retry, and the next one in 10 s
+    assert.equal(adapter.calls.screenSaverAttempts, 5);
+    await adapter.advance(9_999);
+    assert.equal(adapter.calls.screenSaverAttempts, 5);
+    await adapter.advance(1);
+    assert.equal(adapter.calls.screenSaverAttempts, 6);
 });
 
 test('a call that throws is retried the same way', async () => {
@@ -130,4 +172,61 @@ test('without the appcommon API, the playback goes on', async () => {
     assert.equal(adapter.medias[0]!.paused, false);
     assert.deepEqual(adapter.calls.errors, []);
     assert.equal(adapter.calls.screenSaverAttempts, 0);
+});
+
+
+// --- A call the TV never answers ----------------------------------------------------------------
+
+/** setScreenSaver of the TV that never answers: its callbacks are kept */
+function silentScreenSaver(adapter: ReturnType<typeof loadAdapter>): { calls: number[]; answers: (() => void)[] } {
+    const appcommon = (adapter.window.webapis as { appcommon: { setScreenSaver: unknown } }).appcommon;
+    const silent = { calls: [] as number[], answers: [] as (() => void)[] };
+    appcommon.setScreenSaver = (state: number, onSuccess: () => void): void => {
+        silent.calls.push(state);
+        silent.answers.push(onSuccess);
+    };
+    return silent;
+}
+
+test('a call without answer is given up after 10 s, not before, then retried', async () => {
+    const adapter = loadAdapter(TIZEN_10, { medias: 1 });
+    const silent = silentScreenSaver(adapter);
+    const [media] = adapter.medias;
+    media!.play();
+    assert.deepEqual(silent.calls, [OFF]);
+
+    await adapter.advance(9_999);
+    media!.pause();
+    media!.play(); // still waiting for the answer: no new call
+    assert.deepEqual(silent.calls, [OFF]);
+    assert.deepEqual(logged(adapter, 'warn'), []);
+
+    await adapter.advance(1);
+    assert.deepEqual(logged(adapter, 'warn'), ['setScreenSaver did not answer']);
+    await adapter.advance(4_999);
+    assert.deepEqual(silent.calls, [OFF]);
+    await adapter.advance(1);
+    assert.deepEqual(silent.calls, [OFF, OFF]);
+});
+
+test('a late answer, after the 10 s, changes nothing', async () => {
+    const adapter = loadAdapter(TIZEN_10, { medias: 1 });
+    const silent = silentScreenSaver(adapter);
+    const [media] = adapter.medias;
+    media!.play();
+    await adapter.advance(15_000); // given up, then retried: the second call waits
+    assert.deepEqual(silent.calls, [OFF, OFF]);
+
+    silent.answers[0]!(); // the first call answers now
+    media!.pause();
+    await flush();
+    assert.deepEqual(silent.calls, [OFF, OFF]); // the second call still waits
+    assert.deepEqual(adapter.calls.errors, []);
+
+    silent.answers[1]!(); // OFF confirmed, the media is paused: ON
+    assert.deepEqual(silent.calls, [OFF, OFF, ON]);
+    silent.answers[2]!();
+    await adapter.advance(60_000); // the guards of the answered calls are gone
+    assert.deepEqual(logged(adapter, 'warn'), ['setScreenSaver did not answer']);
+    assert.equal(adapter.clock.pending, 0);
 });

@@ -3,13 +3,13 @@
  *  - copies the jellyfin-web assets, without the files the TV never loads,
  *  - injects the Tizen specific tags into index.html.
  *
- * The adapter (src/) is built into www/tizen.js afterwards by scripts/adapter.ts (see package.json).
+ * The adapter (src/) is compiled first (scripts/adapter.ts) and written as www/tizen.js.
  *
- * The app is built in www.tmp/ first and replaces www/ only when the build succeeds:
- * a failed build leaves the previous www/ untouched.
+ * The app is built in www.tmp/ first, adapter included, and replaces www/ only when the build
+ * succeeds: a failed build leaves the previous www/ untouched.
  *
  * Environment (npm run build reads a .env file when there is one, see .env.example):
- *   JELLYFIN_WEB_DIR                  jellyfin-web dist (default: ../jellyfin-web/dist)
+ *   JELLYFIN_WEB_DIR                  jellyfin-web dist, relative to the repository root (default: ../jellyfin-web/dist)
  *   JELLYFIN_WEB_SKIP_VERSION_CHECK   1 to build a dist whose version differs from .jellyfin-web-version
  *
  * Runs directly with Node.js (native TypeScript type stripping).
@@ -18,9 +18,13 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseHTML } from 'linkedom';
+import { buildAdapter } from './adapter.ts';
+import { runMain, UserError } from './errors.ts';
 
-/** An expected failure (bad input, unexpected dist): printed as one line, without a stack trace */
-export class UserError extends Error {}
+export { UserError };
+
+// The repository root: the build does not depend on the current directory
+const ROOT = path.resolve(import.meta.dirname, '..');
 
 // The server URL is only known at runtime: images, streams and API calls stay open (default-src).
 // Scripts come from the app (file:), the server and its plugins (http: https:) or blob: workers,
@@ -178,9 +182,101 @@ function mainBundle(html: string): string {
     return src.split(/[?#]/)[0] ?? src;
 }
 
+/** The jellyfin-web build settings (jellyfin-web.build.json), applied when building jellyfin-web */
+export interface BuildSettings {
+    browserslist: string;
+    useSystemFonts: boolean;
+}
+
+/** Parses and checks jellyfin-web.build.json */
+export function parseBuildSettings(text: string): BuildSettings {
+    let settings: unknown;
+    try {
+        settings = JSON.parse(text);
+    } catch (error) {
+        throw new UserError(`jellyfin-web.build.json is not valid JSON: ${(error as Error).message}`);
+    }
+    const { browserslist, useSystemFonts } = (settings ?? {}) as Partial<Record<keyof BuildSettings, unknown>>;
+    if (typeof browserslist !== 'string' || !browserslist.trim()) {
+        throw new UserError('jellyfin-web.build.json: "browserslist" must be a non-empty string');
+    }
+    if (typeof useSystemFonts !== 'boolean') {
+        throw new UserError('jellyfin-web.build.json: "useSystemFonts" must be true or false');
+    }
+    return { browserslist, useSystemFonts };
+}
+
+/** The file system operations of replaceDir(), replaced in the tests */
+export interface SwapOps {
+    rename(from: string, to: string): Promise<void>;
+    rm(target: string, options: { recursive: true; force: true; maxRetries?: number; retryDelay?: number }): Promise<void>;
+}
+
+const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+// A file of outDir open in another program (Windows): an explorer window, an editor, a server
+function lockedError(error: unknown, outDir: string): unknown {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!code || !LOCKED.has(code)) return error;
+    const name = path.basename(outDir);
+    return new UserError(`Cannot replace ${name}/: close what uses ${name}/ (${code}: ${(error as Error).message})`);
+}
+
+/**
+ * Replaces outDir with newDir. outDir is renamed to outDir.old first (a rename fails as a whole
+ * when a file is locked, where a delete stops halfway), then newDir takes its place and the old
+ * one is deleted. When newDir cannot be moved, the old outDir is put back.
+ */
+export async function replaceDir(newDir: string, outDir: string, ops: SwapOps = { rename, rm }): Promise<void> {
+    const oldDir = `${outDir}.old`;
+    const removeAll = { recursive: true, force: true, maxRetries: 5, retryDelay: 200 } as const;
+
+    try {
+        // Left by an earlier build whose cleanup failed
+        await ops.rm(oldDir, removeAll);
+    } catch (error) {
+        throw lockedError(error, oldDir);
+    }
+
+    let moved = false;
+    try {
+        await ops.rename(outDir, oldDir);
+        moved = true;
+    } catch (error) {
+        // No outDir yet (a fresh clone)
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw lockedError(error, outDir);
+    }
+
+    try {
+        await ops.rename(newDir, outDir);
+    } catch (error) {
+        if (moved) {
+            try {
+                await ops.rename(oldDir, outDir);
+            } catch {
+                throw new UserError(`Cannot replace ${outDir}: the previous app is in ${oldDir}, rename it back (${(error as Error).message})`);
+            }
+        }
+        throw lockedError(error, outDir);
+    }
+
+    if (moved) {
+        try {
+            await ops.rm(oldDir, removeAll);
+        } catch (error) {
+            // The new app is in place: the next build deletes it
+            console.warn(`Could not delete ${oldDir}: ${(error as Error).message}`);
+        }
+    }
+}
+
 export interface BuildOptions {
     /** Expected jellyfin-web version or tag (.jellyfin-web-version); no check when missing */
     expectedVersion?: string;
+    /** The adapter script, written as tizen.js before the output is replaced */
+    adapter?: string;
+    /** File system operations of the final swap (tests) */
+    swapOps?: SwapOps;
 }
 
 /**
@@ -204,7 +300,11 @@ export async function build(webDir: string, outDir: string, options: BuildOption
     }
 
     const tmpDir = `${outDir}.tmp`;
-    await rm(tmpDir, { recursive: true, force: true });
+    try {
+        await rm(tmpDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+        throw lockedError(error, tmpDir);
+    }
     try {
         await mkdir(tmpDir, { recursive: true });
         await cp(webDir, tmpDir, {
@@ -213,11 +313,11 @@ export async function build(webDir: string, outDir: string, options: BuildOption
         });
         await writeFile(path.join(tmpDir, 'index.html'), index);
         await fixWorkerGlue(tmpDir);
+        if (options.adapter !== undefined) await writeFile(path.join(tmpDir, 'tizen.js'), options.adapter);
 
-        await rm(outDir, { recursive: true, force: true });
-        await rename(tmpDir, outDir);
+        await replaceDir(tmpDir, outDir, options.swapOps);
     } catch (error) {
-        await rm(tmpDir, { recursive: true, force: true });
+        await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
         throw error;
     }
 }
@@ -231,27 +331,28 @@ export async function directorySize(dir: string): Promise<{ bytes: number; files
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
-    try {
-        // Allow overriding of jellyfin-web directory
-        const webDir = path.resolve(process.env.JELLYFIN_WEB_DIR || '../jellyfin-web/dist');
+    await runMain(async () => {
+        // Relative paths (the default, .env) are from the repository root
+        const webDir = path.resolve(ROOT, process.env.JELLYFIN_WEB_DIR || '../jellyfin-web/dist');
+        const outDir = path.join(ROOT, 'www');
         const skipVersionCheck = process.env.JELLYFIN_WEB_SKIP_VERSION_CHECK === '1';
         const start = performance.now();
 
         console.info('Using jellyfin-web from', webDir);
         // The settings jellyfin-web must be built with (applied when building it, see the CI)
-        const settings = JSON.parse(await readFile('jellyfin-web.build.json', 'utf8')) as { browserslist?: string; useSystemFonts?: boolean };
+        const settings = parseBuildSettings(await readFile(path.join(ROOT, 'jellyfin-web.build.json'), 'utf8'));
         console.info(`Expected jellyfin-web build: BROWSERSLIST="${settings.browserslist}" USE_SYSTEM_FONTS=${settings.useSystemFonts ? 1 : 0}`);
         if (skipVersionCheck) console.warn('JELLYFIN_WEB_SKIP_VERSION_CHECK=1: the jellyfin-web version is not checked');
 
-        await build(webDir, path.resolve('www'), {
-            expectedVersion: skipVersionCheck ? undefined : await readFile('.jellyfin-web-version', 'utf8')
+        // First: a type error leaves www/ as it was
+        const adapter = await buildAdapter(ROOT);
+
+        await build(webDir, outDir, {
+            expectedVersion: skipVersionCheck ? undefined : await readFile(path.join(ROOT, '.jellyfin-web-version'), 'utf8'),
+            adapter
         });
         // Watch it across jellyfin-web updates: the app is installed on the TV storage
-        const { bytes, files } = await directorySize(path.resolve('www'));
+        const { bytes, files } = await directorySize(outDir);
         console.info(`www/ built in ${Math.round(performance.now() - start)} ms: ${files} files, ${(bytes / 1048576).toFixed(1)} MiB`);
-    } catch (error) {
-        if (!(error instanceof UserError)) throw error;
-        console.error(`Build failed: ${error.message}`);
-        process.exit(1);
-    }
+    }, 'Build failed: ');
 }

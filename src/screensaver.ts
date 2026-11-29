@@ -6,6 +6,8 @@ let screenSaverPending = false;
 let screenSaverTimer = 0;
 let screenSaverRetry = 0;
 let screenSaverRetryDelay = 5000;
+// A call the TV never answers is given up after this, and retried
+const SCREEN_SAVER_CALL_TIMEOUT = 10000;
 
 // A failed call is retried, otherwise the screen saver could start during playback: less and
 // less often while it keeps failing
@@ -33,21 +35,31 @@ function setScreenSaver(enabled: boolean): void {
 
     screenSaverPending = true;
 
+    // Only the first of the answers and the guard counts: a late answer is ignored
+    let settled = false;
+    const settle = (): boolean => {
+        if (settled) return false;
+        settled = true;
+        clearTimeout(guard);
+        screenSaverPending = false;
+        return true;
+    };
+    const fail = (message: string, error?: unknown): void => {
+        if (!settle()) return;
+        console.warn(message, error);
+        retryScreenSaver();
+    };
+    const guard = setTimeout(() => fail('setScreenSaver did not answer'), SCREEN_SAVER_CALL_TIMEOUT);
+
     try {
         appcommon.setScreenSaver(state, () => {
-            screenSaverPending = false;
+            if (!settle()) return;
             screenSaverEnabled = enabled;
             screenSaverRetryDelay = 5000;
             refreshScreenSaver();
-        }, (error) => {
-            screenSaverPending = false;
-            console.warn('setScreenSaver failed', error);
-            retryScreenSaver();
-        });
+        }, (error) => fail('setScreenSaver failed', error));
     } catch (error) {
-        screenSaverPending = false;
-        console.warn('setScreenSaver failed', error);
-        retryScreenSaver();
+        fail('setScreenSaver failed', error);
     }
 }
 

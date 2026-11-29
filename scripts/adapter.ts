@@ -9,13 +9,19 @@
  * and one install function); src/main.ts, last, gives window.NativeShell to jellyfin-web, then
  * runs each install in its own try/catch. Only files listed in PARTS are read from .adapter/.
  *
- * Usage: tsc -p tsconfig.json && node scripts/adapter.ts (npm run adapter)
+ * Usage: tsc -p tsconfig.json && node scripts/adapter.ts (npm run adapter), in the repository root.
+ * scripts/build.ts and scripts/deploy.ts compile it themselves with buildAdapter().
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { runMain, UserError } from './errors.ts';
 
 /** Order of the parts: declarations only, main (the startup) last as it uses all the others */
-export const PARTS = ['core', 'device', 'display', 'profile', 'links', 'shell', 'keys', 'screensaver', 'background', 'main'];
+export const PARTS = ['core', 'device', 'display', 'profile', 'links', 'shell', 'keys', 'screensaver', 'background', 'settings', 'main'];
+
+// The repository root
+const ROOT = path.resolve(import.meta.dirname, '..');
 
 const USE_STRICT = /^\s*"use strict";\s*/;
 
@@ -45,15 +51,15 @@ ${body}
 `;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
-    const compiled = path.resolve('.adapter');
+/** Reads the compiled PARTS of a directory, then bundles them: a missing part is a UserError */
+export async function bundleCompiled(compiledDir: string): Promise<string> {
     const parts = new Map<string, string>();
     const missing: string[] = [];
 
     // Only the listed parts: a stale output of a removed part is ignored
     for (const name of PARTS) {
         try {
-            parts.set(name, await readFile(path.join(compiled, `${name}.js`), 'utf8'));
+            parts.set(name, await readFile(path.join(compiledDir, `${name}.js`), 'utf8'));
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
             missing.push(name);
@@ -61,13 +67,32 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     }
 
     if (missing.length) {
-        // An expected failure: one line, no stack
-        console.error(`Adapter parts missing in .adapter/ (${missing.join(', ')}): run tsc first (npm run adapter)`);
-        process.exitCode = 1;
-    } else {
+        throw new UserError(`Adapter parts missing in .adapter/ (${missing.join(', ')}): run tsc first (npm run adapter)`);
+    }
+    return bundle(parts);
+}
+
+/** Compiles src/ with the local TypeScript into a fresh .adapter/, then returns the bundled adapter */
+export async function buildAdapter(root = ROOT): Promise<string> {
+    const compiledDir = path.join(root, '.adapter');
+    await rm(compiledDir, { recursive: true, force: true });
+
+    // The tsc of node_modules, run by this Node.js: no npx, no shell
+    const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+    const result = spawnSync(process.execPath, [tsc, '-p', path.join(root, 'tsconfig.json')], { cwd: root, stdio: 'inherit' });
+    if (result.error) throw new UserError(`Cannot run tsc: ${result.error.message}. Run npm ci first.`);
+    if (result.status !== 0) throw new UserError('tsc failed: fix the errors above (src/)');
+
+    return bundleCompiled(compiledDir);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+    await runMain(async () => {
+        // In the current directory: npm runs it from the repository root
+        const code = await bundleCompiled(path.resolve('.adapter'));
         // www/ is not in a fresh clone
         await mkdir(path.resolve('www'), { recursive: true });
-        await writeFile(path.resolve('www', 'tizen.js'), bundle(parts));
+        await writeFile(path.resolve('www', 'tizen.js'), code);
         console.info(`www/tizen.js: ${PARTS.length} parts`);
-    }
+    });
 }

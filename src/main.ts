@@ -9,6 +9,8 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['device', installAppInfo],
     ['profile', applyProfileDefaults],
     ['links', installLinks],
+    // Before keys: the keys of its dialog go to it first
+    ['settings', installSettings],
     ['keys', installKeys],
     ['screensaver', installScreensaver],
     ['background', installBackground]

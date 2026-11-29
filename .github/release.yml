@@ -1,5 +1,6 @@
-# Notes generated for a release (Maintain, when docs/releases/<version>.md does not exist):
-# dependency updates are listed in the release notes written by hand, not one line per PR
+# Pull requests listed in a release (Maintain, when docs/releases/<version>.md does not exist: an
+# extra section after the commits): dependency updates are listed in the notes written by hand, not
+# one line per PR
 changelog:
   exclude:
     labels: [dependencies]

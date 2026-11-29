@@ -16,12 +16,19 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.actor.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    # One run per PR branch: a workflow-level group would keep only one pending run and cancel the
+    # others; --match-head-commit already guards the merge
+    concurrency:
+      group: dependabot-automerge-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
       HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
     steps:
       - name: Merge the green Dependabot PR
+        # bash -o pipefail: a failing gh api in a pipe fails it, so an API error leaves the PR open
+        shell: bash
         run: |
           pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$HEAD_BRANCH" --author app/dependabot --state open \
                  --json number,headRefOid --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number")
@@ -32,13 +39,42 @@ jobs:
             dependabot/npm_and_yarn/npm-minor-patch-*) ;;
             *) echo "#$pr is not a grouped npm minor/patch update: review it by hand" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
           esac
-          state=$(gh pr view "$pr" -R "$GITHUB_REPOSITORY" --json mergeable --jq .mergeable)
-          if [ "$state" = "CONFLICTING" ]; then
-            # Another Dependabot PR was merged first: let Dependabot rebase, the Build will run again
-            gh pr comment "$pr" -R "$GITHUB_REPOSITORY" --body "@dependabot rebase"
-            echo "#$pr conflicts, rebase requested" >> "$GITHUB_STEP_SUMMARY"
+          # TypeScript compiles the adapter shipped in the app: never merged without a review. The
+          # group excludes it (dependabot.yml); the lock file is checked too, so that a change of that
+          # configuration cannot let it through. Any doubt (API error) leaves the PR open.
+          ts_version() { # <commit>: TypeScript version locked at that commit
+            gh api "repos/$GITHUB_REPOSITORY/contents/package-lock.json?ref=$1" -H 'Accept: application/vnd.github.raw+json' \
+              | jq -er '.packages["node_modules/typescript"].version // "none"'
+          }
+          base=$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$HEAD_SHA" --jq .merge_base_commit.sha) || base=""
+          if [ -z "$base" ] || ! before=$(ts_version "$base") || ! after=$(ts_version "$HEAD_SHA"); then
+            echo "::warning::Cannot read the TypeScript version of #$pr: review it by hand"
             exit 0
           fi
+          if [ "$before" != "$after" ]; then
+            echo "#$pr updates TypeScript ($before -> $after): review it by hand" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # GitHub computes the mergeable state in the background: UNKNOWN for a while after a push
+          # or a merge into master
+          state=UNKNOWN
+          for try in 1 2 3 4 5 6; do
+            state=$(gh pr view "$pr" -R "$GITHUB_REPOSITORY" --json mergeable --jq .mergeable)
+            if [ "$state" != "UNKNOWN" ]; then break; fi
+            echo "Mergeable state of #$pr unknown (try $try), waiting"
+            sleep 10
+          done
+          case "$state" in
+            MERGEABLE) ;;
+            CONFLICTING)
+              # Another Dependabot PR was merged first: Dependabot rebases its PR by itself, the Build
+              # runs again and this workflow with it
+              echo "#$pr conflicts with master: Dependabot will rebase it" >> "$GITHUB_STEP_SUMMARY"
+              exit 0 ;;
+            *)
+              echo "::error::Mergeable state of #$pr still $state: re-run this workflow or merge it by hand"
+              exit 1 ;;
+          esac
           # Only the commit that was built and tested: a push after the Build makes the merge fail
           gh pr merge "$pr" -R "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$HEAD_SHA"
           echo "Merged #$pr" >> "$GITHUB_STEP_SUMMARY"

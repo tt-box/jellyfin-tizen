@@ -74,7 +74,8 @@ test('a localStorage that throws (disabled, full) does not stop the adapter', as
     assert.deepEqual(profile, TIZEN_9_PROFILE);
     assert.match(adapter.NativeShell.AppHost.deviceId(), /^[0-9a-f]{32}$/);
     assert.equal(adapter.store.size, 0);
-    assert.ok(logged(adapter, 'warn').length > 0, 'the storage failures are logged');
+    assert.deepEqual(logged(adapter, 'warn'), ['Cannot read tizenDebug', 'Cannot read _deviceId2', 'Cannot read subtitlerenderpgs', 'Cannot write subtitlerenderpgs',
+        'Cannot read _deviceId2', 'Cannot write _deviceId2', 'Cannot read the credentials']);
     assert.deepEqual(logged(adapter, 'error'), []);
     assert.deepEqual(adapter.calls.errors, []);
 });

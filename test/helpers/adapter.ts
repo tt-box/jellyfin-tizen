@@ -5,13 +5,19 @@
  * - fakes for what linkedom has not or what Tizen adds: tizen, webapis, media elements,
  *   localStorage, timers and the clock (deterministic: they only move with the test);
  * - the globals of the TV browser only: a Tizen 7 TV (Chromium 94) has no URL.canParse,
- *   structuredClone or Array.prototype.findLast, so neither has the adapter here.
+ *   structuredClone or Array.prototype.findLast, so neither has the adapter here
+ *   (test/fixtures/chromium.ts). What the harness gives the adapter comes from its realm (arrays,
+ *   buffers, NodeLists: see Adapter.inRealm), or hides the newer APIs too (URLSearchParams size,
+ *   :has() selectors).
  * npm test builds www/tizen.js first (npm run adapter).
  */
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { afterEach } from 'node:test';
 import vm from 'node:vm';
 import { Element, EventTarget, HTMLAnchorElement, HTMLButtonElement, HTMLElement, HTMLInputElement, HTMLTextAreaElement, Node, parseHTML } from 'linkedom';
+import { LATER_APIS, sinceChromium } from '../fixtures/chromium.ts';
 
 // --- TV browsers ----------------------------------------------------------------------------------
 
@@ -24,6 +30,20 @@ export const TIZEN_7 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537
 /** The built adapter; TIZEN_ADAPTER=<file> runs the tests on another build of it */
 export const ADAPTER = process.env.TIZEN_ADAPTER ? pathToFileURL(process.env.TIZEN_ADAPTER) : new URL('../../www/tizen.js', import.meta.url);
 
+/** Why a built adapter would test an older adapter than its sources (missing, or older than one), or '' */
+export function staleAdapter(adapter: URL, srcDir: URL): string {
+    const built = statSync(adapter, { throwIfNoEntry: false });
+    if (!built) return fileURLToPath(adapter) + ' is missing';
+    const newer = readdirSync(srcDir).filter((name) => name.endsWith('.ts') && statSync(new URL(name, srcDir)).mtimeMs > built.mtimeMs);
+    return newer.length ? fileURLToPath(adapter) + ' is older than ' + newer.join(', ') : '';
+}
+
+// Fail fast rather than test the previous adapter: npm test builds www/tizen.js first
+if (!process.env.TIZEN_ADAPTER) {
+    const stale = staleAdapter(ADAPTER, new URL('../../src/', import.meta.url));
+    if (stale) throw new Error(stale + ': run npm run adapter (npm test builds it)');
+}
+
 /** Chromium major version of a Tizen user agent ("... 94.0.4606.31/7.0 TV ...") */
 export function chromiumVersion(userAgent: string): number {
     const version = /\b(\d+)\.\d+\.\d+\.\d+\/\d/.exec(userAgent)?.[1];
@@ -32,46 +52,23 @@ export function chromiumVersion(userAgent: string): number {
 }
 
 /**
- * Builtins of the V8 of Node that came after the oldest TV browsers: [first Chromium, path].
- * They are removed from the adapter realm when the TV is older (TypedArray: %TypedArray%).
+ * Removes from the adapter realm the APIs of test/fixtures/chromium.ts the TV does not have yet:
+ * deleted, or hidden (undefined) when inherited from the Node.js realm (URL, URLSearchParams)
  */
-export const LATER_BUILTINS: readonly (readonly [number, string])[] = [
-    [97, 'Array.prototype.findLast'], [97, 'Array.prototype.findLastIndex'],
-    [97, 'TypedArray.prototype.findLast'], [97, 'TypedArray.prototype.findLastIndex'],
-    [110, 'Array.prototype.toReversed'], [110, 'Array.prototype.toSorted'], [110, 'Array.prototype.toSpliced'], [110, 'Array.prototype.with'],
-    [110, 'TypedArray.prototype.toReversed'], [110, 'TypedArray.prototype.toSorted'], [110, 'TypedArray.prototype.with'],
-    [111, 'String.prototype.isWellFormed'], [111, 'String.prototype.toWellFormed'],
-    [114, 'ArrayBuffer.prototype.transfer'], [114, 'ArrayBuffer.prototype.transferToFixedLength'],
-    [117, 'Object.groupBy'], [117, 'Map.groupBy'],
-    [119, 'Promise.withResolvers'],
-    [121, 'Array.fromAsync'],
-    [122, 'Set.prototype.union'], [122, 'Set.prototype.intersection'], [122, 'Set.prototype.difference'],
-    [122, 'Set.prototype.symmetricDifference'], [122, 'Set.prototype.isSubsetOf'], [122, 'Set.prototype.isSupersetOf'],
-    [122, 'Set.prototype.isDisjointFrom'], [122, 'Iterator'],
-    [128, 'Promise.try'],
-    [134, 'Error.isError'],
-    [135, 'Float16Array'],
-    [136, 'RegExp.escape']
-];
-
-/** Statics of URL that came after the oldest TV browsers */
-const LATER_URL_STATICS: readonly (readonly [number, string])[] = [[120, 'canParse'], [126, 'parse']];
-
-/** The URL class of a Chromium version: no URL.canParse before Chromium 120 */
-function urlClass(chromium: number): typeof URL {
-    const missing = LATER_URL_STATICS.filter(([since]) => chromium < since).map(([, name]) => name);
-    if (!missing.length) return URL;
-    const TvURL = class URL extends globalThis.URL {};
-    for (const name of missing) Object.defineProperty(TvURL, name, { value: undefined });
-    return TvURL;
-}
-
-function removeLaterBuiltins(context: vm.Context, chromium: number): void {
-    const removed = LATER_BUILTINS.filter(([since]) => chromium < since)
-        .map(([, path]) => path.includes('.') ? path.replace(/^TypedArray\b/, 'Object.getPrototypeOf(Int8Array)') : 'globalThis.' + path)
-        .map((path) => 'delete ' + path + ';')
-        .join('\n');
-    vm.runInContext(removed, context);
+function removeLaterApis(context: vm.Context, chromium: number): void {
+    const paths = LATER_APIS.filter(({ since }) => chromium < since).flatMap(({ remove }) => remove ?? []);
+    const remove = vm.runInContext(`(paths) => {
+        for (const path of paths) {
+            const names = path.split('.');
+            const name = names.pop();
+            let owner = globalThis;
+            for (const part of names) owner = owner && (part === 'TypedArray' ? Object.getPrototypeOf(Int8Array) : owner[part]);
+            if (!owner) continue;
+            delete owner[name];
+            if (name in owner) Object.defineProperty(owner, name, { value: undefined, configurable: true });
+        }
+    }`, context) as (paths: string[]) => void;
+    remove(paths);
 }
 
 // --- Events ---------------------------------------------------------------------------------------
@@ -264,6 +261,88 @@ htmlElement.blur = function (this: DomElement): void {
     this.dispatchEvent(new FakeEvent('blur'));
 };
 
+// The documents of the adapters: what the TV browser of each has (see loadAdapter)
+interface TvPage {
+    chromium: number;
+    /** A NodeList of the adapter realm (linkedom's is an Array of the Node.js realm, with toSorted, with...) */
+    nodeList(nodes: readonly unknown[]): unknown;
+    /** Turns the media elements a parser created into fakes */
+    upgradeMedia(root: object): void;
+}
+const tvPages = new WeakMap<object, TvPage>();
+// A document is its own owner; Document.querySelectorAll calls the one of ParentNode on a stand-in
+// that has the ownerDocument
+const tvPageOf = (node: { ownerDocument?: object | null }): TvPage | undefined => tvPages.get(node.ownerDocument ?? node);
+
+function checkSelectors(page: TvPage | undefined, selectors: unknown): void {
+    if (page && page.chromium < sinceChromium(':has() selectors') && /:has\(/i.test(String(selectors))) {
+        throw new SyntaxError(`'${String(selectors)}' is not a valid selector (:has() is Chromium ${sinceChromium(':has() selectors')}+)`);
+    }
+}
+
+/** The prototype of the chain of an object that defines a member */
+function ownerOf(object: object, name: string): Record<string, unknown> {
+    for (let proto: object | null = object; proto; proto = Object.getPrototypeOf(proto)) {
+        if (Object.hasOwn(proto, name)) return proto as Record<string, unknown>;
+    }
+    throw new Error('linkedom has no ' + name);
+}
+
+type Method = (this: { ownerDocument?: object | null }, ...args: unknown[]) => unknown;
+{
+    const sample = parseHTML('<!DOCTYPE html><html><body><div></div></body></html>').document as unknown as { body: { firstChild: object } };
+    const element = sample.body.firstChild;
+    // ParentNode (elements, and documents through it), then Element
+    const parentNode = ownerOf(element, 'querySelectorAll');
+    const wrap = (owner: Record<string, unknown>, name: string, result: (page: TvPage, value: unknown) => unknown = (_, value) => value): void => {
+        const original = owner[name] as Method;
+        owner[name] = function (this: { ownerDocument?: object | null }, selectors: unknown, ...rest: unknown[]): unknown {
+            const page = tvPageOf(this);
+            checkSelectors(page, selectors);
+            const value = original.call(this, selectors, ...rest);
+            return page ? result(page, value) : value;
+        };
+    };
+    wrap(parentNode, 'querySelector');
+    wrap(parentNode, 'querySelectorAll', (page, nodes) => page.nodeList(nodes as unknown[]));
+    wrap(ownerOf(element, 'closest'), 'closest');
+    wrap(ownerOf(element, 'matches'), 'matches');
+
+    // The HTML parser of linkedom creates its own media elements: they become fakes
+    const elementProto = ownerOf(element, 'innerHTML');
+    for (const name of ['innerHTML', 'outerHTML']) {
+        const descriptor = Object.getOwnPropertyDescriptor(ownerOf(element, name), name)!;
+        Object.defineProperty(ownerOf(element, name), name, {
+            ...descriptor,
+            set(this: { parentNode: object | null; ownerDocument: object }, html: string) {
+                const parent = this.parentNode;
+                descriptor.set!.call(this, html);
+                tvPageOf(this)?.upgradeMedia(name === 'innerHTML' ? this : parent ?? this.ownerDocument);
+            }
+        });
+    }
+    const insertAdjacentHTML = elementProto.insertAdjacentHTML as Method;
+    elementProto.insertAdjacentHTML = function (this: { parentNode: object | null; ownerDocument: object }, ...args: unknown[]): unknown {
+        const value = insertAdjacentHTML.apply(this, args);
+        tvPageOf(this)?.upgradeMedia(this.parentNode ?? this);
+        return value;
+    };
+}
+
+// input.type as the browsers give it: lowercase, and 'text' for a missing or unknown type
+const INPUT_TYPES = new Set(['button', 'checkbox', 'color', 'date', 'datetime-local', 'email', 'file', 'hidden', 'image', 'month', 'number',
+    'password', 'radio', 'range', 'reset', 'search', 'submit', 'tel', 'text', 'time', 'url', 'week']);
+Object.defineProperty(HTMLInputElement.prototype, 'type', {
+    configurable: true,
+    get(this: DomElement): string {
+        const type = (this.getAttribute('type') ?? '').toLowerCase();
+        return INPUT_TYPES.has(type) ? type : 'text';
+    },
+    set(this: DomElement, type: string) {
+        this.setAttribute('type', String(type));
+    }
+});
+
 // --- DOM types (the tests have no DOM lib) ------------------------------------------------------
 
 export interface DomTarget {
@@ -304,6 +383,7 @@ export interface DomDocument extends DomTarget {
 // --- Media elements -------------------------------------------------------------------------------
 
 const canPlayAnswers = new WeakMap<object, string>();
+const asyncEventPages = new WeakSet<object>();
 
 /**
  * An HTMLMediaElement as the Samsung player drives it. Only what the adapter uses is faked: any
@@ -314,6 +394,9 @@ export class FakeMedia extends HTMLElement {
     ended = false;
     duration = NaN;
     currentSrc = '';
+    /** HAVE_NOTHING until a play(), HAVE_ENOUGH_DATA after */
+    readyState = 0;
+    error: { code: number; message: string } | null = null;
     /** Calls of play(), and positions the adapter sought to */
     plays = 0;
     seeks: number[] = [];
@@ -349,6 +432,7 @@ export class FakeMedia extends HTMLElement {
         if (this.paused) {
             this.paused = false;
             this.ended = false;
+            this.readyState = 4;
             this.fire('play');
             this.fire('playing');
         }
@@ -368,9 +452,34 @@ export class FakeMedia extends HTMLElement {
         this.fire('ended');
     }
 
-    /** A media event: they do not bubble, the adapter catches them in the capture phase */
+    /**
+     * The source removed (the player stops, or loads another one): the load algorithm of the
+     * browsers, paused without a 'pause' event, then 'emptied'
+     */
+    empty(): void {
+        this.currentSrc = '';
+        this.paused = true;
+        this.ended = false;
+        this.error = null;
+        this.readyState = 0;
+        this.#time = 0;
+        this.fire('emptied');
+    }
+
+    /** A fatal error of the player (MEDIA_ERR_DECODE by default): as in the browsers, paused is not changed */
+    fail(code = 3): void {
+        this.error = { code, message: 'MEDIA_ERR ' + code };
+        this.fire('error');
+    }
+
+    /**
+     * A media event: they do not bubble, the adapter catches them in the capture phase. With
+     * Page.asyncEvents, they are queued as tasks, as the browsers do (flush() runs them).
+     */
     fire(type: string): void {
-        this.dispatchEvent(new FakeEvent(type));
+        const event = new FakeEvent(type);
+        if (asyncEventPages.has(this.ownerDocument as object)) setImmediate(() => this.dispatchEvent(event));
+        else this.dispatchEvent(event);
     }
 }
 
@@ -382,7 +491,7 @@ export class FakeAudio extends FakeMedia {
 }
 
 /** Members of HTMLMediaElement the fake does not have */
-const UNFAKED_MEDIA = ['load', 'fastSeek', 'buffered', 'seekable', 'played', 'seeking', 'networkState', 'readyState', 'error',
+const UNFAKED_MEDIA = ['load', 'fastSeek', 'buffered', 'seekable', 'played', 'seeking', 'networkState',
     'src', 'srcObject', 'preload', 'autoplay', 'loop', 'controls', 'crossOrigin', 'volume', 'muted', 'defaultMuted',
     'playbackRate', 'defaultPlaybackRate', 'textTracks', 'audioTracks', 'videoTracks', 'addTextTrack', 'mediaKeys',
     'setMediaKeys', 'captureStream', 'sinkId', 'setSinkId', 'getStartDate', 'videoWidth', 'videoHeight', 'poster'];
@@ -548,6 +657,7 @@ export interface Page {
     screenSaverFailure?: 'error' | 'throw'; // how they fail (default 'error')
     hide?: boolean; // application hide() available (default true)
     launch?: Outcome; // launchAppControl
+    asyncEvents?: boolean; // media events are queued as tasks (the browsers), not dispatched within the call
 }
 
 export type LogLevel = 'log' | 'info' | 'debug' | 'warn' | 'error';
@@ -565,7 +675,8 @@ export interface Calls {
     display: ((info: DisplayInfo) => void)[]; // DISPLAY answers not given yet (display: 'never')
     logs: [LogLevel, ...unknown[]][];
     keydowns: KeyRecord[]; // keydown events that reached jellyfin-web (window, bubble phase)
-    errors: unknown[]; // exceptions of event listeners and timers
+    errors: unknown[]; // exceptions of event listeners and timers: see takeErrors
+    productinfo: string[]; // webapis.productinfo methods called
 }
 
 export interface Adapter {
@@ -594,14 +705,61 @@ export interface Adapter {
     reload(): void;
     /** Evaluates code in the adapter realm */
     evaluate(code: string): unknown;
+    /** Returns the exceptions of listeners and timers so far and clears them: the test expects them */
+    takeErrors(): unknown[];
+    /**
+     * A copy of JSON data made in the adapter realm, as jellyfin-web gives it: its arrays have the
+     * builtins of the TV (no toSorted on Tizen 7), not the ones of Node.js
+     */
+    inRealm<T>(value: T): T;
+    /** Listeners of an event type on a target (both phases) */
+    listenerCount(target: DomTarget, type: string): number;
 }
 
+/** The adapters of the running test: each must end it without exceptions it did not take */
+const adapters = new Set<Adapter>();
+
+afterEach(() => {
+    const unchecked = [...adapters].flatMap((adapter) => adapter.calls.errors.splice(0));
+    adapters.clear();
+    if (unchecked.length) {
+        const messages = unchecked.map((error) => (error instanceof Error ? error.stack ?? error.message : String(error)));
+        throw new Error(`${unchecked.length} exception(s) of the adapter not taken by the test (takeErrors):\n` + messages.join('\n'));
+    }
+});
+
 const ADAPTER_CODE = (): string => readFileSync(ADAPTER, 'utf8');
+
+/** Builtins of the adapter realm the harness makes values with */
+interface Realm {
+    ArrayBuffer: ArrayBufferConstructor;
+    Error: ErrorConstructor;
+    JSON: JSON;
+    Promise: PromiseConstructor;
+    Uint8Array: Uint8ArrayConstructor;
+}
+
+/** The NodeList of the browsers, made in the adapter realm: not an Array */
+const NODE_LIST = `(() => {
+    class NodeList {
+        constructor(nodes) {
+            for (let i = 0; i < nodes.length; i++) this[i] = nodes[i];
+            Object.defineProperty(this, 'length', { value: nodes.length });
+        }
+        item(index) { return index >= 0 && index < this.length ? this[index] : null; }
+        forEach(callback, thisArg) { for (let i = 0; i < this.length; i++) callback.call(thisArg, this[i], i, this); }
+        *keys() { for (let i = 0; i < this.length; i++) yield i; }
+        *values() { for (let i = 0; i < this.length; i++) yield this[i]; }
+        *entries() { for (let i = 0; i < this.length; i++) yield [i, this[i]]; }
+        [Symbol.iterator]() { return this.values(); }
+    }
+    return (nodes) => new NodeList(nodes);
+})()`;
 
 /** Loads the adapter in a new page of a TV */
 export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     const chromium = chromiumVersion(userAgent);
-    const calls: Calls = { appControls: [], exit: 0, hide: 0, keys: [], batches: 0, screenSaver: [], screenSaverAttempts: 0, display: [], logs: [], keydowns: [], errors: [] };
+    const calls: Calls = { appControls: [], exit: 0, hide: 0, keys: [], batches: 0, screenSaver: [], screenSaverAttempts: 0, display: [], logs: [], keydowns: [], errors: [], productinfo: [] };
     const store = new Map<string, string>(Object.entries(page.storage ?? {}));
     const clock = new FakeClock(calls.errors);
     // Tizen answers its asynchronous calls later, never within the call
@@ -634,6 +792,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         if (tag === 'audio') return new FakeAudio(document) as unknown as DomElement;
         return createElement(name);
     };
+    if (page.asyncEvents) asyncEventPages.add(document);
 
     // jellyfin-web: its keyboard handler sees the keydown events the adapter lets through
     windowTarget.addEventListener('keydown', (event) => {
@@ -660,26 +819,81 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     const localStorage = {
         getItem: (key: string): string | null => (checkStorage(), store.get(String(key)) ?? null),
         setItem: (key: string, value: unknown): void => (checkStorage(), void store.set(String(key), String(value))),
-        removeItem: (key: string): void => void store.delete(String(key)),
-        clear: (): void => store.clear(),
-        key: (index: number): string | null => [...store.keys()][index] ?? null,
-        get length(): number { return store.size; }
+        removeItem: (key: string): void => (checkStorage(), void store.delete(String(key))),
+        clear: (): void => (checkStorage(), store.clear()),
+        key: (index: number): string | null => (checkStorage(), [...store.keys()][index] ?? null),
+        get length(): number {
+            checkStorage();
+            return store.size;
+        }
     };
     const productinfo = page.productinfo === false ? undefined : (() => {
-        const answer = <T,>(value: T) => (): T => {
+        const answer = <T,>(name: string, value: T) => (): T => {
+            calls.productinfo.push(name);
             if (page.productinfo === 'throw') throw new Error('productinfo');
             return value;
         };
         const model = page.model === undefined ? 'QE75QN90F' : page.model;
         const duid = page.duid === undefined ? 'ZPCGVGAGGH73S' : page.duid;
         return {
-            is8KPanelSupported: answer(page.is8K ?? false),
-            isUdPanelSupported: answer(page.uhd ?? true),
-            getDuid: answer(duid ?? undefined),
-            getRealModel: answer(model ?? undefined)
+            is8KPanelSupported: answer('is8KPanelSupported', page.is8K ?? false),
+            isUdPanelSupported: answer('isUdPanelSupported', page.uhd ?? true),
+            getDuid: answer('getDuid', duid ?? undefined),
+            getRealModel: answer('getRealModel', model ?? undefined)
         };
     })();
     const display = page.display ?? { resolutionWidth: 1920, resolutionHeight: 1080 };
+
+    // What the adapter gets from the browser is made in its realm (created below)
+    let realm: Realm;
+    const encoder = new TextEncoder();
+    const TvTextEncoder = class TextEncoder {
+        readonly encoding = 'utf-8';
+        encode(input = ''): Uint8Array {
+            return new realm.Uint8Array(encoder.encode(input));
+        }
+    };
+    // A real SHA-256, computed at once and resolved in a microtask of the adapter realm
+    const subtle = page.subtle === false ? undefined : {
+        digest: (algorithm: string | { name: string }, data: ArrayBuffer | ArrayBufferView): Promise<ArrayBuffer> => {
+            if (page.subtle === 'reject') return realm.Promise.reject(new realm.Error('digest'));
+            const name = typeof algorithm === 'string' ? algorithm : algorithm.name;
+            if (name.toUpperCase() !== 'SHA-256') return realm.Promise.reject(new realm.Error('NotSupportedError: ' + name + ' is not faked'));
+            const bytes = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+            const digest = createHash('sha256').update(bytes).digest();
+            const buffer = new realm.ArrayBuffer(digest.length);
+            new realm.Uint8Array(buffer).set(digest);
+            return realm.Promise.resolve(buffer);
+        }
+    };
+    // Classes of this page: removeLaterApis hides their newer members (URL.canParse, size), and the
+    // searchParams of a URL, made by Node.js, hides its size too before Chromium 113
+    const TvURLSearchParams = class URLSearchParams extends globalThis.URLSearchParams {};
+    const hideSize = chromium < sinceChromium('URLSearchParams size');
+    const searchParams = new WeakMap<object, globalThis.URLSearchParams>();
+    const TvURL = class URL extends globalThis.URL {};
+    const nodeSearchParams = Object.getOwnPropertyDescriptor(globalThis.URL.prototype, 'searchParams')!.get!;
+    if (hideSize) {
+        Object.defineProperty(TvURL.prototype, 'searchParams', {
+            configurable: true,
+            get(this: globalThis.URL): globalThis.URLSearchParams {
+                const params = nodeSearchParams.call(this) as globalThis.URLSearchParams;
+                let tv = searchParams.get(params);
+                if (!tv) {
+                    tv = new Proxy(params, {
+                        get: (target, name) => {
+                            if (name === 'size') return undefined;
+                            const value: unknown = Reflect.get(target, name, target);
+                            return typeof value === 'function' ? value.bind(target) : value;
+                        },
+                        has: (target, name) => name !== 'size' && name in target
+                    });
+                    searchParams.set(params, tv);
+                }
+                return tv;
+            }
+        });
+    }
 
     const globals: Record<string, unknown> = {
         console: { log: record('log'), info: record('info'), debug: record('debug'), warn: record('warn'), error: record('error') },
@@ -688,11 +902,12 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         localStorage,
         document,
         Date: TvDate,
-        crypto: { getRandomValues: <T extends ArrayBufferView>(array: T): T => crypto.getRandomValues(array as never), subtle: page.subtle === false ? undefined : page.subtle === 'reject' ? { digest: () => Promise.reject(new Error('digest')) } : crypto.subtle },
-        TextEncoder,
+        crypto: { getRandomValues: <T extends ArrayBufferView>(array: T): T => crypto.getRandomValues(array as never), subtle },
+        TextEncoder: TvTextEncoder,
         TextDecoder,
-        URL: urlClass(chromium),
-        URLSearchParams,
+        URL: TvURL,
+        URLSearchParams: TvURLSearchParams,
+        structuredClone,
         atob,
         btoa,
         queueMicrotask,
@@ -791,7 +1006,6 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             }
         }
     };
-    if (chromium >= 98) globals.structuredClone = structuredClone;
     // 'late': the key API shows up with the window load only
     let loaded = false;
     windowTarget.addEventListener('load', () => { loaded = true; }, true);
@@ -804,7 +1018,25 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     globals.self = globals;
 
     const context = vm.createContext(globals);
-    removeLaterBuiltins(context, chromium);
+    removeLaterApis(context, chromium);
+    realm = vm.runInContext('({ ArrayBuffer, Error, JSON, Promise, Uint8Array })', context) as Realm;
+    const nodeList = vm.runInContext(NODE_LIST, context) as (nodes: readonly unknown[]) => unknown;
+    tvPages.set(document, {
+        chromium,
+        nodeList,
+        upgradeMedia(root) {
+            for (const parsed of Array.from((root as DomDocument).querySelectorAll('video, audio'))) {
+                if (parsed instanceof FakeMedia) continue;
+                const media = document.createElement(parsed.localName) as unknown as DomElement & { replaceWith(node: unknown): void };
+                const element = parsed as unknown as DomElement & { getAttributeNames(): string[]; childNodes: Iterable<DomElement>; replaceWith(node: unknown): void };
+                for (const name of element.getAttributeNames()) media.setAttribute(name, element.getAttribute(name) ?? '');
+                media.append(...Array.from(element.childNodes));
+                element.replaceWith(media);
+            }
+        }
+    });
+    // The media of the page HTML, parsed before the fakes were there
+    tvPages.get(document)!.upgradeMedia(document);
     // The file name gives readable stack traces and lets the coverage count www/tizen.js
     const run = (): void => void vm.runInContext(ADAPTER_CODE(), context, { filename: fileURLToPath(ADAPTER) });
 
@@ -818,7 +1050,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
 
     run();
 
-    return {
+    const adapter: Adapter = {
         get NativeShell() { return globals.NativeShell as NativeShellApi; },
         get ApiClient() { return globals.ApiClient as FakeApiClient | undefined; },
         set ApiClient(api) { globals.ApiClient = api; },
@@ -849,8 +1081,13 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         },
         advance: (ms) => clock.advance(ms),
         reload: run,
-        evaluate: (code) => vm.runInContext(code, context)
+        evaluate: (code) => vm.runInContext(code, context),
+        takeErrors: () => calls.errors.splice(0),
+        inRealm: <T,>(value: T): T => (value === undefined ? value : realm.JSON.parse(JSON.stringify(value)) as T),
+        listenerCount: (target, type) => registrations.get(target)?.get(type)?.length ?? 0
     };
+    adapters.add(adapter);
+    return adapter;
 }
 
 /** Plain objects: the adapter runs in another realm */
@@ -893,13 +1130,16 @@ export const SERVER = 'http://thor/jellyfin';
 export const SERVER_STREAM = SERVER + '/videos/2472f7a8-b823-33bb-09cd-bb4867b36f86/master.m3u8?MediaSourceId=abc&AudioStreamIndex=1';
 export const DIRECT_STREAM = SERVER + '/Videos/' + ITEM + '/stream.mkv?Static=true';
 export const POSITION = 1538;
+/** The stream of the new playback a delivered PlayNow command starts: jellyfin-web loads a new URL */
+export const NEW_STREAM = SERVER_STREAM + '&PlaySessionId=new';
 export const RESTART = 'Sessions/session1/Playing?playCommand=PlayNow&itemIds=' + ITEM + '&startPositionTicks=15380000000&mediaSourceId=abc&audioStreamIndex=1&subtitleStreamIndex=5';
 
 export interface PlaybackOptions {
     src?: string;
     duration?: number;
     sessions?: FakeSession[][]; // getSessions answers, then one session
-    deliver?: boolean; // the app plays the item again on the PlayNow command (default true)
+    deliver?: boolean; // the app plays the item again on the PlayNow command (default true): NEW_STREAM in the same media
+    onCommand?: (playback: Playback) => void; // what the app does on the PlayNow command instead
     report?: 'reportPlaybackStart' | 'reportPlaybackProgress';
     reportedItem?: string;
 }
@@ -918,19 +1158,24 @@ export function playback(options: PlaybackOptions = {}): Playback {
     const adapter = loadAdapter(TIZEN_10, { medias: 1, hash: '#/video' });
     const media = adapter.medias[0]!;
     const sessions = options.sessions ?? [];
+    const result: Playback = { adapter, media, requests, queries };
 
     adapter.ApiClient = {
         deviceId: () => 'dev',
         serverAddress: () => SERVER,
         getSessions: async (query) => {
             queries.push({ ...query });
-            return sessions.shift() ?? [{ Id: 'session1' }];
+            return adapter.inRealm(sessions.shift() ?? [{ Id: 'session1' }]);
         },
         getUrl: (name, params) => name + '?' + new URLSearchParams(params as Record<string, string>).toString(),
         ajax: async (request) => {
             requests.push(request.url);
-            // The server sends the command to the app, which plays the item again
-            if (options.deliver !== false) media.fire('loadstart');
+            // The server sends the command to the app, which plays the item again: a new source
+            if (options.onCommand) options.onCommand(result);
+            else if (options.deliver !== false) {
+                media.currentSrc = NEW_STREAM;
+                media.fire('loadstart');
+            }
         },
         reportPlaybackStart: () => undefined,
         reportPlaybackProgress: () => undefined
@@ -941,7 +1186,7 @@ export function playback(options: PlaybackOptions = {}): Playback {
     void media.play(); // jellyfin-web playback: the adapter hooks the reports
     media.setTime(POSITION);
     adapter.ApiClient[options.report ?? 'reportPlaybackProgress']!({ ItemId: options.reportedItem ?? ITEM, MediaSourceId: 'abc', AudioStreamIndex: 1, SubtitleStreamIndex: 5 });
-    return { adapter, media, requests, queries };
+    return result;
 }
 
 /**

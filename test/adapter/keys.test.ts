@@ -47,7 +47,7 @@ test('a failing batch (exception or error callback) or key does not stop the oth
 test('keys the TV cannot register yet at load are registered at the window load', () => {
     const late = loadAdapter(TIZEN_10, { tvinputdevice: 'late' });
     assert.deepEqual(late.calls.keys, []);
-    assert.equal(logged(late, 'warn').length, 1);
+    assert.deepEqual(logged(late, 'warn'), ['Cannot register the keys yet, retrying at load']);
     late.load();
     assert.deepEqual(late.calls.keys, KEYS);
     // The remapping does not wait for it
@@ -56,7 +56,7 @@ test('keys the TV cannot register yet at load are registered at the window load'
     const never = loadAdapter(TIZEN_10, { tvinputdevice: false });
     never.load();
     assert.deepEqual(never.calls.keys, []);
-    assert.equal(logged(never, 'error').length, 1);
+    assert.deepEqual(logged(never, 'error'), ['Cannot register the keys']);
     assert.deepEqual(never.calls.errors, []);
 });
 
@@ -117,7 +117,8 @@ test('keys keep their default behavior in an open dialog, not in a closed one', 
 });
 
 test('keys keep their default behavior in a text field, not on other inputs', () => {
-    for (const html of ['<input id="focused">', '<input id="focused" type="text">', '<textarea id="focused"></textarea>']) {
+    // input.type as the browsers give it: lowercase, 'text' for an unknown type
+    for (const html of ['<input id="focused">', '<input id="focused" type="text">', '<input id="focused" type="SEARCH">', '<input id="focused" type="unknown">', '<textarea id="focused"></textarea>']) {
         const adapter = video({ html: BUTTONS });
         focus(adapter, html);
         assert.ok(!adapter.press(53).defaultPrevented, html);
@@ -126,7 +127,7 @@ test('keys keep their default behavior in a text field, not on other inputs', ()
         assert.deepEqual(dispatchedCodes(adapter), [], html);
     }
 
-    for (const type of ['button', 'checkbox', 'radio', 'range', 'submit']) {
+    for (const type of ['button', 'checkbox', 'radio', 'range', 'submit', 'CHECKBOX', 'Submit']) {
         const adapter = video();
         focus(adapter, '<input id="focused" type="' + type + '">');
         assert.ok(adapter.press(53).defaultPrevented, type);

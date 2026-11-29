@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
-import { build, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, stripBareCoreJsImports, transformIndex, UserError } from '../../scripts/build.ts';
+import { rename, rm } from 'node:fs/promises';
+import { build, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, parseBuildSettings, replaceDir, stripBareCoreJsImports, transformIndex, UserError } from '../../scripts/build.ts';
+import type { SwapOps } from '../../scripts/build.ts';
 
 const INDEX = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Jellyfin</title></head>
 <body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js"></script></body></html>`;
@@ -165,4 +167,160 @@ test('the jellyfin-web version of a main bundle, compared on major.minor', () =>
     assert.equal(checkWebVersion('getDeviceProfile(a,"12.4.3")', 'v12.4\n'), '12.4.3');
     assert.throws(() => checkWebVersion('getDeviceProfile(a,"12.5.0")', 'v12.4'), (error) => error instanceof UserError && /12\.5\.0.*v12\.4.*JELLYFIN_WEB_SKIP_VERSION_CHECK/.test(error.message));
     assert.throws(() => checkWebVersion('x', 'v12.4'), /No jellyfin-web version.*JELLYFIN_WEB_SKIP_VERSION_CHECK/);
+});
+
+test('the adapter is written into the app before it replaces the output', async () => {
+    const root = tmp();
+    try {
+        const out = path.join(root, 'www');
+        await build(makeDist(root), out, { adapter: '// adapter' });
+        assert.equal(readFileSync(path.join(out, 'tizen.js'), 'utf8'), '// adapter');
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+// --- replaceDir(): www/ is renamed away before the new app takes its place
+
+const fsError = (code: string): NodeJS.ErrnoException => Object.assign(new Error(`${code}: resource busy or locked`), { code });
+
+/** Real file operations, with a failure for a rename to a given target */
+function failingRename(target: string, code: string, calls: string[] = []): SwapOps {
+    return {
+        rename: async (from, to) => {
+            calls.push(`rename ${path.basename(from)} ${path.basename(to)}`);
+            if (to === target) throw fsError(code);
+            await rename(from, to);
+        },
+        rm: async (dir, options) => {
+            calls.push(`rm ${path.basename(dir)}`);
+            await rm(dir, options);
+        }
+    };
+}
+
+function makeDirs(root: string): { out: string; next: string } {
+    const out = path.join(root, 'www');
+    const next = path.join(root, 'www.tmp');
+    mkdirSync(out);
+    mkdirSync(next);
+    writeFileSync(path.join(out, 'old'), 'old');
+    writeFileSync(path.join(next, 'new'), 'new');
+    return { out, next };
+}
+
+test('the output is renamed away, replaced, then the old one deleted', async () => {
+    const root = tmp();
+    try {
+        const { out, next } = makeDirs(root);
+        const calls: string[] = [];
+        await replaceDir(next, out, failingRename('', '', calls));
+        assert.deepEqual(readdirSync(out), ['new']);
+        assert.deepEqual(readdirSync(root), ['www']);
+        assert.deepEqual(calls, ['rm www.old', 'rename www www.old', 'rename www.tmp www', 'rm www.old']);
+
+        // No output yet
+        rmSync(out, { recursive: true });
+        mkdirSync(next);
+        await replaceDir(next, out);
+        assert.deepEqual(readdirSync(root), ['www']);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('a locked output is left whole, with a one-line error', async () => {
+    const root = tmp();
+    try {
+        const { out, next } = makeDirs(root);
+        for (const code of ['EBUSY', 'EPERM', 'EACCES']) {
+            await assert.rejects(replaceDir(next, out, failingRename(out + '.old', code)),
+                (error) => error instanceof UserError && error.message.includes('close what uses www/') && error.message.includes(code));
+            assert.deepEqual(readdirSync(out), ['old']);
+            assert.deepEqual(readdirSync(next), ['new']);
+        }
+        // Another error is not hidden
+        await assert.rejects(replaceDir(next, out, failingRename(out + '.old', 'EIO')), (error) => !(error instanceof UserError) && /EIO/.test(String(error)));
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('when the new app cannot be moved in, the old output is put back', async () => {
+    const root = tmp();
+    try {
+        const { out, next } = makeDirs(root);
+        const calls: string[] = [];
+        // The first rename to www (the new app) fails, the second (the restore) succeeds
+        let failed = false;
+        const ops = failingRename('', '', calls);
+        const swap: SwapOps = {
+            rm: ops.rm,
+            rename: async (from, to) => {
+                if (to === out && !failed) {
+                    failed = true;
+                    throw fsError('EPERM');
+                }
+                await ops.rename(from, to);
+            }
+        };
+        await assert.rejects(replaceDir(next, out, swap), (error) => error instanceof UserError && /close what uses www\//.test(error.message));
+        assert.deepEqual(readdirSync(out), ['old']);
+        assert.equal(existsSync(out + '.old'), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('a failed swap in build() keeps the previous app and removes the temporary directory', async () => {
+    const root = tmp();
+    try {
+        const out = path.join(root, 'www');
+        mkdirSync(out);
+        writeFileSync(path.join(out, 'marker'), 'kept');
+        await assert.rejects(build(makeDist(root), out, { adapter: 'x', swapOps: failingRename(out + '.old', 'EBUSY') }), UserError);
+        assert.deepEqual(readdirSync(out), ['marker']);
+        assert.equal(existsSync(out + '.tmp'), false);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('a www.old that cannot be deleted after the swap is only a warning', async () => {
+    const root = tmp();
+    try {
+        const { out, next } = makeDirs(root);
+        const ops = failingRename('', '');
+        let rms = 0;
+        await replaceDir(next, out, {
+            rename: ops.rename,
+            rm: async (dir, options) => {
+                if (++rms === 2) throw fsError('EBUSY');
+                await ops.rm(dir, options);
+            }
+        });
+        assert.deepEqual(readdirSync(out), ['new']);
+        // The next swap deletes it first
+        mkdirSync(next);
+        await replaceDir(next, out);
+        assert.deepEqual(readdirSync(root), ['www']);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('jellyfin-web.build.json is checked', () => {
+    assert.deepEqual(parseBuildSettings('{"browserslist": "chrome >= 94", "useSystemFonts": true}'), { browserslist: 'chrome >= 94', useSystemFonts: true });
+    assert.deepEqual(parseBuildSettings(readFileSync(new URL('../../jellyfin-web.build.json', import.meta.url), 'utf8')).useSystemFonts, true);
+    for (const [text, message] of [
+        ['{', /not valid JSON/],
+        ['null', /browserslist/],
+        ['{"useSystemFonts": true}', /browserslist/],
+        ['{"browserslist": " ", "useSystemFonts": true}', /browserslist/],
+        ['{"browserslist": ["chrome 94"], "useSystemFonts": true}', /browserslist/],
+        ['{"browserslist": "chrome >= 94"}', /useSystemFonts/],
+        ['{"browserslist": "chrome >= 94", "useSystemFonts": 1}', /useSystemFonts/]
+    ] as const) {
+        assert.throws(() => parseBuildSettings(text), (error) => error instanceof UserError && message.test(error.message), text);
+    }
 });
