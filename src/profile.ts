@@ -60,6 +60,63 @@ function fixHevcProfile(profile: DeviceProfile): void {
     }
 }
 
+// Highest level of each video codec that canPlayType confirms. jellyfin-web probes HEVC Main10 at
+// 5.1, 6.1 and 6.2 and AV1 from 6.0 up (5.3 below that): a TV that stops between two of its probes
+// (HEVC 5.2) gets the lower one, and a level it misses sends the video to the server for a
+// transcode. Levels as Jellyfin compares them: HEVC general_level_idc (level × 30), AV1
+// seq_level_idx. Only the 10-bit forms are probed: a decoder of HEVC Main10 or AV1 Main at a level
+// also decodes 8-bit at that level.
+const VIDEO_LEVEL_PROBES: readonly [codec: string, levels: readonly [level: number, codecs: string][]][] = [
+    ['hevc', [
+        [120, 'hvc1.2.4.L120'], // 4
+        [123, 'hvc1.2.4.L123'], // 4.1
+        [150, 'hvc1.2.4.L150'], // 5
+        [153, 'hvc1.2.4.L153'], // 5.1
+        [156, 'hvc1.2.4.L156'], // 5.2
+        [180, 'hvc1.2.4.L180'], // 6
+        [183, 'hvc1.2.4.L183'], // 6.1
+        [186, 'hvc1.2.4.L186'] // 6.2
+    ]],
+    ['av1', [
+        [12, 'av01.0.12M.10'], // 5.0
+        [13, 'av01.0.13M.10'], // 5.1
+        [14, 'av01.0.14M.10'], // 5.2
+        [15, 'av01.0.15M.10'], // 5.3
+        [16, 'av01.0.16M.10'], // 6.0
+        [17, 'av01.0.17M.10'], // 6.1
+        [18, 'av01.0.18M.10'], // 6.2
+        [19, 'av01.0.19M.10'] // 6.3
+    ]]
+];
+
+function getVideoLevel(levels: readonly (readonly [level: number, codecs: string])[]): number | undefined {
+    const video = document.createElement('video');
+    const confirmed = levels.filter(([, codecs]) => video.canPlayType(`video/mp4; codecs="${codecs}"`).replace(/no/, ''));
+    return confirmed.length ? Math.max(...confirmed.map(([level]) => level)) : undefined;
+}
+
+// Raise the VideoLevel limit of jellyfin-web to the level the TV confirms: only raised, never
+// lowered (fixHevcProfile may have raised it already), and never past what canPlayType says
+function raiseVideoLevels(profile: DeviceProfile): void {
+    for (const [codec, levels] of VIDEO_LEVEL_PROBES) {
+        const level = getVideoLevel(levels);
+        if (level === undefined) continue;
+
+        for (const codecProfile of profile.CodecProfiles ?? []) {
+            if (codecProfile?.Type !== 'Video' || codecProfile.Codec?.toLowerCase() !== codec) continue;
+
+            for (const condition of codecProfile.Conditions ?? []) {
+                // Value may be missing or not a number (NaN): left as it is
+                if (condition?.Property === 'VideoLevel' && condition.Condition === 'LessThanEqual' && typeof condition.Value === 'string'
+                    && Number(condition.Value) < level) {
+                    debugLog(`Raising the ${codec} level from ${condition.Value} to ${level}`);
+                    condition.Value = String(level);
+                }
+            }
+        }
+    }
+}
+
 function splitList(list: string | undefined): string[] {
     return (list ?? '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean);
 }

@@ -67,9 +67,11 @@ test('HEVC Main10 is forced on a UHD panel whose canPlayType misses it, the leve
     assert.deepEqual(await hevcConditions({ canPlay: 'no' }, hevc('main', '150')), ['main|main 10', '153']);
 });
 
-test('HEVC is left as is when the TV reports Main10, or on a Full HD panel', async () => {
-    assert.deepEqual(await hevcConditions({ canPlay: 'probably' }, hevc('main', '150')), ['main', '150']);
-    assert.deepEqual(await hevcConditions({ canPlay: 'maybe' }, hevc('main', '150')), ['main', '150']);
+test('HEVC Main10 is not forced when the TV reports it, or on a Full HD panel', async () => {
+    // L5.1 reported: only its level is raised (the probes above answer no)
+    const l153 = { 'video/mp4; codecs="hvc1.2.4.L153"': 'probably' };
+    assert.deepEqual(await hevcConditions({ canPlay: l153 }, hevc('main', '150')), ['main', '153']);
+    assert.deepEqual(await hevcConditions({ canPlay: { 'video/mp4; codecs="hvc1.2.4.L153"': 'maybe' } }, hevc('main', '183')), ['main', '183']);
     assert.deepEqual(await hevcConditions({ uhd: false }, hevc('main', '150')), ['main', '150']);
 });
 
@@ -82,6 +84,90 @@ test('only the HEVC video conditions are changed', async () => {
     ];
     const { profile } = await profileFor(TIZEN_10, {}, () => ({ ...sampleProfile(), CodecProfiles: structuredClone(codecProfiles) }));
     assert.deepEqual(profile.CodecProfiles, codecProfiles);
+});
+
+// --- HEVC and AV1 levels confirmed by canPlayType ------------------------------------------------
+
+const HEVC_LEVELS: readonly [level: number, codecs: string][] = [
+    [120, 'hvc1.2.4.L120'], [123, 'hvc1.2.4.L123'], [150, 'hvc1.2.4.L150'], [153, 'hvc1.2.4.L153'],
+    [156, 'hvc1.2.4.L156'], [180, 'hvc1.2.4.L180'], [183, 'hvc1.2.4.L183'], [186, 'hvc1.2.4.L186']
+];
+const AV1_LEVELS: readonly [level: number, codecs: string][] = [
+    [12, 'av01.0.12M.10'], [13, 'av01.0.13M.10'], [14, 'av01.0.14M.10'], [15, 'av01.0.15M.10'],
+    [16, 'av01.0.16M.10'], [17, 'av01.0.17M.10'], [18, 'av01.0.18M.10'], [19, 'av01.0.19M.10']
+];
+const mp4 = (codecs: string): string => `video/mp4; codecs="${codecs}"`;
+const levelProfile = (codec: string, level: unknown) => (): DeviceProfile => ({ ...sampleProfile(), CodecProfiles: [{ Type: 'Video', Codec: codec, Conditions: [
+    { Condition: 'EqualsAny', Property: 'VideoProfile', Value: 'main|main 10' },
+    { Condition: 'LessThanEqual', Property: 'VideoLevel', Value: level }
+] }] } as DeviceProfile);
+// The level of the profile, on a Full HD panel so that fixHevcProfile stays out of the way
+const levelOf = async (canPlay: Page['canPlay'], codec: string, level: unknown): Promise<unknown> =>
+    (await profileFor(TIZEN_10, { uhd: false, canPlay }, levelProfile(codec, level))).profile.CodecProfiles![0]!.Conditions![1]!.Value;
+
+test('the HEVC and AV1 levels are raised to each level canPlayType confirms, on both sides of it', async () => {
+    for (const [codec, levels] of [['hevc', HEVC_LEVELS], ['av1', AV1_LEVELS]] as const) {
+        for (const [level, codecs] of levels) {
+            const canPlay = { [mp4(codecs)]: 'probably' };
+            assert.equal(await levelOf(canPlay, codec, String(level - 1)), String(level), `${codec} ${level - 1} raised to ${level}`);
+            assert.equal(await levelOf(canPlay, codec, String(level)), String(level), `${codec} ${level} kept`);
+            assert.equal(await levelOf(canPlay, codec, String(level + 1)), String(level + 1), `${codec} ${level + 1} never lowered`);
+        }
+    }
+});
+
+test('the highest level confirmed wins: HEVC 6.1 and AV1 6.0 on the QN74F', async () => {
+    const qn74f = Object.fromEntries(['hvc1.2.4.L153', 'hvc1.2.4.L156', 'hvc1.2.4.L183', 'av01.0.12M.10', 'av01.0.16M.10'].map((codecs) => [mp4(codecs), 'probably']));
+    const { profile } = await profileFor(TIZEN_10, { canPlay: qn74f }, () => ({ ...sampleProfile(), CodecProfiles: [
+        { Type: 'Video', Codec: 'hevc', Conditions: [{ Condition: 'EqualsAny', Property: 'VideoProfile', Value: 'main|main 10' }, { Condition: 'LessThanEqual', Property: 'VideoLevel', Value: '153' }] },
+        { Type: 'Video', Codec: 'vp9', Conditions: [{ Condition: 'EqualsAny', Property: 'VideoRangeType', Value: 'SDR' }] },
+        { Type: 'Video', Codec: 'av1', Conditions: [{ Condition: 'EqualsAny', Property: 'VideoProfile', Value: 'main' }, { Condition: 'LessThanEqual', Property: 'VideoLevel', Value: '15' }] }
+    ] }));
+    assert.deepEqual(profile.CodecProfiles!.map((codecProfile) => codecProfile.Conditions!.at(-1)!.Value), ['183', 'SDR', '16']);
+    // A level between two probes is the highest one confirmed, not the next probe
+    assert.equal(await levelOf({ [mp4('hvc1.2.4.L156')]: 'probably', [mp4('hvc1.2.4.L153')]: 'probably' }, 'hevc', '153'), '156');
+    assert.equal(await levelOf({ [mp4('av01.0.17M.10')]: 'maybe', [mp4('av01.0.12M.10')]: 'probably' }, 'av1', '15'), '17');
+});
+
+test('no level is raised without a canPlayType confirmation', async () => {
+    assert.equal(await levelOf({}, 'hevc', '120'), '120');
+    assert.equal(await levelOf('no', 'hevc', '120'), '120');
+    assert.equal(await levelOf('no', 'av1', '15'), '15');
+    // An AV1 answer does not raise HEVC, and the other way round
+    assert.equal(await levelOf({ [mp4('av01.0.19M.10')]: 'probably' }, 'hevc', '120'), '120');
+    assert.equal(await levelOf({ [mp4('hvc1.2.4.L186')]: 'probably' }, 'av1', '15'), '15');
+    // On a UHD panel, the Main10 fix stays at 5.1 when nothing higher is confirmed
+    assert.deepEqual(await hevcConditions({ canPlay: { [mp4('hvc1.2.4.L123')]: 'probably' } }, hevc('main', '120')), ['main|main 10', '153']);
+    assert.deepEqual(await hevcConditions({ canPlay: { [mp4('hvc1.2.4.L183')]: 'probably' } }, hevc('main', '120')), ['main|main 10', '183']);
+});
+
+test('only a LessThanEqual VideoLevel of a video codec profile is raised, whatever the codec case', async () => {
+    const canPlay = 'probably';
+    assert.equal(await levelOf(canPlay, 'HEVC', '153'), '186');
+    assert.equal(await levelOf(canPlay, 'Av1', '15'), '19');
+    const codecProfiles = [
+        { Type: 'VideoAudio', Codec: 'hevc', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: '120' }] },
+        { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: '52' }] },
+        { Type: 'Video', Codec: 'av1', Conditions: [
+            { Condition: 'Equals', Property: 'VideoLevel', Value: '15' },
+            { Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8' },
+            { Condition: 'LessThanEqual', Property: 'VideoLevel', Value: 'high' }, // not a number
+            { Condition: 'LessThanEqual', Property: 'VideoLevel', Value: null },
+            { Condition: 'LessThanEqual', Property: 'VideoLevel' },
+            null
+        ] },
+        { Type: 'Video', Codec: 'av1' },
+        { Type: 'Video' },
+        null
+    ];
+    const { profile, adapter } = await profileFor(TIZEN_10, { uhd: false, canPlay }, () => ({ ...sampleProfile(), CodecProfiles: structuredClone(codecProfiles) } as unknown as DeviceProfile));
+    assert.deepEqual(profile.CodecProfiles, codecProfiles);
+    assert.deepEqual(logged(adapter, 'warn'), []);
+});
+
+test('a raised level is in the debug logs', async () => {
+    const { adapter } = await profileFor(TIZEN_10, { uhd: false, canPlay: { [mp4('av01.0.16M.10')]: 'probably' }, storage: { tizenDebug: 'true' } }, levelProfile('av1', '15'));
+    assert.ok(logged(adapter, 'log').includes('Raising the av1 level from 15 to 16'));
 });
 
 // --- DTS and TrueHD -------------------------------------------------------------------------------

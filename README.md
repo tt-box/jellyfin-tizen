@@ -41,7 +41,7 @@ Press Home, check an input, come back: the playback paused when the app went to 
 
 ### 🎬 Playback tuned for the panel
 
-- **4K HDR direct play**: HEVC Main10 on UHD and 8K panels, a corrected HEVC level, fMP4-HLS by default: fewer server transcodes.
+- **4K HDR direct play**: HEVC Main10 on UHD and 8K panels, HEVC and AV1 levels raised to the highest the TV confirms (HEVC up to 6.2, AV1 up to 6.3, `canPlayType`), fMP4-HLS by default: fewer server transcodes.
 - **Codecs the TV actually plays**: no WMV/VC-1/WMA (dropped by Samsung since Tizen 9), no Opus in HLS, and no DTS or TrueHD when the TV does not decode them (Samsung 2025+ models, even with *Enable DTS / TrueHD* on), so the server converts them instead of a failed or silent direct play.
 - **PGS subtitles** rendered by the WebAssembly worker of Jellyfin Web again (its legacy fallback is left out).
 - **Panel detection** (Full HD, 4K UHD, 8K), with an optional **1080p cap** and an optional **HEVC off** switch for a slow server or network.
@@ -210,7 +210,7 @@ If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` direc
 
 > `npm test` runs the tests (`node --test`): the build of `index.html`, the version script, the adapter (`www/tizen.js` with fake Tizen APIs) and, once `www/` is built, a check that Jellyfin Web still has the features, entry points and player buttons the adapter relies on. `npm run test:coverage` also measures the coverage of the adapter, checked by the CI: at least 95 % of its lines, 90 % of its branches and functions. `npm run test:mutation` (local only, not run by the CI: slow) checks that the adapter tests detect each mutant of `test/fixtures/mutants.ts`.
 
-> The tests check the nominal cases, the failures and each limit on both sides: Tizen pause window (1499/1500 ms), long background (59 999/60 000 ms, and on both sides of each delay of the settings: 30 s, 2 min, 5 min), position restore (5/5.5 s), Back to the home screen (999/1000 ms), restart attempts (8), HEVC level (152/153/156), display info time limit (2 s), screen saver retries (5 s doubling up to 60 s) and unanswered calls (10 s), version limits (255, 65535). An exception thrown by a listener or a timer of the adapter fails the test that did not expect it.
+> The tests check the nominal cases, the failures and each limit on both sides: Tizen pause window (1499/1500 ms), long background (59 999/60 000 ms, and on both sides of each delay of the settings: 30 s, 2 min, 5 min), position restore (5/5.5 s), Back to the home screen (999/1000 ms), restart attempts (8), HEVC level (152/153/156), each HEVC and AV1 probed level (level − 1, level, level + 1), display info time limit (2 s), screen saver retries (5 s doubling up to 60 s) and unanswered calls (10 s), version limits (255, 65535). An exception thrown by a listener or a timer of the adapter fails the test that did not expect it.
 
 > Verbose logs of the adapter: *Settings* › *Tizen* › *Debug logs*, or run `localStorage.setItem('tizenDebug', 'true')` in the app inspector and restart the app.
 
@@ -303,7 +303,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `src/core.ts` | Debug logs (`tizenDebug`), access to the TV product info |
 | `src/device.ts` | Device id (hash of the TV DUID, migration of the older one), device name (TV model), app info, features declared to jellyfin-web |
 | `src/display.ts` | Screen and panel resolution (UHD, 8K), read once at startup with a time limit (the value of the last start, kept in `localStorage`, is used at once); screen given to jellyfin-web, at most 1080p when the Tizen settings limit the videos |
-| `src/profile.ts` | Playback profile fixes: PGS rendered by the TV, fMP4-HLS by default, HEVC Main10 on UHD panels, no Windows Media, no Opus in HLS, no DTS/TrueHD the TV does not decode (`canPlayType`); widest video at most 1920 and no HEVC when the Tizen settings ask for it |
+| `src/profile.ts` | Playback profile fixes: PGS rendered by the TV, fMP4-HLS by default, HEVC Main10 on UHD panels, HEVC and AV1 `VideoLevel` raised to the highest level `canPlayType` confirms (never lowered), no Windows Media, no Opus in HLS, no DTS/TrueHD the TV does not decode (`canPlayType`); widest video at most 1920 and no HEVC when the Tizen settings ask for it |
 | `src/links.ts` | External links (http/https only) opened in the TV browser, or ignored (Tizen settings) |
 | `src/shell.ts` | `window.NativeShell`: init, device profile, exit (Back on the home screen hides the app), layout, screen, features |
 | `src/keys.ts` | Remote keys: registration (the keys of the remote only), Pause, Channel +/−, digits, colour keys (action of the Tizen settings: player button, search, player controls or none), CC/MTS, Info, Search, Tools, Samsung keyboard Done/Cancel |
@@ -349,7 +349,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `test/adapter/display.test.ts` | Full HD, UHD and 8K panels, UI already in UHD (3839/3840), display info error, 2 s time limit and late answer, display info of the last start (used at once, updated, unreadable) |
 | `test/adapter/network.test.ts` | Restart waiting for the gateway (listener removed), a state still down, 30 s limit and next attempt, throwing API (`online` event); the connection in *About* (Ethernet, Wi-Fi 2.4/5/6 GHz and signal) |
 | `test/adapter/captions.test.ts` | Caption settings of the TV → subtitle appearance of each user (other settings kept), off by default, defaults of the TV, each size, colour, opacity and edge, applied again at each playback, unreadable credentials, no or throwing `tvinfo` |
-| `test/adapter/profile.test.ts` | Windows Media, Opus in HLS, widest video per panel, HEVC Main10 and level (152/153/156), PGS and fMP4-HLS defaults, unreadable credentials |
+| `test/adapter/profile.test.ts` | Windows Media, Opus in HLS, widest video per panel, HEVC Main10 and level (152/153/156), HEVC and AV1 levels on both sides of each probe (highest confirmed, never lowered, no/empty answers, other codecs and conditions untouched), PGS and fMP4-HLS defaults, unreadable credentials |
 | `test/adapter/links.test.ts` | Only http/https opened (file:, tizen:, data:, javascript:, relative, invalid refused), launch error, clicks on external links |
 | `test/adapter/shell.test.ts` | Supported features (any case), layout, app name and version, adapter loaded twice, failing install, `localStorage` that throws, unreadable app version |
 | `test/adapter/tizen10.test.ts` | The adapter gets only the builtins of Chromium 130 (none of `test/fixtures/chromium.ts`), NodeLists and selectors of its realm; Tizen 10 smoke test |
