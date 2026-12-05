@@ -165,7 +165,7 @@ const SETTINGS_SECTIONS: readonly { title: Label; note?: Label; names: readonly 
     { title: { en: 'Advanced', fr: 'Avancé' }, names: ['externalLinks', 'debug'] }
 ];
 
-const isToggle = (name: SettingName): name is ToggleName => Object.prototype.hasOwnProperty.call(TOGGLES, name);
+const isToggle = (name: SettingName): name is ToggleName => Object.hasOwn(TOGGLES, name);
 
 // The values written this session: a localStorage that cannot write keeps them until the restart
 const settingValues = new Map<string, string>();
@@ -299,6 +299,9 @@ function addSettingsEntry(page: HTMLElement): void {
     const entry = document.createElement('a');
     entry.className = 'emby-button listItem-border show-focus ' + SETTINGS_ENTRY_CLASS;
     entry.setAttribute('href', '#');
+    // Styled and focused as the native links, but it opens a dialog
+    entry.setAttribute('role', 'button');
+    entry.setAttribute('aria-haspopup', 'dialog');
     entry.innerHTML = '<div class="listItem">'
         + '<span class="material-icons listItemIcon listItemIcon-transparent settings_remote" aria-hidden="true"></span>'
         + '<div class="listItemBody"><div class="listItemBodyText">Tizen</div></div>'
@@ -333,39 +336,55 @@ const KEY_ESCAPE = 27;
 
 const CHOICE_CLASS = 'tizenSettingsChoice';
 const SETTINGS_TITLE_ID = 'tizenSettingsTitle';
+const STATUS_CLASS = 'tizenSettingsStatus';
+
+// The id of the description of an option: read by the screen reader with the option
+const descriptionId = (name: SettingName): string => 'tizenSettingsDescription-' + name;
 
 function toggleOption(name: ToggleName, lang: SettingsLanguage): string {
     const setting = TOGGLES[name];
     return '<div class="checkboxContainer checkboxContainer-withDescription">'
         + '<label class="emby-checkbox-label">'
-        + `<input type="checkbox" class="emby-checkbox" data-setting="${name}">`
+        + `<input type="checkbox" class="emby-checkbox" data-setting="${name}" aria-describedby="${descriptionId(name)}">`
         + `<span class="checkboxLabel">${setting.label[lang]}</span>`
         + '<span class="checkboxOutline">'
         + '<span class="material-icons checkboxIcon checkboxIcon-checked check" aria-hidden="true"></span>'
         + '<span class="material-icons checkboxIcon checkboxIcon-unchecked" aria-hidden="true"></span>'
         + '</span></label>'
-        + `<div class="fieldDescription checkboxFieldDescription">${setting.description[lang]}</div>`
+        + `<div class="fieldDescription checkboxFieldDescription" id="${descriptionId(name)}">${setting.description[lang]}</div>`
         + '</div>';
 }
 
 // A selector: Left and Right (or Enter, or a click) go through its values
 function choiceOption(name: ChoiceName, lang: SettingsLanguage): string {
     const choice: Choice<string> = CHOICES[name];
+    const describedBy = choice.description ? ` aria-describedby="${descriptionId(name)}"` : '';
     return '<div class="tizenSettingsChoiceContainer">'
-        + `<button type="button" class="${CHOICE_CLASS}" data-setting="${name}">`
+        + `<button type="button" class="${CHOICE_CLASS}" data-setting="${name}"${describedBy}>`
         + `<span class="tizenSettingsChoiceLabel">${choice.label[lang]}</span>`
         + '<span class="tizenSettingsChoiceValue"></span></button>'
-        + (choice.description ? `<div class="fieldDescription">${choice.description[lang]}</div>` : '')
+        + (choice.description ? `<div class="fieldDescription" id="${descriptionId(name)}">${choice.description[lang]}</div>` : '')
         + '</div>';
 }
 
-function showChoice(button: HTMLElement, lang: SettingsLanguage): void {
-    const name = button.dataset.setting as ChoiceName;
+// The label of the value of a selector
+function choiceValueLabel(name: ChoiceName, lang: SettingsLanguage): string {
     const choice: Choice<string> = CHOICES[name];
     const value = readChoice(name);
-    const label = choice.values.find(([known]) => known === value)?.[1][lang] ?? value;
+    return choice.values.find(([known]) => known === value)?.[1][lang] ?? value;
+}
+
+// The value between arrows that the screen reader does not read
+function showChoice(button: HTMLElement, lang: SettingsLanguage): void {
     const shown = button.querySelector('.tizenSettingsChoiceValue');
-    if (shown) shown.textContent = '‹ ' + label + ' ›';
+    if (!shown) return;
+    const arrow = (text: string): HTMLElement => {
+        const span = document.createElement('span');
+        span.setAttribute('aria-hidden', 'true');
+        span.textContent = text;
+        return span;
+    };
+    shown.replaceChildren(arrow('‹ '), choiceValueLabel(button.dataset.setting as ChoiceName, lang), arrow(' ›'));
 }
 
 function cycleChoice(button: HTMLElement, step: number, lang: SettingsLanguage): void {
@@ -375,6 +394,9 @@ function cycleChoice(button: HTMLElement, step: number, lang: SettingsLanguage):
     // Round: after the last value comes the first one
     writeChoice(name, values[(index + step + values.length) % values.length]!);
     showChoice(button, lang);
+    // The new value is announced: the text of the focused button changing may not be
+    const status = button.closest('dialog')?.querySelector('.' + STATUS_CLASS);
+    if (status) status.textContent = CHOICES[name].label[lang] + ' : ' + choiceValueLabel(name, lang);
 }
 
 function aboutSection(lang: SettingsLanguage): string {
@@ -394,7 +416,8 @@ const SETTINGS_STYLE_ID = 'tizenSettingsStyle';
 // of the text (it contrasts with the background in every theme), inside the option (the dialog
 // scrolls and would clip it), on a button or a checkbox row that has the focus of the remote
 const SETTINGS_STYLE = '.' + SETTINGS_ENTRY_CLASS + '{display:block;margin:0;padding:0}'
-    + 'dialog.tizenSettingsDialog{width:90%;max-width:50em;max-height:90%;margin:auto;padding:0;border:0;color:inherit;overflow-y:auto}'
+    + 'dialog.tizenSettingsDialog{width:90%;max-width:50em;max-height:90%;margin:auto;padding:0;border:0;color:inherit;overflow-y:auto;overscroll-behavior:contain}'
+    + '.' + STATUS_CLASS + '{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}'
     + '.tizenSettingsDialog::backdrop{background-color:rgba(0,0,0,.5)}'
     + '.tizenSettingsDialog .formDialogHeaderTitle{margin:1em 1.5em 0;font-size:1.17em}'
     + '.tizenSettingsDialog .dialogContentInner{padding:1em 1.5em}'
@@ -430,14 +453,16 @@ function openSettingsDialog(opener: HTMLElement): void {
     const container = document.createElement('div');
     container.className = 'dialogContainer tizenSettings';
     // Its name is its title, the first heading (h1) of the dialog, above the sections (h2)
-    container.innerHTML = `<dialog class="focuscontainer dialog formDialog opened tizenSettingsDialog" aria-labelledby="${SETTINGS_TITLE_ID}">`
+    container.innerHTML = `<dialog class="focuscontainer dialog formDialog opened tizenSettingsDialog" lang="${lang}" aria-labelledby="${SETTINGS_TITLE_ID}">`
         + `<div class="formDialogHeader"><h1 id="${SETTINGS_TITLE_ID}" class="formDialogHeaderTitle">${text.title}</h1></div>`
         + '<div class="formDialogContent"><div class="dialogContentInner">'
         + sections
         + aboutSection(lang)
         + `<button type="button" class="raised button-cancel block emby-button tizenSettingsClose">${text.close}</button>`
-        + '</div></div></dialog>';
+        + `</div></div><div class="${STATUS_CLASS}" role="status"></div></dialog>`;
     const element = container.querySelector('dialog')!;
+    // The first option gets the focus when the dialog opens
+    container.querySelector('input, button')?.setAttribute('autofocus', '');
 
     for (const input of Array.from(container.querySelectorAll<HTMLInputElement>('input[data-setting]'))) {
         const name = input.dataset.setting as ToggleName;
@@ -496,8 +521,10 @@ function onSettingsKeyDown(e: KeyboardEvent): void {
 
     const key = e.keyCode;
     if (key === KEY_UP) {
-        // The first option from the top, or from outside the dialog
+        // The first option from the top, or from outside the dialog: the title and its first
+        // section are shown again with it
         focusSettingsItem(items[Math.max(index - 1, 0)]);
+        if (index <= 1) dialog.element.scrollTop = 0;
     } else if (key === KEY_DOWN) {
         // None after Close: the focus stays there
         focusSettingsItem(items[index + 1]);

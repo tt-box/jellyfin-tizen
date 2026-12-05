@@ -122,5 +122,14 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'core', find: "DEBUG = readSetting('debug');", replace: "DEBUG = false;", why: 'the stored debug logs are on at the start' },
 
     // Display (src/display.ts)
-    { part: 'display', find: 'panelScale ??=', replace: 'panelScale =', why: 'the panel is read once from the product info' }
+    { part: 'display', find: 'panelScale ??=', replace: 'panelScale =', why: 'the panel is read once from the product info' },
+
+    // Audit fixes (background, settings)
+    { part: 'background', find: 'url.origin === base.origin && ', replace: '', why: 'a stream on another port of the same host is from another server' },
+    { part: 'background', find: '.toLowerCase() + \'/\';', replace: '.toLowerCase();', why: 'a neighbour base path (/jellyfin2) is another server' },
+    { part: 'background', find: 'new Error(\'Restart failed\', { cause: lastError })', replace: 'new Error(\'Restart failed\')', why: 'a restart given up keeps its last error as the cause' },
+    { part: 'settings', find: '        if (index <= 1)\n            dialog.element.scrollTop = 0;\n', replace: '', why: 'Up on the first option shows the title again' },
+    { part: 'settings', find: 'if (index <= 1)', replace: 'if (index <= 0)', why: 'Up to the first option shows the title again' },
+    { part: 'settings', find: '    if (status)\n        status.textContent', replace: '    if (false)\n        status.textContent', why: 'the new value of a selector is announced' },
+    { part: 'settings', find: ' aria-describedby="${descriptionId(name)}">', replace: '>', why: 'a checkbox is described by its description' },
 ];

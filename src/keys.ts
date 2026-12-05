@@ -103,7 +103,7 @@ function getKeyAction(keyCode: number): ColourKeyAction | undefined {
     return setting ? readChoice(setting) : undefined;
 }
 
-const isOsdAction = (action: ColourKeyAction): action is OsdAction => Object.prototype.hasOwnProperty.call(OsdButtons, action);
+const isOsdAction = (action: ColourKeyAction): action is OsdAction => Object.hasOwn(OsdButtons, action);
 
 // Tizen key codes that jellyfin-web does not know: re-dispatched with the KeyboardEvent.code
 // jellyfin-web falls back to (keyboardNavigation getKeyName)

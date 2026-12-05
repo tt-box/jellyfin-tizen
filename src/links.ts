@@ -7,11 +7,8 @@ function openUrl(url: string): void {
         return;
     }
 
-    let parsed: URL;
-
-    try {
-        parsed = new URL(url, location.href);
-    } catch {
+    const parsed = URL.parse(url, location.href);
+    if (!parsed) {
         console.warn('openUrl: invalid URL');
         return;
     }
@@ -45,13 +42,8 @@ function onLinkClick(e: MouseEvent): void {
     const anchor = (e.target as Element | null)?.closest?.('a[href]');
     if (!(anchor instanceof HTMLAnchorElement)) return;
 
-    let url: URL;
-    try {
-        url = new URL(anchor.href, location.href);
-    } catch {
-        return;
-    }
-    if (url.origin !== location.origin && /^https?:$/.test(url.protocol)) {
+    const url = URL.parse(anchor.href, location.href);
+    if (url && url.origin !== location.origin && /^https?:$/.test(url.protocol)) {
         e.preventDefault();
         openUrl(url.href);
     }

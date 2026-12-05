@@ -184,6 +184,56 @@ test('Up and Down move the focus through every option to Close, each scrolled in
     assert.ok(dialog(adapter));
 });
 
+test('Up on the first option shows the title of the dialog again', () => {
+    const adapter = openDialog();
+    const element = adapter.document.querySelector('dialog.tizenSettingsDialog')! as DomElement & { scrollTop: number };
+    adapter.press(KEY_DOWN);
+    element.scrollTop = 120;
+    adapter.press(KEY_UP); // to the first option
+    assert.equal(element.scrollTop, 0);
+    element.scrollTop = 120;
+    adapter.press(KEY_UP); // already on it
+    assert.equal(element.scrollTop, 0);
+    // Further down: the dialog is only scrolled to the option
+    adapter.press(KEY_DOWN);
+    adapter.press(KEY_DOWN);
+    element.scrollTop = 120;
+    adapter.press(KEY_UP);
+    assert.equal(element.scrollTop, 120);
+});
+
+test('the screen reader gets the descriptions, the language, the new values and what the entry opens', () => {
+    const adapter = openDialog();
+    const element = adapter.document.querySelector('dialog.tizenSettingsDialog')!;
+    assert.equal(element.getAttribute('lang'), 'en');
+    // Each option is described by its description
+    const described = (selector: string): void => {
+        const option = adapter.document.querySelector(selector)!;
+        const description = adapter.document.getElementById(option.getAttribute('aria-describedby')!)!;
+        assert.ok(description.classList.contains('fieldDescription'), selector);
+    };
+    described('input[data-setting="debug"]');
+    described('.tizenSettingsChoice[data-setting="restartDelay"]');
+    // A selector without description has none
+    assert.equal(adapter.document.querySelector('.tizenSettingsChoice[data-setting="keyRed"]')!.getAttribute('aria-describedby'), null);
+    // The first option gets the focus of the modal
+    assert.equal(adapter.document.querySelectorAll('[autofocus]').length, 1);
+    assert.equal(adapter.document.querySelector('[autofocus]')!.getAttribute('data-setting'), 'restartAfterBackground');
+    // The arrows are not read, the new value is announced
+    const value = adapter.document.querySelector('.tizenSettingsChoice[data-setting="restartDelay"] .tizenSettingsChoiceValue')!;
+    assert.equal(Array.from(value.querySelectorAll('[aria-hidden="true"]')).map(text).join(''), '‹  ›');
+    const status = element.querySelector('[role="status"]')!;
+    assert.equal(text(status), '');
+    focusOn(adapter, 'restartDelay');
+    adapter.press(KEY_RIGHT);
+    assert.equal(text(status), 'Delay before the restart : 2 min');
+    // The entry opens a dialog
+    assert.equal(entries(adapter)[0]!.getAttribute('role'), 'button');
+    assert.equal(entries(adapter)[0]!.getAttribute('aria-haspopup'), 'dialog');
+    // The page behind does not scroll with the dialog
+    assert.match(text(adapter.document.querySelector('style')), /dialog\.tizenSettingsDialog\{[^}]*overscroll-behavior:contain/);
+});
+
 test('Left and Right on a checkbox or on Close change nothing', () => {
     const adapter = openDialog();
     for (const name of ['restartAfterBackground', CLOSE]) {

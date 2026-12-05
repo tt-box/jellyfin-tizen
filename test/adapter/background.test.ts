@@ -166,6 +166,28 @@ test('a stream of another server is not restarted through the current one', asyn
     assert.deepEqual(logged(adapter, 'warn'), ['Cannot restart the playback']);
 });
 
+test('the current server is told by its origin and base path, not by the start of the URL', async () => {
+    const restarted = async (src: string): Promise<boolean> => {
+        const { adapter, media, requests } = playback({ src });
+        await background(adapter, media, 600_000);
+        return requests.length > 0;
+    };
+    // Same host on another port, a neighbour base path: other servers
+    assert.equal(await restarted(SERVER_STREAM.replace('http://thor/', 'http://thor:8096/')), false);
+    assert.equal(await restarted(SERVER_STREAM.replace(SERVER, SERVER + '2')), false);
+    // The base path in another case: the same server
+    assert.equal(await restarted(SERVER_STREAM.replace('/jellyfin/', '/JellyFin/')), true);
+});
+
+test('a restart given up keeps its last error as the cause', async () => {
+    const { adapter, media } = playback({ src: SERVER_STREAM, sessions: Array.from({ length: 20 }, () => []) });
+    await background(adapter, media, 600_000);
+    await adapter.advance(20_000);
+    const failure = adapter.calls.logs.find(([level, message]) => level === 'warn' && message === 'Cannot restart the playback')?.[2] as { message: string; cause?: { message: string } };
+    assert.equal(failure.message, 'Restart failed');
+    assert.equal(failure.cause?.message, 'No session for this device yet');
+});
+
 test('the restart waits for the server session to come back', async () => {
     const { adapter, media, requests } = playback({ src: SERVER_STREAM, sessions: [[], []] });
     await background(adapter, media, 600_000);

@@ -91,11 +91,8 @@ function onSocketMessage(event: MessageEvent): void {
 
 // A socket to the Jellyfin server (its path ends with /socket, under the base URL of the server)
 function isServerSocket(url: string | URL): boolean {
-    try {
-        return /\/socket$/i.test(new URL(String(url), location.href).pathname);
-    } catch {
-        return false;
-    }
+    const parsed = URL.parse(String(url), location.href);
+    return !!parsed && /\/socket$/i.test(parsed.pathname);
 }
 
 // A playback report (src/background.ts) gets the volume and mute of the TV: jellyfin-web reports

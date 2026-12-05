@@ -136,6 +136,15 @@ function getSessionState(session: JellyfinSession, itemId: string): PlaybackRepo
     };
 }
 
+// A URL of the server: same origin, under its base path (case-insensitive), not a neighbour path
+// (/jellyfin2 for /jellyfin) nor the same host on another port
+function isFromServer(url: URL, server: string): boolean {
+    const base = URL.parse(server);
+    if (!base) return false;
+    const path = base.pathname.replace(/\/+$/, '').toLowerCase() + '/';
+    return url.origin === base.origin && url.pathname.toLowerCase().startsWith(path);
+}
+
 // Plays the item again from a position, with the same media source and streams, through the
 // remote control API of the server (what "Resume" does)
 // Resolves false when given up: app hidden again, player gone or playing something else
@@ -147,7 +156,7 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
 
     // Another server (multi-server): its session is not the one of window.ApiClient
     const server = window.ApiClient?.serverAddress();
-    if (server && !media.currentSrc.toLowerCase().startsWith(server.toLowerCase())) {
+    if (server && !isFromServer(url, server)) {
         throw new Error('The stream is not from the current server');
     }
 
@@ -174,6 +183,7 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
 
     const abandoned = (): boolean => document.hidden || !media.isConnected || media.currentSrc !== src;
 
+    let lastError: unknown;
     for (let attempt = 1; attempt <= RESTART_ATTEMPTS; attempt++) {
         if (abandoned()) return false;
         try {
@@ -193,12 +203,13 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
             if (await loaded) return true;
             console.warn('The restart command was not delivered');
         } catch (error) {
+            lastError = error;
             console.warn('Cannot restart the playback yet', error);
             await sleep(RESTART_RETRY_DELAY);
         }
     }
 
-    throw new Error('Restart failed');
+    throw new Error('Restart failed', { cause: lastError });
 }
 
 let hiddenAt = 0;
