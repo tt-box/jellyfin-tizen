@@ -5,6 +5,8 @@ window.NativeShell = Shell;
 
 // Each install alone: a failing one is logged, the others still run
 const INSTALLS: [name: string, install: () => void][] = [
+    // First: the warnings and errors of the startup are in the diagnostic log
+    ['diagnostics', installDiagnostics],
     ['core', installCore],
     ['device', installAppInfo],
     ['profile', applyProfileDefaults],

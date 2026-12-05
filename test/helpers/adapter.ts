@@ -715,11 +715,16 @@ export interface FakeApiClient {
     deviceId?(): string;
     serverAddress?(): string;
     getSessions?(query: Record<string, string>): Promise<FakeSession[]>;
+    /** The token of the signed-in user, null when signed out */
+    accessToken?(): string | null;
     getUrl?(name: string, params?: Record<string, string | number>): string;
-    ajax?(request: { type: string; url: string }): Promise<unknown>;
+    ajax?(request: AjaxRequest): Promise<unknown>;
     reportPlaybackStart?(info: PlaybackReport): unknown;
     reportPlaybackProgress?(info: PlaybackReport): unknown;
 }
+
+/** A request of ApiClient.ajax: data is the body, dataType 'json' resolves the parsed answer */
+export interface AjaxRequest { type: string; url: string; data?: string; contentType?: string; dataType?: string }
 
 /** A session of the server, as getSessions gives it */
 export interface FakeSession {

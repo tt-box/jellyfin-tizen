@@ -40,9 +40,10 @@ function entries(adapter: Adapter): DomElement[] {
 
 /** The settings in localStorage (other parts write their own keys at load) */
 const stored = (adapter: Adapter): string[] => [...adapter.store.keys()].filter((key) => key === 'tizenDebug' || key.startsWith('tizen.'));
-/** The options of the dialog, in their order: checkboxes and selectors */
+/** The options of the dialog, in their order: checkboxes, selectors and the button of the diagnostic log */
+const SEND_LOG = 'tizenSettingsSendLog';
 const ORDER = ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc', 'keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp',
-    'maxVideoResolution', 'tvCaptions', 'externalLinks', 'debug'];
+    'maxVideoResolution', 'tvCaptions', 'externalLinks', 'debug', SEND_LOG];
 const CLOSE = 'raised button-cancel block emby-button tizenSettingsClose';
 const text = (element: DomElement | null): string => (element as unknown as { textContent: string }).textContent;
 /** The value a selector shows */
@@ -172,7 +173,7 @@ test('Up and Down move the focus through every option to Close, each scrolled in
     // None after Close: the focus stays there
     assert.deepEqual(path, [...ORDER.slice(1), CLOSE, CLOSE]);
     adapter.press(KEY_UP);
-    assert.equal(focusedName(adapter), 'debug');
+    assert.equal(focusedName(adapter), SEND_LOG);
     for (let i = 0; i < ORDER.length; i++) adapter.press(KEY_UP);
     assert.equal(focusedName(adapter), 'restartAfterBackground');
     // The opening, each move down (none after Close), each move up (the first option again at the top)

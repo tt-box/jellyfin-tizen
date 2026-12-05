@@ -160,7 +160,8 @@ const CHOICES: { [N in ChoiceName]: Choice<ChoiceValues[N]> } = {
 };
 
 // Dialog order, by section
-const SETTINGS_SECTIONS: readonly { title: Label; note?: Label; names: readonly SettingName[] }[] = [
+// after: markup below the options of the section (a button that is not a setting)
+const SETTINGS_SECTIONS: readonly { title: Label; note?: Label; names: readonly SettingName[]; after?: (lang: SettingsLanguage) => string }[] = [
     { title: { en: 'Playback', fr: 'Lecture' }, names: ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc'] },
     {
         title: { en: 'Remote control', fr: 'Télécommande' },
@@ -171,7 +172,7 @@ const SETTINGS_SECTIONS: readonly { title: Label; note?: Label; names: readonly 
         names: ['keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp']
     },
     { title: { en: 'Display', fr: 'Affichage' }, names: ['maxVideoResolution', 'tvCaptions'] },
-    { title: { en: 'Advanced', fr: 'Avancé' }, names: ['externalLinks', 'debug'] }
+    { title: { en: 'Advanced', fr: 'Avancé' }, names: ['externalLinks', 'debug'], after: sendLogOption }
 ];
 
 const isToggle = (name: SettingName): name is ToggleName => Object.hasOwn(TOGGLES, name);
@@ -449,6 +450,70 @@ function cycleChoice(button: HTMLElement, step: number, lang: SettingsLanguage):
     if (status) status.textContent = CHOICES[name].label[lang] + ' : ' + choiceValueLabel(name, lang);
 }
 
+// --- Diagnostic log (src/diagnostics.ts) ----------------------------------------------------------
+
+const SEND_LOG_CLASS = 'tizenSettingsSendLog';
+const SEND_LOG_RESULT_ID = 'tizenSettingsSendLogResult';
+
+const SEND_LOG_TEXT: Record<SettingsLanguage, Record<'label' | 'description' | 'sending' | DiagnosticFailure, string> & { sent: (fileName: string) => string }> = {
+    en: {
+        label: 'Send the diagnostic log to the server',
+        description: 'The last warnings and errors of the app, with the TV model and versions (no password, token nor address of a stream), for the administrator of the server: a file in its log directory (Dashboard, Logs).',
+        sending: 'Sending the diagnostic log…',
+        sent: (fileName) => `Diagnostic log sent to the server: ${fileName}`,
+        signedOut: 'Not sent: sign in to a server first.',
+        refused: 'Not sent: the server refuses the logs of the apps (AllowClientLogUpload of its configuration).',
+        failed: 'Not sent: the server cannot be reached'
+    },
+    fr: {
+        label: 'Envoyer le journal de diagnostic au serveur',
+        description: "Les derniers avertissements et erreurs de l'application, avec le modèle de TV et les versions (ni mot de passe, ni jeton, ni adresse de flux), pour l'administrateur du serveur : un fichier dans son dossier des journaux (Tableau de bord, Journaux).",
+        sending: 'Envoi du journal de diagnostic…',
+        sent: (fileName) => `Journal de diagnostic envoyé au serveur : ${fileName}`,
+        signedOut: "Non envoyé : connectez-vous d'abord à un serveur.",
+        refused: "Non envoyé : le serveur refuse les journaux des applications (AllowClientLogUpload de sa configuration).",
+        failed: 'Non envoyé : le serveur est injoignable'
+    }
+};
+
+function sendLogOption(lang: SettingsLanguage): string {
+    const text = SEND_LOG_TEXT[lang];
+    return '<div class="tizenSettingsChoiceContainer">'
+        + `<button type="button" class="${SEND_LOG_CLASS}" aria-describedby="${SEND_LOG_RESULT_ID}">${text.label}</button>`
+        + `<div class="fieldDescription" id="${SEND_LOG_RESULT_ID}">${text.description}</div>`
+        + '</div>';
+}
+
+// The result is shown under the button (in place of its description) and announced
+function showSendLogResult(dialog: SettingsDialog, message: string): void {
+    const result = dialog.container.querySelector('#' + SEND_LOG_RESULT_ID);
+    if (result) result.textContent = message;
+    const region = dialog.container.querySelector('.' + STATUS_CLASS);
+    if (region) region.textContent = message;
+}
+
+// One sending at a time: OK pressed again meanwhile does nothing
+let sendingLog = false;
+
+async function sendLogFromDialog(dialog: SettingsDialog): Promise<void> {
+    if (sendingLog) return;
+    sendingLog = true;
+    const text = SEND_LOG_TEXT[dialog.lang];
+    showSendLogResult(dialog, text.sending);
+    let message: string;
+    try {
+        message = text.sent(await sendDiagnosticLog());
+    } catch (error) {
+        const reason = error instanceof DiagnosticSendError ? error.reason : 'failed';
+        // The detail of a failure (HTTP status, network error) helps the administrator
+        message = reason === 'failed' ? `${text.failed} (${(error as Error).message}).` : text[reason];
+        console.warn('Cannot send the diagnostic log', error);
+    } finally {
+        sendingLog = false;
+    }
+    showSendLogResult(dialog, message);
+}
+
 function aboutSection(lang: SettingsLanguage): string {
     return `<h2 class="sectionTitle tizenSettingsSection">${ABOUT_TEXT[lang].title}</h2>`
         + '<div class="tizenSettingsAbout">'
@@ -473,7 +538,7 @@ const SETTINGS_STYLE = '.' + SETTINGS_ENTRY_CLASS + '{display:block;margin:0;pad
     + '.tizenSettingsDialog .dialogContentInner{padding:1em 1.5em}'
     + '.tizenSettingsDialog .emby-checkbox-label:has(:focus-visible),.tizenSettingsDialog button:focus-visible'
     + '{background-color:rgba(255,255,255,.15);outline:.15em solid currentColor;outline-offset:-.15em}'
-    + '.tizenSettingsChoice{display:flex;justify-content:space-between;width:100%;padding:.6em .5em;border:0;background:transparent;color:inherit;font:inherit;text-align:left}'
+    + '.tizenSettingsChoice,.' + SEND_LOG_CLASS + '{display:flex;justify-content:space-between;width:100%;padding:.6em .5em;border:0;background:transparent;color:inherit;font:inherit;text-align:left}'
     + '.tizenSettingsChoiceValue{margin-left:1em;white-space:nowrap}'
     + '.tizenSettingsChoiceContainer{margin-bottom:1.2em}'
     + '.tizenSettingsSection{margin:1em 0 .5em}'
@@ -498,7 +563,8 @@ function openSettingsDialog(opener: HTMLElement): void {
 
     const sections = SETTINGS_SECTIONS.map((section) => `<h2 class="sectionTitle tizenSettingsSection">${section.title[lang]}</h2>`
         + (section.note ? `<div class="fieldDescription tizenSettingsNote">${section.note[lang]}</div>` : '')
-        + section.names.map((name) => (isToggle(name) ? toggleOption(name, lang) : choiceOption(name, lang))).join('')).join('');
+        + section.names.map((name) => (isToggle(name) ? toggleOption(name, lang) : choiceOption(name, lang))).join('')
+        + (section.after?.(lang) ?? '')).join('');
 
     const container = document.createElement('div');
     container.className = 'dialogContainer tizenSettings';
@@ -525,6 +591,8 @@ function openSettingsDialog(opener: HTMLElement): void {
         button.addEventListener('click', () => cycleChoice(button, 1, lang));
     }
     container.querySelector('.tizenSettingsClose')?.addEventListener('click', closeSettingsDialog);
+    // settingsDialog is set below, before any click
+    container.querySelector('.' + SEND_LOG_CLASS)?.addEventListener('click', () => void sendLogFromDialog(settingsDialog!));
     // A close request the keys did not catch (Escape is): closed the same way
     element.addEventListener('cancel', (cancel) => {
         cancel.preventDefault();
@@ -587,6 +655,8 @@ function onSettingsKeyDown(e: KeyboardEvent): void {
             writeSetting(focused.dataset.setting as ToggleName, focused.checked);
         } else if (choice) {
             cycleChoice(choice, 1, dialog.lang);
+        } else if (focused?.classList.contains(SEND_LOG_CLASS)) {
+            void sendLogFromDialog(dialog);
         } else if (focused) {
             closeSettingsDialog();
         }
