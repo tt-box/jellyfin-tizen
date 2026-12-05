@@ -68,6 +68,7 @@ const Shell: NativeShell = {
             retouchProfile('fixHevcProfile', () => fixHevcProfile(profile));
             retouchProfile('removeWindowsMedia', () => removeWindowsMedia(profile));
             retouchProfile('removeOpusFromHls', () => removeOpusFromHls(profile));
+            retouchProfile('removeUnsupportedSurround', () => removeUnsupportedSurround(profile));
             // Read at each profile: jellyfin-web asks for one at each playback
             if (readSetting('disableHevc')) retouchProfile('removeHevc', () => removeHevc(profile));
             return profile;

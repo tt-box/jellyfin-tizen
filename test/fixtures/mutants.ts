@@ -154,5 +154,8 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'captions', find: "if (size !== undefined)", replace: "if (size)", why: 'the standard size of the TV is the default size of jellyfin-web' },
     { part: 'settings', find: 'Math.round(kb / 1024)', replace: 'Math.round(kb / 1000)', why: 'the app memory is in MB' },
     { part: 'settings', find: '(video.canPlayType(type) ? ', replace: '(true ? ', why: 'a codec the TV cannot play is shown as such' },
+    { part: 'profile', find: "transcoding.AudioCodec = removeFromList(transcoding.AudioCodec, removed) || 'aac';", replace: 'transcoding.AudioCodec = removeFromList(transcoding.AudioCodec, removed);', why: 'a transcoding left without audio codec gets AAC' },
+    { part: 'profile', find: "!types.some((type) => video.canPlayType(type).replace(/no/, ''))", replace: '!types.some((type) => video.canPlayType(type))', why: 'a canPlayType "no" is not supported' },
+    { part: 'profile', find: 'return !!directPlay.AudioCodec;\n    });\n    for', replace: 'return true;\n    });\n    for', why: 'a direct play profile left without audio codec goes' },
     { part: 'settings', find: 'key === KEY_ENTER || key === KEY_SPACE', replace: 'key === KEY_ENTER', why: 'OK of the remote in the dialog comes as Space on Tizen' },
 ];

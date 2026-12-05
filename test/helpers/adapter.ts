@@ -397,7 +397,7 @@ export interface DomDocument extends DomTarget {
 
 // --- Media elements -------------------------------------------------------------------------------
 
-const canPlayAnswers = new WeakMap<object, string>();
+const canPlayAnswers = new WeakMap<object, string | Record<string, string>>();
 const asyncEventPages = new WeakSet<object>();
 
 /**
@@ -437,8 +437,9 @@ export class FakeMedia extends HTMLElement {
         this.#time = time;
     }
 
-    canPlayType(_type: string): string {
-        return canPlayAnswers.get(this.ownerDocument as object) ?? '';
+    canPlayType(type: string): string {
+        const answer = canPlayAnswers.get(this.ownerDocument as object) ?? '';
+        return typeof answer === 'string' ? answer : answer[type] ?? '';
     }
 
     play(): Promise<void> {
@@ -744,7 +745,7 @@ export interface Page {
     hash?: string; // location.hash
     uhd?: boolean; // UHD panel (default true)
     is8K?: boolean; // 8K panel
-    canPlay?: string; // canPlayType answer (default '')
+    canPlay?: string | Record<string, string>; // canPlayType answer (default ''), or the answer of each type
     model?: string | null; // TV model (null: unknown)
     duid?: string | null; // TV DUID (null: unknown)
     productinfo?: boolean | 'throw'; // webapis.productinfo available (default true), or each call throws

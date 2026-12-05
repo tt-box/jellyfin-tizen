@@ -42,7 +42,7 @@ Press Home, check an input, come back: the playback paused when the app went to 
 ### 🎬 Playback tuned for the panel
 
 - **4K HDR direct play**: HEVC Main10 on UHD and 8K panels, a corrected HEVC level, fMP4-HLS by default: fewer server transcodes.
-- **Codecs the TV actually plays**: no WMV/VC-1/WMA (dropped by Samsung since Tizen 9) and no Opus in HLS, so the server converts them instead of failing in direct play.
+- **Codecs the TV actually plays**: no WMV/VC-1/WMA (dropped by Samsung since Tizen 9), no Opus in HLS, and no DTS or TrueHD when the TV does not decode them (Samsung 2025+ models, even with *Enable DTS / TrueHD* on), so the server converts them instead of a failed or silent direct play.
 - **PGS subtitles** rendered by the WebAssembly worker of Jellyfin Web again (its legacy fallback is left out).
 - **Panel detection** (Full HD, 4K UHD, 8K), with an optional **1080p cap** and an optional **HEVC off** switch for a slow server or network.
 - **Screen saver off during the playback only**, never on the menus.
@@ -303,7 +303,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `src/core.ts` | Debug logs (`tizenDebug`), access to the TV product info |
 | `src/device.ts` | Device id (hash of the TV DUID, migration of the older one), device name (TV model), app info, features declared to jellyfin-web |
 | `src/display.ts` | Screen and panel resolution (UHD, 8K), read once at startup with a time limit (the value of the last start, kept in `localStorage`, is used at once); screen given to jellyfin-web, at most 1080p when the Tizen settings limit the videos |
-| `src/profile.ts` | Playback profile fixes: PGS rendered by the TV, fMP4-HLS by default, HEVC Main10 on UHD panels, no Windows Media, no Opus in HLS; widest video at most 1920 and no HEVC when the Tizen settings ask for it |
+| `src/profile.ts` | Playback profile fixes: PGS rendered by the TV, fMP4-HLS by default, HEVC Main10 on UHD panels, no Windows Media, no Opus in HLS, no DTS/TrueHD the TV does not decode (`canPlayType`); widest video at most 1920 and no HEVC when the Tizen settings ask for it |
 | `src/links.ts` | External links (http/https only) opened in the TV browser, or ignored (Tizen settings) |
 | `src/shell.ts` | `window.NativeShell`: init, device profile, exit (Back on the home screen hides the app), layout, screen, features |
 | `src/keys.ts` | Remote keys: registration (the keys of the remote only), Pause, Channel +/−, digits, colour keys (action of the Tizen settings: player button, search, player controls or none), CC/MTS, Info, Search, Tools, Samsung keyboard Done/Cancel |

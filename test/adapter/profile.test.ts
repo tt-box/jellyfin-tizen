@@ -84,6 +84,44 @@ test('only the HEVC video conditions are changed', async () => {
     assert.deepEqual(profile.CodecProfiles, codecProfiles);
 });
 
+// --- DTS and TrueHD -------------------------------------------------------------------------------
+
+const surround = (): DeviceProfile => ({
+    DirectPlayProfiles: [
+        { Container: 'mkv,mp4', Type: 'Video', VideoCodec: 'h264,hevc', AudioCodec: 'aac,ac3,eac3,dts,truehd' },
+        { Container: 'mkv', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'DTS, TrueHD' },
+        { Container: 'mp4', Type: 'Video', VideoCodec: 'h264' }
+    ],
+    TranscodingProfiles: [
+        { Container: 'ts', Type: 'Video', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac,ac3,dts' },
+        { Container: 'mkv', Type: 'Video', Protocol: 'http', VideoCodec: 'h264', AudioCodec: 'truehd' }
+    ],
+    CodecProfiles: [{ Type: 'VideoAudio', Codec: 'dts', Conditions: [] }, { Type: 'VideoAudio', Codec: 'TrueHD', Conditions: [] }, { Type: 'VideoAudio', Codec: 'aac', Conditions: [] }]
+});
+
+test('DTS and TrueHD that the TV does not play are removed: no film without sound', async () => {
+    const { profile } = await profileFor(TIZEN_10, {}, surround);
+    assert.deepEqual(profile.DirectPlayProfiles, [
+        { Container: 'mkv,mp4', Type: 'Video', VideoCodec: 'h264,hevc', AudioCodec: 'aac,ac3,eac3' },
+        { Container: 'mp4', Type: 'Video', VideoCodec: 'h264' }
+    ]);
+    assert.deepEqual(profile.TranscodingProfiles!.map((transcoding) => transcoding.AudioCodec), ['aac,ac3', 'aac']);
+    assert.deepEqual(profile.CodecProfiles!.map((codecProfile) => codecProfile.Codec), ['aac']);
+});
+
+test('DTS or TrueHD that the TV plays is kept', async () => {
+    const dts = await profileFor(TIZEN_10, { canPlay: { 'audio/mp4; codecs="dtse"': 'probably' } }, surround);
+    assert.equal(dts.profile.DirectPlayProfiles![0]!.AudioCodec, 'aac,ac3,eac3,dts');
+    assert.deepEqual(dts.profile.CodecProfiles!.map((codecProfile) => codecProfile.Codec), ['dts', 'aac']);
+    const truehd = await profileFor(TIZEN_10, { canPlay: { 'audio/mp4; codecs="mlpa"': 'maybe' } }, surround);
+    assert.equal(truehd.profile.DirectPlayProfiles![0]!.AudioCodec, 'aac,ac3,eac3,truehd');
+    const both = await profileFor(TIZEN_10, { canPlay: 'probably' }, surround);
+    assert.deepEqual(both.profile.DirectPlayProfiles!.map((directPlay) => directPlay.AudioCodec), ['aac,ac3,eac3,dts,truehd', 'dts,truehd', undefined]);
+    assert.equal(both.profile.CodecProfiles!.length, 3);
+    const no = await profileFor(TIZEN_10, { canPlay: 'no' }, surround);
+    assert.equal(no.profile.DirectPlayProfiles!.length, 2);
+});
+
 test('PGS rendering and fMP4-HLS are defaults that the user settings keep', async () => {
     const { adapter } = await profileFor(TIZEN_10, { storage: {
         jellyfin_credentials: JSON.stringify({ Servers: [{ UserId: 'u1' }, { UserId: 'u2' }, {}] }),
@@ -122,11 +160,12 @@ test('a failing retouch is logged and skipped, the profile of jellyfin-web is st
     assert.deepEqual(broken.profile, { ...TIZEN_PROFILE, CodecProfiles: [null] });
     assert.deepEqual(logged(broken.adapter, 'warn'), ['Profile retouch fixHevcProfile failed, skipped']);
 
-    // Broken direct play profiles: both list retouches fail, the lists are returned as they are
+    // Broken direct play profiles: the list retouches fail, the lists are returned as they are
     const transcoding = [{ Container: 'ts', Type: 'Video', Protocol: 'hls', AudioCodec: 'aac,opus' }];
     const lists = await profileFor(TIZEN_10, {}, () => ({ DirectPlayProfiles: [null], TranscodingProfiles: structuredClone(transcoding) } as unknown as DeviceProfile));
     assert.deepEqual(lists.profile, { DirectPlayProfiles: [null], TranscodingProfiles: transcoding });
-    assert.deepEqual(logged(lists.adapter, 'warn'), ['Profile retouch removeWindowsMedia failed, skipped', 'Profile retouch removeOpusFromHls failed, skipped']);
+    assert.deepEqual(logged(lists.adapter, 'warn'), ['Profile retouch removeWindowsMedia failed, skipped', 'Profile retouch removeOpusFromHls failed, skipped',
+        'Profile retouch removeUnsupportedSurround failed, skipped']);
     assert.deepEqual(lists.adapter.calls.errors, []);
 });
 

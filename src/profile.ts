@@ -138,3 +138,39 @@ function removeOpusFromHls(profile: DeviceProfile): void {
     // A direct play HLS profile left without audio codec would accept any audio
     profile.DirectPlayProfiles = profile.DirectPlayProfiles?.filter((directPlay) => directPlay.Container !== 'hls' || !!directPlay.AudioCodec);
 }
+
+// DTS and TrueHD: Samsung TVs from 2025 no longer decode them, but jellyfin-web declares them when
+// the playback settings enable them ("Enable DTS / TrueHD"): a film would play without sound. Each
+// is kept when the TV says it plays it (canPlayType), so a TV that still decodes them keeps them.
+const SURROUND_CODECS: readonly [codecs: string[], types: string[]][] = [
+    [['dts', 'dca'], ['audio/mp4; codecs="dtsc"', 'audio/mp4; codecs="dtsh"', 'audio/mp4; codecs="dtse"']],
+    [['truehd', 'mlp'], ['audio/mp4; codecs="mlpa"']]
+];
+
+function getUnsupportedSurroundCodecs(): string[] {
+    const video = document.createElement('video');
+    return SURROUND_CODECS.filter(([, types]) => !types.some((type) => video.canPlayType(type).replace(/no/, '')))
+        .flatMap(([codecs]) => codecs);
+}
+
+function removeUnsupportedSurround(profile: DeviceProfile): void {
+    const removed = getUnsupportedSurroundCodecs();
+
+    profile.DirectPlayProfiles = (profile.DirectPlayProfiles ?? []).filter((directPlay) => {
+        if (!directPlay.AudioCodec) return true;
+        directPlay.AudioCodec = removeFromList(directPlay.AudioCodec, removed);
+        // An empty list would mean "any audio": drop the profile instead
+        return !!directPlay.AudioCodec;
+    });
+
+    for (const transcoding of profile.TranscodingProfiles ?? []) {
+        if (transcoding.AudioCodec) {
+            // An empty list would let the server choose any audio: AAC always plays
+            transcoding.AudioCodec = removeFromList(transcoding.AudioCodec, removed) || 'aac';
+        }
+    }
+
+    if (profile.CodecProfiles) {
+        profile.CodecProfiles = profile.CodecProfiles.filter((codecProfile) => !removed.includes(codecProfile?.Codec?.toLowerCase() ?? ''));
+    }
+}
