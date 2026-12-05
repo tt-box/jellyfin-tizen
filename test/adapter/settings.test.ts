@@ -444,7 +444,7 @@ test('labels in French with a French jellyfin-web or TV, in English otherwise', 
 
 test('About: app, Tizen and Chromium versions, model, panel, HDR and a short device id', async () => {
     const adapter = loadAdapter(TIZEN_10, { html: MENU, storage: { _deviceId2: '0123456789abcdef0123456789abcdef' }, firmware: 'T-PTMFDEUC-1020.4',
-        outputMode: 'DOLBY_DIGITAL_PLUS', network: { type: 3 }, pms: { usage: 204_800, limit: 1_048_576 }, canPlay: 'probably' });
+        outputMode: 'DOLBY_DIGITAL_PLUS', network: { type: 3 }, canPlay: 'probably' });
     await adapter.NativeShell.AppHost.init();
     show(adapter);
     adapter.click(entries(adapter)[0]!);
@@ -459,8 +459,7 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
         ['Firmware', 'T-PTMFDEUC-1020.4'],
         ['Audio output', 'Dolby Digital Plus'],
         ['Network', 'Ethernet'],
-        ['App memory', '200 / 1024 MB'],
-        ['Codecs', 'HEVC 10-bit L5.1 ✓ · HEVC 10-bit L5.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓']
+        ['Codecs', 'HEVC 10-bit L6.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓ · DTS ✓ · TrueHD ✓']
     ]);
     // Read only: nothing to focus
     assert.equal(adapter.document.querySelectorAll('.tizenSettingsAbout input, .tizenSettingsAbout button').length, 0);
@@ -489,7 +488,7 @@ test('About: a missing or failing API shows a dash, the dialog still opens', asy
     assert.deepEqual(about(missing).map(([, value]) => value).slice(0, 6), ['—', '—', '—', '—', '—', '—']);
     assert.match(about(missing)[6]![1]!, /^[0-9a-f]{8}…$/);
     // canPlayType answers '': no codec
-    assert.deepEqual(about(missing)[11], ['Codecs', 'HEVC 10-bit L5.1 ✗ · HEVC 10-bit L5.2 ✗ · AV1 ✗ · VP9 ✗ · E-AC-3 ✗ · FLAC ✗']);
+    assert.deepEqual(about(missing)[10], ['Codecs', 'HEVC 10-bit ✗ · AV1 ✗ · VP9 ✗ · E-AC-3 ✗ · FLAC ✗ · DTS ✗ · TrueHD ✗']);
     assert.ok(dialog(missing));
     missing.takeErrors();
 
@@ -497,7 +496,7 @@ test('About: a missing or failing API shows a dash, the dialog still opens', asy
     show(failing);
     failing.click(entries(failing)[0]!);
     assert.deepEqual(about(failing).map(([, value]) => value).slice(3, 7), ['—', '—', '—', '—']);
-    assert.deepEqual(about(failing).map(([, value]) => value).slice(7, 11), ['—', '—', '—', '—']);
+    assert.deepEqual(about(failing).map(([, value]) => value).slice(7, 10), ['—', '—', '—']);
     assert.ok(logged(failing, 'log').includes('Tizen settings: no about value'));
     assert.deepEqual(failing.calls.errors, []);
 
@@ -507,6 +506,26 @@ test('About: a missing or failing API shows a dash, the dialog still opens', asy
     show(none);
     none.click(entries(none)[0]!);
     assert.deepEqual(about(none)[5], ['HDR', '—']);
+});
+
+test('About: the codecs of a 2025 4K TV, the highest HEVC level, DTS and TrueHD converted', () => {
+    const codecs = (canPlay: Record<string, string>): string | undefined => {
+        const adapter = loadAdapter(TIZEN_10, { html: MENU, canPlay });
+        show(adapter);
+        adapter.click(entries(adapter)[0]!);
+        return about(adapter).find(([label]) => label === 'Codecs')?.[1];
+    };
+    // Measured on a QN74F (Tizen 10): HEVC up to level 6.1, no DTS or TrueHD
+    assert.equal(codecs({
+        'video/mp4; codecs="hvc1.2.4.L153.B0"': 'probably', 'video/mp4; codecs="hvc1.2.4.L156.B0"': 'probably',
+        'video/mp4; codecs="hvc1.2.4.L183.B0"': 'probably', 'video/mp4; codecs="av01.0.12M.10"': 'probably',
+        'video/webm; codecs="vp09.02.51.10"': 'probably', 'audio/mp4; codecs="ec-3"': 'probably', 'audio/mp4; codecs="flac"': 'probably'
+    }), 'HEVC 10-bit L6.1 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓ · DTS ✗ · TrueHD ✗');
+    // 'maybe' plays, 'no' does not; one DTS type is enough
+    assert.equal(codecs({
+        'video/mp4; codecs="hvc1.2.4.L186.B0"': 'no', 'video/mp4; codecs="hvc1.2.4.L153.B0"': 'maybe', 'video/mp4; codecs="hvc1.2.4.L120.B0"': 'probably',
+        'audio/mp4; codecs="flac"': 'no', 'audio/mp4; codecs="dtse"': 'maybe', 'audio/mp4; codecs="mlpa"': 'no'
+    }), 'HEVC 10-bit L5.1 ✓ · AV1 ✗ · VP9 ✗ · E-AC-3 ✗ · FLAC ✗ · DTS ✓ · TrueHD ✗');
 });
 
 test('About: the values of the TV are shown as text', () => {

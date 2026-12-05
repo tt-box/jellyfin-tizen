@@ -770,7 +770,6 @@ export interface Page {
     firmware?: string; // productinfo.getFirmware answer (default: not available)
     network?: NetworkPage | 'throw'; // webapis.network (default: not available), or each call throws
     supportedKeys?: string[] | 'throw'; // tvinputdevice.getSupportedKeys names (default: not available)
-    pms?: { usage: number; limit: number }; // webapis.pms, in KB (default: not available)
     captions?: Record<number, number> | 'throw'; // webapis.tvinfo menu values (default: not available)
 }
 
@@ -1043,7 +1042,6 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             return captions[key] ?? 0;
         }
     };
-    const pms = page.pms && { getWebAppMemoryUsage: () => page.pms!.usage, getWebAppMemoryLimit: () => page.pms!.limit };
 
     // The sockets of the page
     const sockets: FakeWebSocket[] = [];
@@ -1184,7 +1182,6 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             productinfo,
             network,
             tvinfo,
-            pms,
             avinfo: page.hdr === 'missing' ? undefined : {
                 isHdrTvSupport: (): boolean => {
                     if (page.hdr === 'throw') throw new Error('avinfo');

@@ -142,9 +142,12 @@ function removeOpusFromHls(profile: DeviceProfile): void {
 // DTS and TrueHD: Samsung TVs from 2025 no longer decode them, but jellyfin-web declares them when
 // the playback settings enable them ("Enable DTS / TrueHD"): a film would play without sound. Each
 // is kept when the TV says it plays it (canPlayType), so a TV that still decodes them keeps them.
-const SURROUND_CODECS: readonly [codecs: string[], types: string[]][] = [
-    [['dts', 'dca'], ['audio/mp4; codecs="dtsc"', 'audio/mp4; codecs="dtsh"', 'audio/mp4; codecs="dtse"']],
-    [['truehd', 'mlp'], ['audio/mp4; codecs="mlpa"']]
+// The types are also the DTS and TrueHD checks of the About section (src/settings.ts)
+const DTS_TYPES: readonly string[] = ['audio/mp4; codecs="dtsc"', 'audio/mp4; codecs="dtsh"', 'audio/mp4; codecs="dtse"'];
+const TRUEHD_TYPES: readonly string[] = ['audio/mp4; codecs="mlpa"'];
+const SURROUND_CODECS: readonly [codecs: string[], types: readonly string[]][] = [
+    [['dts', 'dca'], DTS_TYPES],
+    [['truehd', 'mlp'], TRUEHD_TYPES]
 ];
 
 function getUnsupportedSurroundCodecs(): string[] {

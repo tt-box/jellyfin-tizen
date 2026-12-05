@@ -258,19 +258,29 @@ function getHdrSupport(): boolean | undefined {
     return avinfo?.isHdrTvSupport?.();
 }
 
-// Codecs the video element plays, for the diagnostics (canPlayType)
-const CODEC_CHECKS: readonly [name: string, type: string][] = [
-    ['HEVC 10-bit L5.1', 'video/mp4; codecs="hvc1.2.4.L153.B0"'],
-    ['HEVC 10-bit L5.2', 'video/mp4; codecs="hvc1.2.4.L156.B0"'],
-    ['AV1', 'video/mp4; codecs="av01.0.12M.10"'],
-    ['VP9', 'video/webm; codecs="vp09.02.51.10"'],
-    ['E-AC-3', 'audio/mp4; codecs="ec-3"'],
-    ['FLAC', 'audio/mp4; codecs="flac"']
+// HEVC Main10 levels (level × 30), highest first: one line gives the highest the TV plays
+// instead of a check per level (6.1 on a 2025 4K TV)
+const HEVC_LEVELS: readonly number[] = [186, 183, 180, 156, 153, 150, 123, 120];
+
+// Codecs the video element plays, for the diagnostics (canPlayType). DTS and TrueHD are the checks
+// of the device profile: shown with ✗, the server converts them
+const CODEC_CHECKS: readonly [name: string, types: readonly string[]][] = [
+    ['AV1', ['video/mp4; codecs="av01.0.12M.10"']],
+    ['VP9', ['video/webm; codecs="vp09.02.51.10"']],
+    ['E-AC-3', ['audio/mp4; codecs="ec-3"']],
+    ['FLAC', ['audio/mp4; codecs="flac"']],
+    ['DTS', DTS_TYPES],
+    ['TrueHD', TRUEHD_TYPES]
 ];
 
 function getCodecSupport(): string {
     const video = document.createElement('video');
-    return CODEC_CHECKS.map(([name, type]) => name + (video.canPlayType(type) ? ' ✓' : ' ✗')).join(' · ');
+    // 'probably' or 'maybe'; some TVs answer 'no' instead of ''
+    const plays = (type: string): boolean => !!video.canPlayType(type).replace(/no/, '');
+    const hevcLevel = HEVC_LEVELS.find((level) => plays(`video/mp4; codecs="hvc1.2.4.L${level}.B0"`));
+    const hevc = hevcLevel ? `HEVC 10-bit L${(hevcLevel / 30).toFixed(1)} ✓` : 'HEVC 10-bit ✗';
+    const others = CODEC_CHECKS.map(([name, types]) => name + (types.some(plays) ? ' ✓' : ' ✗'));
+    return [hevc, ...others].join(' · ');
 }
 
 const AUDIO_OUTPUTS: Record<string, string> = {
@@ -280,14 +290,6 @@ const AUDIO_OUTPUTS: Record<string, string> = {
 function getAudioOutput(): string | undefined {
     const mode = tizen.tvaudiocontrol?.getOutputMode?.();
     return mode ? AUDIO_OUTPUTS[mode] ?? mode : undefined;
-}
-
-// Memory of the app and its limit (Tizen 10): the TV closes an app above it
-function getMemoryUsage(): string | undefined {
-    const pms = typeof webapis !== 'undefined' ? webapis?.pms : undefined;
-    if (!pms) return undefined;
-    const mb = (kb: number): number => Math.round(kb / 1024);
-    return `${mb(pms.getWebAppMemoryUsage())} / ${mb(pms.getWebAppMemoryLimit())} MB`;
 }
 
 function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
@@ -311,7 +313,6 @@ function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
         [{ en: 'Firmware', fr: 'Micrologiciel' }, aboutValue(() => getProductInfo((productinfo) => productinfo.getFirmware?.()))],
         [{ en: 'Audio output', fr: 'Sortie audio' }, aboutValue(getAudioOutput)],
         [{ en: 'Network', fr: 'Réseau' }, aboutValue(getConnectionInfo)],
-        [{ en: 'App memory', fr: "Mémoire de l'application" }, aboutValue(getMemoryUsage)],
         [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)]
     ];
 }
