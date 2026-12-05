@@ -228,6 +228,24 @@ jobs:
             echo "$DIST_P12" | base64 -d > "$RUNNER_TEMP/distributor.p12"
             tizen security-profiles add -n Jellyfin -a "$RUNNER_TEMP/author.p12" -p "$AUTHOR_PASSWORD" \
               -d "$RUNNER_TEMP/distributor.p12" -dp "$DIST_PASSWORD"
+            # The Samsung certificates expire: warned 60 days before, the build goes on
+            check_expiry() {
+              local end days
+              end=$(openssl pkcs12 -in "$1" -passin "env:$2" -nokeys -clcerts -legacy 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null \
+                || openssl pkcs12 -in "$1" -passin "env:$2" -nokeys -clcerts 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null) || true
+              end=${end#notAfter=}
+              if [ -z "$end" ]; then
+                echo "::warning::Cannot read the expiry date of the Samsung $3 certificate"
+                return
+              fi
+              days=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))
+              echo "Samsung $3 certificate valid until $end ($days days)"
+              if [ "$days" -lt 60 ]; then
+                echo "::warning::The Samsung $3 certificate expires in $days days ($end): renew it in the Certificate Manager of Tizen Studio, then update the secrets."
+              fi
+            }
+            check_expiry "$RUNNER_TEMP/author.p12" AUTHOR_PASSWORD author
+            check_expiry "$RUNNER_TEMP/distributor.p12" DIST_PASSWORD distributor
           elif [ "$REQUIRE_SAMSUNG" = "true" ]; then
             echo "::error::Samsung certificate secrets missing (TIZEN_AUTHOR_P12, TIZEN_AUTHOR_PASSWORD, TIZEN_DISTRIBUTOR_P12, TIZEN_DISTRIBUTOR_PASSWORD): a release signed otherwise cannot be installed on the TV."
             exit 1

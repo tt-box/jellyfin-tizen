@@ -47,7 +47,28 @@ function getScreenSize(): { width: number; height: number } | null {
     };
 }
 
+// The display info of the last start: the panel does not change, so AppHost.init does not wait for
+// tizen.systeminfo (up to SYSTEM_INFO_TIMEOUT); the answer still updates it
+const DISPLAY_CACHE_KEY = '_tizenDisplayInfo';
+
+function readDisplayCache(): TizenDisplayInfo | undefined {
+    try {
+        const cached = JSON.parse(readStorage(DISPLAY_CACHE_KEY) ?? 'null') as Partial<TizenDisplayInfo> | null;
+        return cached && Number.isFinite(cached.resolutionWidth) && Number.isFinite(cached.resolutionHeight) ? cached as TizenDisplayInfo : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 function getSystemInfo(): Promise<TizenDisplayInfo | undefined> {
+    const cached = systeminfoPromise ? undefined : readDisplayCache();
+    const query = getSystemInfoFromTv();
+    if (!cached) return query;
+    applyDisplayInfo(cached);
+    return Promise.resolve(systeminfo);
+}
+
+function getSystemInfoFromTv(): Promise<TizenDisplayInfo | undefined> {
     systeminfoPromise ??= new Promise((resolve) => {
         const timer = setTimeout(() => {
             console.warn('DISPLAY info timed out');
@@ -63,6 +84,7 @@ function getSystemInfo(): Promise<TizenDisplayInfo | undefined> {
             // A late answer is still applied: it only misses the startup
             tizen.systeminfo.getPropertyValue('DISPLAY', (result) => {
                 applyDisplayInfo(result);
+                writeStorage(DISPLAY_CACHE_KEY, JSON.stringify({ resolutionWidth: result.resolutionWidth, resolutionHeight: result.resolutionHeight }));
                 done();
             }, (error) => {
                 console.error('DISPLAY info failed', error);

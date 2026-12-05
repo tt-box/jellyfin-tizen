@@ -189,7 +189,8 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
         try {
             const api = window.ApiClient;
             if (!api) throw new Error('No ApiClient');
-            if (!navigator.onLine) throw new Error('Offline');
+            // Back from a standby or a Wi-Fi loss: the network may come back a little later
+            if (!await waitForNetwork()) throw new Error('Offline');
 
             const [session] = await api.getSessions({ deviceId: api.deviceId() });
             if (!session) throw new Error('No session for this device yet');

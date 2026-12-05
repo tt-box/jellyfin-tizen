@@ -33,7 +33,7 @@ It is built for **recent Samsung TVs (Tizen 10, 2026 models)** and sideloaded wi
 
 ### 📱 Your phone drives the TV, volume included
 
-The TV is a Jellyfin session: the Jellyfin phone apps, the *Remote control* of another Jellyfin client or [**Kodifin**](https://github.com/tt-box/kodifin) (our tracker-free Android remote for Kodi, Jellyfin, Emby, Plex…) navigate, play, pick tracks and send messages. Unlike Jellyfin Web alone, **the volume and mute commands change the volume of the TV itself** (`tizen.tvaudiocontrol`), and the TV volume is reported back, so the phone shows the real level. → [Control from the Jellyfin API](#control-from-the-jellyfin-api)
+The TV is a Jellyfin session: the Jellyfin phone apps, the *Remote control* of another Jellyfin client or [**Kodifin**](https://github.com/tt-box/kodifin) (our tracker-free Android remote for Kodi, Jellyfin, Emby, Plex…) navigate, play, pick tracks and send messages. Unlike Jellyfin Web alone, **the volume and mute commands change the volume of the TV itself** (`tizen.tvaudiocontrol`), and the TV volume is reported back, so the phone shows the real level, also when it changes with the TV remote. → [Control from the Jellyfin API](#control-from-the-jellyfin-api)
 
 ### ⏯️ Leave and come back without losing your place
 
@@ -49,11 +49,11 @@ Press Home, check an input, come back: the playback paused when the app went to 
 
 ### 🎮 The whole remote works
 
-Play/Pause/Stop/⏪⏩, ⏮⏭, **Channel +/−** for the next/previous item, **0–9** to jump to 0–90 %, **colour keys** (subtitles, audio, playback settings, search by default, each one configurable), **CC** and **MTS**, **Info**, and **Back on the home screen hides the app** for an instant return. → [Remote control](#remote-control)
+Play/Pause/Stop/⏪⏩, ⏮⏭, **Channel +/−** for the next/previous item, **0–9** to jump to 0–90 %, **colour keys** (subtitles, audio, playback settings, search by default, each one configurable), **CC** and **MTS**, **Info**, **Search** and **Tools** (playback settings), and **Back on the home screen hides the app** for an instant return. → [Remote control](#remote-control)
 
 ### ⚙️ A *Tizen* page in the Jellyfin settings
 
-*Settings › Tizen* opens a dialog made for the remote (in English or French): restart after the background and its delay, screen saver, HEVC, video resolution, colour keys, Back behaviour, external links, debug logs, and an *About* section with the app, Tizen and Chromium versions, the TV model, the panel and HDR support. → [Tizen settings](#tizen-settings)
+*Settings › Tizen* opens a dialog made for the remote (in English or French): restart after the background and its delay, screen saver, HEVC, video resolution, colour keys, Back behaviour, subtitles in the caption style of the TV, external links, debug logs, and an *About* section for diagnostics: app, Tizen and Chromium versions, TV model, firmware, panel, HDR, audio output, network, app memory and the codecs the TV plays. → [Tizen settings](#tizen-settings)
 
 ### 🔒 Small, safe and stable
 
@@ -93,11 +93,13 @@ A typed adapter with **300+ tests** on fake Tizen APIs (every limit tested on bo
 | Blue | search (every page) by default, configurable |
 | CC, MTS | subtitle menu, audio track menu (video player) |
 | Info | shows the player controls |
+| Search | search (every page) |
+| Tools | playback settings (video player) |
 | Back on the home screen | puts the app in the background (instant return); *Exit* in the menu quits it (see the *Tizen* settings) |
 
 The colour keys are on the "123" on-screen keypad of the SolarCell remotes. Each one can be given another action in the *Tizen* settings: subtitles, audio track, playback settings (speed, quality), previous or next chapter (clicks of the buttons of the video player, which jellyfin-web hides when there is nothing to choose: one audio track, no chapters), show the player controls (as Info), search (on every page, as Blue) or none (the key goes to Jellyfin Web as it is). The other actions only work in the video player.
 
-The colour keys are on the "123" on-screen keypad of the SolarCell remotes. Each one can be given another action in the *Tizen* settings: subtitles, audio track, playback settings (speed, quality), previous or next chapter (clicks of the buttons of the video player, which jellyfin-web hides when there is nothing to choose: one audio track, no chapters), show the player controls (as Info), search (on every page, as Blue) or none (the key goes to Jellyfin Web as it is). The other actions only work in the video player.
+Only the keys the remote of the TV has are registered (`tvinputdevice.getSupportedKeys`).
 
 ### Control from the Jellyfin API
 
@@ -116,7 +118,7 @@ The volume commands of the Jellyfin remote control apps (the *Remote control* of
 
 ### Background
 
-The playback pauses while the app is in the background and resumes when it comes back. After a minute (the delay of the *Tizen* settings), a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks; the restart is given up when the app is hidden again, the player is closed or another item is played meanwhile.
+The playback pauses while the app is in the background and resumes when it comes back. After a minute (the delay of the *Tizen* settings), a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks; the restart is given up when the app is hidden again, the player is closed or another item is played meanwhile. Back from a standby or a Wi-Fi loss, each attempt waits up to 30 s for the network (the gateway of `webapis.network`, else the `online` event of the browser) instead of failing at once.
 
 ### Tizen settings
 
@@ -131,9 +133,10 @@ The playback pauses while the app is in the background and resumes when it comes
 | Remote control | Red / Green / Yellow / Blue key | subtitles / audio track / playback settings / search | `tizen.keyRed`, `tizen.keyGreen`, `tizen.keyYellow`, `tizen.keyBlue` | `subtitles`, `audio`, `settings`, `previousChapter`, `nextChapter`, `osd`, `search` or `none` (see [Remote control](#remote-control)); CC and MTS are not configurable |
 | Remote control | Back on the home screen keeps the app in the background | on | `tizen.backHidesApp` | when Jellyfin Web quits less than 1 s after a Back, the app is only hidden (instant return); off: it quits. *Exit* in the menu always quits |
 | Display | Video resolution | panel | `tizen.maxVideoResolution` | `panel` or `1080p`. The resolution given to Jellyfin Web for the videos (`AppHost.screen()` and the `maxVideoWidth` of the profile): 1080p caps both at 1920 × 1080, so the server converts the 4K videos to 1080p. It does not change the interface, whose resolution the TV chooses (the 3840 test of `src/display.ts` only avoids scaling a UI already reported in UHD). Next playback |
+| Display | Subtitles in the caption style of the TV | off | `tizen.tvCaptions` | on: the size, text colour, background (colour and opacity) and edge of *Settings › Accessibility › Caption settings* of the TV (`webapis.tvinfo`) are written into the subtitle appearance of each Jellyfin user of the TV (`<user id>-localplayersubtitleappearance3`), at the start and at each playback; the defaults of the TV leave the ones of Jellyfin Web, the other subtitle settings (position, font) are kept |
 | Advanced | External links | open in the TV browser | `tizen.externalLinks` | `browser` or `ignore`: nothing opens (a debug log), a link still never navigates the app window |
 | Advanced | Debug logs | off | `tizenDebug` | verbose logs of the adapter in the web inspector, at once (the key that was set by hand before) |
-| About | (read only) | | | app version, Tizen and Chromium versions (user agent), TV model, panel (Full HD, 4K UHD, 8K, and its resolution once known), HDR (`webapis.avinfo`), first 8 characters of the device id; a dash when the TV cannot tell |
+| About | (read only) | | | app version, Tizen and Chromium versions (user agent), TV model, panel (Full HD, 4K UHD, 8K, and its resolution once known), HDR (`webapis.avinfo`), first 8 characters of the device id, firmware, audio output (PCM, Dolby Digital…), network (Ethernet, or Wi-Fi with its band and signal), memory of the app and its limit (`webapis.pms`), codecs the TV plays (HEVC 10-bit L5.1/L5.2, AV1, VP9, E-AC-3, FLAC in MKV); a dash when the TV cannot tell |
 
 > Verbose logs of the adapter: *Settings* › *Tizen* › *Debug logs*, or run `localStorage.setItem('tizenDebug', 'true')` in the app inspector and restart the app.
 
@@ -201,7 +204,7 @@ JELLYFIN_WEB_DIR=/path/to/jellyfin-web/dist npm run build  # from another place
 
 If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above. `npm run build` compiles the adapter itself; `npm run adapter` rebuilds only `www/tizen.js` after a change in `src/` (tests, quick checks).
 
-> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) that also builds the adapter: TypeScript 7 (`tsc`) compiles the parts of the adapter in `src/` (core, device, display, profile, links, shell, keys, screensaver, volume, background, settings, main), and `scripts/adapter.ts` joins them, in order, into one closure, `www/tizen.js`. Use `npm run typecheck` to check types without building.
+> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) that also builds the adapter: TypeScript 7 (`tsc`) compiles the parts of the adapter in `src/` (core, device, display, profile, links, shell, keys, screensaver, volume, network, captions, background, settings, main), and `scripts/adapter.ts` joins them, in order, into one closure, `www/tizen.js`. Use `npm run typecheck` to check types without building.
 
 > The adapter is compiled to ES2024 for Chromium 130: it needs a TV with Tizen 10.0+ (2026 models).
 
@@ -241,9 +244,11 @@ TIZEN_HOME=C:\tizen-studio
 TV_IP=192.168.1.50 npm run deploy                         # package www/ with the active certificate profile, install and launch
 TV_IP=192.168.1.50 npm run deploy -- ~/Downloads/Jellyfin.wgt  # install a WGT built by the CI
 TV_IP=192.168.1.50 npm run deploy -- --debug                 # launch it with the web inspector: open the printed URL in Chrome
+TV_IP=192.168.1.50 npm run deploy -- --logs                  # the same, and print the console of the app here (Ctrl+C to stop)
+TV_IP=192.168.1.50 npm run deploy -- --release               # install the latest GitHub release (--release=v12.4.3 for another one)
 ```
 
-> `TIZEN_PROFILE` selects another security profile. The Tizen CLI output (and its password prompts, if the profile has no saved password) is shown as it comes. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID.
+> `TIZEN_PROFILE` selects another security profile. The Tizen CLI output (and its password prompts, if the profile has no saved password) is shown as it comes. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID. `--logs` uses the inspector connection: close a Chrome DevTools opened on the app first. `--release` needs the [GitHub CLI](https://cli.github.com/) (logged in): it downloads `Jellyfin.wgt` of the release and checks its build provenance (`gh attestation verify`) before the install; `RELEASE_REPO` selects another repository.
 
 ### Deploy to Emulator
 
@@ -297,18 +302,20 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | --- | --- |
 | `src/core.ts` | Debug logs (`tizenDebug`), access to the TV product info |
 | `src/device.ts` | Device id (hash of the TV DUID, migration of the older one), device name (TV model), app info, features declared to jellyfin-web |
-| `src/display.ts` | Screen and panel resolution (UHD, 8K), read once at startup with a time limit; screen given to jellyfin-web, at most 1080p when the Tizen settings limit the videos |
+| `src/display.ts` | Screen and panel resolution (UHD, 8K), read once at startup with a time limit (the value of the last start, kept in `localStorage`, is used at once); screen given to jellyfin-web, at most 1080p when the Tizen settings limit the videos |
 | `src/profile.ts` | Playback profile fixes: PGS rendered by the TV, fMP4-HLS by default, HEVC Main10 on UHD panels, no Windows Media, no Opus in HLS; widest video at most 1920 and no HEVC when the Tizen settings ask for it |
 | `src/links.ts` | External links (http/https only) opened in the TV browser, or ignored (Tizen settings) |
 | `src/shell.ts` | `window.NativeShell`: init, device profile, exit (Back on the home screen hides the app), layout, screen, features |
-| `src/keys.ts` | Remote keys: registration, Pause, Channel +/−, digits, colour keys (action of the Tizen settings: player button, search, player controls or none), CC/MTS, Info, Samsung keyboard Done/Cancel |
+| `src/keys.ts` | Remote keys: registration (the keys of the remote only), Pause, Channel +/−, digits, colour keys (action of the Tizen settings: player button, search, player controls or none), CC/MTS, Info, Search, Tools, Samsung keyboard Done/Cancel |
 | `src/screensaver.ts` | TV screen saver off during the playback only (a call without an answer is retried after 10 s), unless turned off in the Tizen settings |
-| `src/volume.ts` | Volume commands of the remote control apps (`GeneralCommand` `SetVolume`, `VolumeUp`/`VolumeDown`, `Mute`/`Unmute`/`ToggleMute`) taken from the server websockets (`window.WebSocket` subclassed, sockets ending in `/socket`, a command on both sockets of the session applied once) and applied to the TV (`tizen.tvaudiocontrol`); TV volume and mute in the playback reports |
+| `src/volume.ts` | Volume commands of the remote control apps (`GeneralCommand` `SetVolume`, `VolumeUp`/`VolumeDown`, `Mute`/`Unmute`/`ToggleMute`) taken from the server websockets (`window.WebSocket` subclassed, sockets ending in `/socket`, a command on both sockets of the session applied once) and applied to the TV (`tizen.tvaudiocontrol`); TV volume and mute in the playback reports, sent again when the TV volume changes |
+| `src/network.ts` | Network of the TV (`webapis.network`): the wait of the restart for the gateway, the connection shown in *About* |
+| `src/captions.ts` | Subtitles in the caption style of the TV (`webapis.tvinfo`), when the Tizen settings ask for it |
 | `src/background.ts` | Pause and resume around the background (Home, multitasking), position restore, restart of a server stream after a long background (streams of the last playback report, else of the server session) |
 | `src/settings.ts` | Tizen settings: options in `localStorage` (checkboxes and selectors, defaults, typed read and write, kept in memory when `localStorage` cannot write), the *Tizen* entry added to the Settings page of jellyfin-web on its `viewshow`, and its dialog (sections, selectors, About, remote keys, scroll to the focused option, Back closes it, French or English) |
-| `src/main.ts` | Startup, last part: gives `window.NativeShell` to jellyfin-web first, then runs each install (logs, app info, defaults, links, settings, keys, screen saver, background, volume) on its own, a failing one logged |
+| `src/main.ts` | Startup, last part: gives `window.NativeShell` to jellyfin-web first, then runs each install (logs, app info, defaults, links, settings, keys, screen saver, background, captions, volume) on its own, a failing one logged |
 | `src/tizen-env.d.ts` | Typings of the Tizen and Samsung APIs, of the jellyfin-web objects the adapter uses |
-| `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges (`tv.audio` for the volume), start page (`www/index.html`), icon |
+| `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges (`tv.audio` for the volume, `network.public` for the network state, `system` for the app memory), start page (`www/index.html`), icon |
 | `jellyfin-web.build.json` | How Jellyfin Web must be built (`BROWSERSLIST`, `USE_SYSTEM_FONTS`), read by the CI, checked and printed by the build |
 | `scripts/errors.ts` | Expected errors of the scripts (`UserError`): printed as one line, exit code 1 |
 | `.env.example` | Local settings read by `npm run build` and `npm run deploy` from a `.env` file (Jellyfin Web dist, TV address, Tizen profile) |
@@ -327,7 +334,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | Version | `npm run version:set -- 12.4.3` | `scripts/set-version.ts` | `package.json`, `package-lock.json`, `config.xml` |
 | Stage | `npm run stage -- .buildResult` | `scripts/stage.ts` | app files + `www/` → a fresh directory to package, with a `.staged` marker (used by deploy and the CI) |
 | Package | `tizen package -t wgt` | `config.xml`, `index.html`, `icon.png` | `.buildResult/` (app files + `www/`) → `Jellyfin.wgt`, signed with the security profile |
-| Deploy | `npm run deploy [-- --debug] [app.wgt]` | `scripts/deploy.ts` | adapter + stage + package (or a given WGT) → TV in Developer Mode, launched (with the web inspector) |
+| Deploy | `npm run deploy [-- --debug\|--logs] [app.wgt\|--release[=tag]]` | `scripts/deploy.ts` | adapter + stage + package (or a given WGT, or a GitHub release with its provenance checked) → TV in Developer Mode, launched (with the web inspector, or its console printed) |
 | CI build | push, pull request | `.github/workflows/build.yml` | lint (actionlint, shellcheck) → Jellyfin Web (cached) + app + tests (coverage; mutants are local only) → WGT signed with the Samsung certificate (`signing` environment); a push of a commit Maintain already built is skipped |
 | CI release | daily, or run by hand | `.github/workflows/maintain.yml`, `.github/scripts/sync-upstream.sh`, `.github/scripts/git-push.sh` | upstream sync (review issue outside `LICENSE` and the owned files) + Jellyfin Web update → version → build on `maintain/next` → master → draft release (SHA-256, provenance) |
 | Updates | weekly | `.github/dependabot.yml`, `.github/workflows/dependabot-automerge.yml` | npm and GitHub Actions updates, green npm minor/patch PR merged automatically (TypeScript excepted) |
@@ -339,7 +346,9 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | File | Content |
 | --- | --- |
 | `test/adapter/device.test.ts` | Device id: hash of the DUID, same id after a reinstall, stored id kept, migration of the base64 id, random id without DUID or crypto; generic name without model |
-| `test/adapter/display.test.ts` | Full HD, UHD and 8K panels, UI already in UHD (3839/3840), display info error, 2 s time limit and late answer |
+| `test/adapter/display.test.ts` | Full HD, UHD and 8K panels, UI already in UHD (3839/3840), display info error, 2 s time limit and late answer, display info of the last start (used at once, updated, unreadable) |
+| `test/adapter/network.test.ts` | Restart waiting for the gateway (listener removed), a state still down, 30 s limit and next attempt, throwing API (`online` event); the connection in *About* (Ethernet, Wi-Fi 2.4/5/6 GHz and signal) |
+| `test/adapter/captions.test.ts` | Caption settings of the TV → subtitle appearance of each user (other settings kept), off by default, defaults of the TV, each size, colour, opacity and edge, applied again at each playback, unreadable credentials, no or throwing `tvinfo` |
 | `test/adapter/profile.test.ts` | Windows Media, Opus in HLS, widest video per panel, HEVC Main10 and level (152/153/156), PGS and fMP4-HLS defaults, unreadable credentials |
 | `test/adapter/links.test.ts` | Only http/https opened (file:, tizen:, data:, javascript:, relative, invalid refused), launch error, clicks on external links |
 | `test/adapter/shell.test.ts` | Supported features (any case), layout, app name and version, adapter loaded twice, failing install, `localStorage` that throws, unreadable app version |
@@ -357,7 +366,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `test/scripts/build.test.ts` | `index.html` transform (CSP, Tizen scripts, refused inputs), unused files, PGS worker fix, build in a temporary directory with the adapter (output kept on a failure), swap through `www.old/` (locked `www/`: EBUSY, EPERM, EACCES; rollback), Jellyfin Web version check, `jellyfin-web.build.json` |
 | `test/scripts/stage.test.ts` | Staged files and marker, fresh directory, unbuilt `www/`, refused targets (repository directories, non-empty directory without the marker, file), paths from `INIT_CWD` |
 | `test/scripts/adapter.test.ts` | Adapter bundle: order of the parts, one strict mode, load guard, missing or unknown part; command line (only `PARTS` read, one-line error, `www/` created); `buildAdapter` (compile and bundle, type error) |
-| `test/scripts/deploy.test.ts` | Tizen CLI and sdb failures: subcommand named in the error, exit code or error in the output |
+| `test/scripts/deploy.test.ts` | Tizen CLI and sdb failures: subcommand named in the error, exit code or error in the output; options (`--debug`, `--logs`, `--release`); console lines of the inspector |
 | `test/scripts/parts.test.ts` | The parts of `src/` are `PARTS`, `main` last; only `main` runs code at load |
 | `test/fixtures/mutants.ts`, `scripts/mutation.ts` | Mutants of `www/tizen.js` (part, code to find, replacement, why) and the runner of `npm run test:mutation`: each mutant applied to a copy, the adapter tests run on it (`TIZEN_ADAPTER`), a surviving mutant fails |
 | `test/scripts/mutation.test.ts` | Mutant application, and every mutant still found exactly once in `www/tizen.js` (update the needle after a change of `src/`) |
@@ -399,7 +408,7 @@ The Build workflow signs the WGT with the **Samsung certificate** (author + dist
 | `TIZEN_DISTRIBUTOR_P12` | `base64 -w0 distributor.p12` |
 | `TIZEN_DISTRIBUTOR_PASSWORD` | distributor certificate password |
 
-Keep using the same author certificate: a WGT signed by another author cannot update the installed app. To add a TV, recreate the distributor certificate with all the DUIDs and update `TIZEN_DISTRIBUTOR_P12`. Pull request builds never get these secrets and are signed with a temporary certificate.
+Keep using the same author certificate: a WGT signed by another author cannot update the installed app. To add a TV, recreate the distributor certificate with all the DUIDs and update `TIZEN_DISTRIBUTOR_P12`. Pull request builds never get these secrets and are signed with a temporary certificate. Each signed build reads the expiry dates of both certificates and warns (`::warning::`, the build goes on) when one expires within 60 days.
 
 > The signing job runs in the `signing` environment, which only master may use: define the four secrets in *Settings → Environments → signing* (rather than as repository secrets) so that a manual run on another branch cannot sign with them.
 

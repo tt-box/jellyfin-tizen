@@ -35,6 +35,8 @@ declare const tizen: {
         getPropertyValue(property: 'DISPLAY', onSuccess: (result: TizenDisplayInfo) => void, onError?: (error: Error) => void): void;
     };
     tvinputdevice: {
+        /** The keys of the remote of this TV */
+        getSupportedKeys?(): { name: string; code: number }[];
         registerKey(keyName: string): void;
         registerKeyBatch?(keyNames: string[], onSuccess?: () => void, onError?: (error: Error) => void): void;
     };
@@ -46,6 +48,10 @@ declare const tizen: {
         getVolume(): number;
         setMute(mute: boolean): void;
         isMute(): boolean;
+        /** Called with the new volume when the volume of the TV changes (remote, another app) */
+        setVolumeChangeListener?(listener: (volume: number) => void): void;
+        /** 'PCM', 'DOLBY', 'DTS', 'AAC' or 'DOLBY_DIGITAL_PLUS' */
+        getOutputMode?(): string;
     };
 };
 
@@ -56,9 +62,34 @@ declare const webapis: {
         getDuid?: () => string;
         getRealModel?: () => string;
         getModel?: () => string;
+        getFirmware?: () => string;
     };
     avinfo?: {
         isHdrTvSupport?: () => boolean;
+    };
+    /** Network API (privilege http://developer.samsung.com/privilege/network.public) */
+    network?: {
+        isConnectedToGateway(): boolean;
+        /** 0 disconnected, 1 Wi-Fi, 2 cellular, 3 Ethernet */
+        getActiveConnectionType(): number;
+        /** Called with a NetworkState (4 gateway connected, 5 gateway disconnected...); returns its id */
+        addNetworkStateChangeListener(listener: (state: number) => void): number;
+        removeNetworkStateChangeListener(id: number): void;
+        /** 1 to 5 */
+        getWiFiSignalStrengthLevel?(): number;
+        /** MHz */
+        getWiFiFrequency?(): number;
+    };
+    /** Memory of the web app, in KB (Tizen 10, privilege http://tizen.org/privilege/system) */
+    pms?: {
+        getWebAppMemoryUsage(): number;
+        getWebAppMemoryLimit(): number;
+    };
+    /** TV menu values: the caption (subtitle) settings of the TV */
+    tvinfo?: {
+        TvInfoMenuKey: Record<string, number>;
+        getMenuValue(key: number): number;
+        addCaptionChangeListener(key: number, listener: (key: number) => void): number;
     };
     appcommon?: {
         AppCommonScreenSaverState: { SCREEN_SAVER_OFF: number; SCREEN_SAVER_ON: number };

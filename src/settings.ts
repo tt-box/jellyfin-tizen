@@ -5,7 +5,7 @@ type SettingsLanguage = 'en' | 'fr';
 type Label = Record<SettingsLanguage, string>;
 
 // On/off options: 'true' or 'false' in localStorage
-type ToggleName = 'debug' | 'restartAfterBackground' | 'blockScreenSaver' | 'disableHevc' | 'backHidesApp';
+type ToggleName = 'debug' | 'restartAfterBackground' | 'blockScreenSaver' | 'disableHevc' | 'backHidesApp' | 'tvCaptions';
 
 // Options with a list of values (stored as they are)
 interface ChoiceValues {
@@ -73,6 +73,15 @@ const TOGGLES: Record<ToggleName, Toggle> = {
         description: {
             en: 'The server converts the HEVC videos to H.264, for files whose HEVC playback fails (more work for the server). From the next playback.',
             fr: 'Le serveur convertit les vidéos HEVC en H.264, pour les fichiers dont la lecture HEVC échoue (plus de travail pour le serveur). À partir de la prochaine lecture.'
+        }
+    },
+    tvCaptions: {
+        key: 'tizen.tvCaptions',
+        defaultValue: false,
+        label: { en: 'Subtitles with the look of the TV captions', fr: "Sous-titres avec l'apparence de ceux de la TV" },
+        description: {
+            en: 'The size, colours, background and edge of the subtitles follow the caption settings of the TV (Accessibility). Off: the subtitle settings of Jellyfin. From the next playback.',
+            fr: "La taille, les couleurs, le fond et le contour des sous-titres suivent les réglages des sous-titres de la TV (Accessibilité). Désactivé : les réglages de sous-titres de Jellyfin. À partir de la prochaine lecture."
         }
     },
     backHidesApp: {
@@ -156,12 +165,12 @@ const SETTINGS_SECTIONS: readonly { title: Label; note?: Label; names: readonly 
     {
         title: { en: 'Remote control', fr: 'Télécommande' },
         note: {
-            en: 'Colour keys: in the video player, Search on every page. CC and MTS stay subtitles and audio track.',
-            fr: 'Touches de couleur : dans le lecteur vidéo, Recherche sur toutes les pages. CC et MTS restent sous-titres et piste audio.'
+            en: 'Colour keys: in the video player, Search on every page. CC and MTS stay subtitles and audio track, Tools the playback settings, the Search key the search.',
+            fr: 'Touches de couleur : dans le lecteur vidéo, Recherche sur toutes les pages. CC et MTS restent sous-titres et piste audio, Outils les paramètres de lecture, la touche Recherche la recherche.'
         },
         names: ['keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp']
     },
-    { title: { en: 'Display', fr: 'Affichage' }, names: ['maxVideoResolution'] },
+    { title: { en: 'Display', fr: 'Affichage' }, names: ['maxVideoResolution', 'tvCaptions'] },
     { title: { en: 'Advanced', fr: 'Avancé' }, names: ['externalLinks', 'debug'] }
 ];
 
@@ -249,6 +258,38 @@ function getHdrSupport(): boolean | undefined {
     return avinfo?.isHdrTvSupport?.();
 }
 
+// Codecs the video element plays, for the diagnostics (canPlayType)
+const CODEC_CHECKS: readonly [name: string, type: string][] = [
+    ['HEVC 10-bit L5.1', 'video/mp4; codecs="hvc1.2.4.L153.B0"'],
+    ['HEVC 10-bit L5.2', 'video/mp4; codecs="hvc1.2.4.L156.B0"'],
+    ['AV1', 'video/mp4; codecs="av01.0.12M.10"'],
+    ['VP9', 'video/webm; codecs="vp09.02.51.10"'],
+    ['E-AC-3', 'audio/mp4; codecs="ec-3"'],
+    ['FLAC (MKV)', 'video/x-matroska; codecs="flac"']
+];
+
+function getCodecSupport(): string {
+    const video = document.createElement('video');
+    return CODEC_CHECKS.map(([name, type]) => name + (video.canPlayType(type) ? ' ✓' : ' ✗')).join(' · ');
+}
+
+const AUDIO_OUTPUTS: Record<string, string> = {
+    PCM: 'PCM', DOLBY: 'Dolby Digital', DOLBY_DIGITAL_PLUS: 'Dolby Digital Plus', DTS: 'DTS', AAC: 'AAC'
+};
+
+function getAudioOutput(): string | undefined {
+    const mode = tizen.tvaudiocontrol?.getOutputMode?.();
+    return mode ? AUDIO_OUTPUTS[mode] ?? mode : undefined;
+}
+
+// Memory of the app and its limit (Tizen 10): the TV closes an app above it
+function getMemoryUsage(): string | undefined {
+    const pms = typeof webapis !== 'undefined' ? webapis?.pms : undefined;
+    if (!pms) return undefined;
+    const mb = (kb: number): number => Math.round(kb / 1024);
+    return `${mb(pms.getWebAppMemoryUsage())} / ${mb(pms.getWebAppMemoryLimit())} MB`;
+}
+
 function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
     const text = ABOUT_TEXT[lang];
     const userAgent = (pattern: RegExp): string | undefined => pattern.exec(navigator.userAgent)?.[1];
@@ -265,7 +306,13 @@ function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
             const hdr = getHdrSupport();
             return hdr === undefined ? undefined : hdr ? text.yes : text.no;
         })],
-        [{ en: 'Device id', fr: "Identifiant de l'appareil" }, aboutValue(() => (AppInfo.deviceId ? AppInfo.deviceId.slice(0, 8) + '…' : undefined))]
+        [{ en: 'Device id', fr: "Identifiant de l'appareil" }, aboutValue(() => (AppInfo.deviceId ? AppInfo.deviceId.slice(0, 8) + '…' : undefined))],
+        // Diagnostics
+        [{ en: 'Firmware', fr: 'Micrologiciel' }, aboutValue(() => getProductInfo((productinfo) => productinfo.getFirmware?.()))],
+        [{ en: 'Audio output', fr: 'Sortie audio' }, aboutValue(getAudioOutput)],
+        [{ en: 'Network', fr: 'Réseau' }, aboutValue(getConnectionInfo)],
+        [{ en: 'App memory', fr: "Mémoire de l'application" }, aboutValue(getMemoryUsage)],
+        [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)]
     ];
 }
 

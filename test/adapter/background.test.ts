@@ -205,9 +205,8 @@ test('the restart waits for the network', async () => {
     assert.deepEqual(requests, []);
 
     adapter.navigator.onLine = true;
-    await adapter.advance(2_499);
-    assert.deepEqual(requests, []);
-    await adapter.advance(1);
+    (adapter.window.dispatchEvent as (event: FakeEvent) => boolean)(new FakeEvent('online'));
+    await adapter.advance(0);
     assert.deepEqual(requests, [RESTART]);
 });
 
@@ -471,8 +470,9 @@ test('a playback ended before 30 s is not warned', async () => {
 test('the wait for the new source removes its listener, whether it came or not', async () => {
     for (const deliver of [true, false]) {
         const { adapter, media } = playback({ src: SERVER_STREAM, deliver });
-        const loadstartListeners = (): number => adapter.listenerCount(adapter.document, 'loadstart');
-        assert.equal(loadstartListeners(), 0);
+        // The captions listen to every loadstart of the page (document, capture)
+        const initial = adapter.listenerCount(adapter.document, 'loadstart');
+        const loadstartListeners = (): number => adapter.listenerCount(adapter.document, 'loadstart') - initial;
         await background(adapter, media, 600_000);
         if (!deliver) {
             assert.equal(loadstartListeners(), 1, 'waiting');

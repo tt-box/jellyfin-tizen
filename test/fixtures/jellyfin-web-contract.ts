@@ -33,6 +33,11 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'PGS rendering setting, read from localStorage', files: MAIN, needle: /"true"===\w+\.\w+\.get\("subtitlerenderpgs"\)/ },
     { what: 'fMP4-HLS setting, a local (not server) user setting', files: MAIN, needle: 'this.get("preferFmp4HlsContainer",!1)' },
     { what: 'user settings in localStorage are keyed "<UserId>-<name>"', files: MAIN, needle: /return \w&&\(\w=\w\+"-"\+\w\),\w/ },
+    // Subtitle appearance of each user (src/captions.ts): a local user setting, its values
+    { what: 'subtitle appearance: a local user setting under localplayersubtitleappearance3, merged into the defaults', files: MAIN, needle: /\w=\w\|\|"localplayersubtitleappearance3",Object\.assign\(\w+,JSON\.parse\(this\.get\(\w,!1\)/ },
+    { what: 'subtitle appearance: dropShadow raised, depressed, uniform, none', files: 'htmlVideoPlayer-plugin*.js', needle: /\.dropShadow\|\|""\)\{case"raised":[^]*?case"depressed":[^]*?case"uniform":[^]*?case"none":/ },
+    { what: 'subtitle appearance: textSize smaller to extralarge', files: 'htmlVideoPlayer-plugin*.js', needle: /\.textSize\|\|""\)\{(?=[^]{0,400}case"smaller":)(?=[^]{0,400}case"small":)(?=[^]{0,400}case"large":)(?=[^]{0,400}case"extralarge":)/ },
+    { what: 'subtitle appearance: textColor and textBackground as CSS colours', files: 'htmlVideoPlayer-plugin*.js', needle: /\.textBackground\|\|"transparent"[^]{0,80}name:"background-color"[^]{0,80}\.textColor\|\|"#ffffff"/ },
     { what: 'credentials in localStorage under jellyfin_credentials', files: ANY, needle: '"jellyfin_credentials"' },
     { what: 'credentials have a Servers list', files: ANY, needle: 'credentials().Servers' },
 

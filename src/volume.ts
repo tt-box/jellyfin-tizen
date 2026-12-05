@@ -105,6 +105,21 @@ function reportTvVolume(info: unknown): void {
     info.IsMuted = volume.IsMuted;
 }
 
+// The volume of the TV changed (its remote, another app): the playing media fire volumechange, so
+// that jellyfin-web reports at once the volume reportTvVolume puts in its report. Once per burst of
+// changes (a held volume key).
+const VOLUME_REPORT_DELAY = 300;
+let volumeReportTimer = 0;
+
+function onTvVolumeChange(): void {
+    clearTimeout(volumeReportTimer);
+    volumeReportTimer = setTimeout(() => {
+        for (const media of Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'))) {
+            if (!media.paused) media.dispatchEvent(new Event('volumechange'));
+        }
+    }, VOLUME_REPORT_DELAY);
+}
+
 // window.WebSocket becomes a subclass that listens to the messages of the server sockets: tizen.js
 // runs before jellyfin-web, which opens its sockets later. instanceof, the constants (OPEN...) and
 // the prototype are the ones of WebSocket.
@@ -120,4 +135,6 @@ function installVolume(): void {
     }
 
     window.WebSocket = TizenWebSocket;
+
+    withAudioControl('setVolumeChangeListener', (audio) => audio.setVolumeChangeListener?.(onTvVolumeChange));
 }

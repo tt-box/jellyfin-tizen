@@ -5,6 +5,9 @@
  *   TV_IP=192.168.1.50 npm run deploy                     build the adapter, package www/ and install it
  *   TV_IP=192.168.1.50 npm run deploy -- path/to/app.wgt  install an existing WGT (e.g. a CI build)
  *   TV_IP=192.168.1.50 npm run deploy -- --debug [app.wgt]  launch it with the web inspector (Chrome DevTools)
+ *   TV_IP=192.168.1.50 npm run deploy -- --logs [app.wgt]   launch it in debug mode and print its console here
+ *   TV_IP=192.168.1.50 npm run deploy -- --release[=v12.4.3]  install a GitHub release (the latest by
+ *                                                          default), its provenance checked (gh CLI)
  *
  * Without a WGT, the adapter (src/) is compiled into www/tizen.js first. npm run deploy reads a .env
  * file when there is one (not committed, see .env.example):
@@ -15,10 +18,12 @@
  *   TV_IP          TV address (Developer mode "Host PC IP" must be this computer)
  *   TIZEN_PROFILE  security profile used to sign (default: the active profile of Certificate Manager)
  *   TIZEN_HOME     Tizen Studio directory, when `tizen` and `sdb` are not in the PATH
+ *   RELEASE_REPO   repository of --release (default: tt-box/jellyfin-tizen)
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildAdapter } from './adapter.ts';
 import { runMain, UserError } from './errors.ts';
@@ -28,6 +33,8 @@ import { DEFAULT_STAGE_DIR, STAGE_MARKER, stage } from './stage.ts';
 const ROOT = path.resolve(import.meta.dirname, '..');
 // The package written by tizen package (the widget name of config.xml)
 const WGT_NAME = 'Jellyfin.wgt';
+// The repository of --release: its WGT has a build provenance attestation (maintain.yml)
+const RELEASE_REPO = process.env.RELEASE_REPO || 'tt-box/jellyfin-tizen';
 
 const windows = process.platform === 'win32';
 const home = process.env.TIZEN_HOME;
@@ -58,7 +65,7 @@ async function run(command: string, args: string[], cwd = ROOT): Promise<string>
     console.info(`> ${path.basename(command)} ${args.join(' ')}`);
 
     // .bat files only run through the shell on Windows, which quotes nothing itself
-    const shell = windows && !command.endsWith('.exe') && command !== 'sdb';
+    const shell = windows && !command.endsWith('.exe') && command !== 'sdb' && command !== 'gh';
     const quote = (arg: string): string => (/[\s&|<>^"()]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg);
     const child = shell
         ? spawn([command, ...args].map(quote).join(' '), { cwd, shell: true, stdio: ['inherit', 'pipe', 'inherit'] })
@@ -80,6 +87,87 @@ async function run(command: string, args: string[], cwd = ROOT): Promise<string>
         throw new UserError(`${name} failed${status ? ` (exit code ${status})` : ''}: see its output above`);
     }
     return output;
+}
+
+/** The options of the command line */
+export interface DeployOptions {
+    debug: boolean;
+    logs: boolean;
+    /** --release: a tag, or 'latest' */
+    release?: string;
+    wgt?: string;
+}
+
+const FLAGS = new Set(['--debug', '--logs']);
+
+export function parseArgs(args: readonly string[]): DeployOptions {
+    const release = args.find((arg) => arg === '--release' || arg.startsWith('--release='));
+    const unknown = args.find((arg) => arg.startsWith('--') && !FLAGS.has(arg) && arg !== release);
+    if (unknown) throw new UserError(`Unknown option ${unknown}`);
+    const wgt = args.find((arg) => !arg.startsWith('--'));
+    if (release && wgt) throw new UserError('--release downloads the WGT: give no WGT with it');
+    const logs = args.includes('--logs');
+    return {
+        debug: logs || args.includes('--debug'),
+        logs,
+        ...(release === undefined ? {} : { release: release.slice('--release='.length) || 'latest' }),
+        ...(wgt === undefined ? {} : { wgt })
+    };
+}
+
+/** A value of the inspector protocol (Runtime.RemoteObject) as console.log shows it */
+interface RemoteObject {
+    type: string;
+    value?: unknown;
+    unserializableValue?: string;
+    description?: string;
+}
+
+function formatValue(value: RemoteObject): string {
+    if ('value' in value) return typeof value.value === 'string' ? value.value : JSON.stringify(value.value);
+    return value.unserializableValue ?? value.description ?? value.type;
+}
+
+/** A console line of an inspector message: console calls and uncaught exceptions, nothing else */
+export function formatConsoleMessage(message: { method?: string; params?: Record<string, unknown> }): string | undefined {
+    const params = message.params ?? {};
+    if (message.method === 'Runtime.consoleAPICalled') {
+        const args = (params.args ?? []) as RemoteObject[];
+        return `[${String(params.type)}] ${args.map(formatValue).join(' ')}`;
+    }
+    if (message.method === 'Runtime.exceptionThrown') {
+        const details = params.exceptionDetails as { text?: string; exception?: RemoteObject } | undefined;
+        return `[exception] ${details?.exception?.description ?? details?.text ?? ''}`;
+    }
+    return undefined;
+}
+
+/** Prints the console of the app until the inspector closes (the app quits) or Ctrl+C */
+async function printConsole(webSocketUrl: string): Promise<void> {
+    const socket = new WebSocket(webSocketUrl);
+    await new Promise<void>((resolve, reject) => {
+        socket.onopen = () => resolve();
+        socket.onerror = () => reject(new UserError(`Cannot connect to the inspector ${webSocketUrl} (a Chrome DevTools already connected?)`));
+    });
+    socket.onmessage = (event: MessageEvent) => {
+        const line = formatConsoleMessage(JSON.parse(String(event.data)) as { method?: string; params?: Record<string, unknown> });
+        if (line) console.info(line);
+    };
+    // The messages logged before are sent again on Runtime.enable
+    socket.send(JSON.stringify({ id: 1, method: 'Runtime.enable' }));
+    console.info('Console of the app (Ctrl+C to stop):');
+    await new Promise((resolve) => { socket.onclose = resolve; });
+    console.info('The inspector closed the connection: the app quit');
+}
+
+/** Downloads the WGT of a GitHub release and checks its build provenance: returns its path */
+async function downloadRelease(tag: string): Promise<string> {
+    const dir = await mkdtemp(path.join(tmpdir(), 'jellyfin-tizen-'));
+    await run('gh', ['release', 'download', ...(tag === 'latest' ? [] : [tag]), '-R', RELEASE_REPO, '-p', WGT_NAME, '-D', dir]);
+    const wgt = path.join(dir, WGT_NAME);
+    // Built and signed by the workflows of the repository, not replaced since
+    await run('gh', ['attestation', 'verify', wgt, '-R', RELEASE_REPO]);
+    return wgt;
 }
 
 /** Builds the adapter, stages the app and packages it: returns the WGT path */
@@ -111,11 +199,10 @@ async function main(): Promise<void> {
     const appId = /<tizen:application\s[^>]*\bid="([^"]+)"/.exec(await readFile(path.join(ROOT, 'config.xml'), 'utf8'))?.[1];
     if (!appId) throw new UserError('No <tizen:application id="..."> in config.xml');
 
-    const args = process.argv.slice(2);
-    const debug = args.includes('--debug');
-    const wgtArg = args.find((arg) => !arg.startsWith('--'));
+    const { debug, logs, release, wgt: wgtArg } = parseArgs(process.argv.slice(2));
     // A given WGT is relative to the directory the command was typed in (npm runs from the root)
-    const wgt = wgtArg ? path.resolve(process.env.INIT_CWD || process.cwd(), wgtArg) : await packageApp();
+    const wgt = release ? await downloadRelease(release)
+        : wgtArg ? path.resolve(process.env.INIT_CWD || process.cwd(), wgtArg) : await packageApp();
     if (!existsSync(wgt)) throw new UserError(`${wgt} not found`);
 
     const serial = ip.includes(':') ? ip : `${ip}:26101`;
@@ -136,7 +223,7 @@ async function main(): Promise<void> {
     await run(sdb, ['-s', serial, 'forward', `tcp:${port}`, `tcp:${port}`]);
 
     // The inspector needs a moment to listen
-    let pages: { devtoolsFrontendUrl?: string }[] = [];
+    let pages: { devtoolsFrontendUrl?: string; webSocketDebuggerUrl?: string }[] = [];
     for (let attempt = 0; attempt < 10 && !pages.length; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         pages = await fetch(`http://127.0.0.1:${port}/json`).then((response) => response.json() as Promise<typeof pages>).catch(() => []);
@@ -145,6 +232,14 @@ async function main(): Promise<void> {
     const frontend = pages[0]?.devtoolsFrontendUrl;
     console.info(`${appId} launched in debug mode on ${serial}`);
     console.info(frontend ? `Inspector: http://127.0.0.1:${port}${frontend}` : `Inspector: http://127.0.0.1:${port}/json`);
+
+    if (logs) {
+        const socketUrl = URL.parse(pages[0]?.webSocketDebuggerUrl ?? '');
+        if (!socketUrl) throw new UserError(`No inspector page at http://127.0.0.1:${port}/json`);
+        // Through the forwarded port, whatever host the TV gives
+        socketUrl.host = `127.0.0.1:${port}`;
+        await printConsole(socketUrl.href);
+    }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {

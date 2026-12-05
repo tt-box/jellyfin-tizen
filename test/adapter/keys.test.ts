@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { type Adapter, dispatchedCodes, loadAdapter, logged, type Page, receivedKeys, TIZEN_10 } from '../helpers/adapter.ts';
 
-// Media, channel, colour, Info, Caption, MTS, digits
+// Media, channel, colour, Info, Caption, MTS, Search, Tools, digits
 const KEYS = ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaTrackPrevious', 'MediaTrackNext', 'MediaRewind', 'MediaFastForward',
-    'ChannelUp', 'ChannelDown', 'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue', 'Info', 'Caption', 'MTS',
+    'ChannelUp', 'ChannelDown', 'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue', 'Info', 'Caption', 'MTS', 'Search', 'Tools',
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
 const DIALOG = '<div class="dialogContainer"><div class="dialog opened"></div></div>';
@@ -42,6 +42,16 @@ test('a failing batch (exception or error callback) or key does not stop the oth
     const failedKey = loadAdapter(TIZEN_10, { failingKey: 'Info' });
     assert.deepEqual(failedKey.calls.keys, KEYS.filter((key) => key !== 'Info'));
     assert.deepEqual(logged(failedKey, 'warn'), ['Cannot register key Info']);
+});
+
+test('only the keys the remote of the TV has are registered; a failing list registers them all', () => {
+    const adapter = loadAdapter(TIZEN_10, { supportedKeys: ['VolumeUp', '0', 'Search', 'Info', 'MediaPlay'] });
+    assert.deepEqual(adapter.calls.keys, ['MediaPlay', 'Info', 'Search', '0']);
+    assert.deepEqual(logged(adapter, 'warn'), []);
+
+    const failing = loadAdapter(TIZEN_10, { supportedKeys: 'throw' });
+    assert.deepEqual(failing.calls.keys, KEYS);
+    assert.deepEqual(logged(failing, 'warn'), ['getSupportedKeys failed']);
 });
 
 test('keys the TV cannot register yet at load are registered at the window load', () => {
@@ -245,6 +255,17 @@ test('CC and MTS stay the subtitles and the audio track whatever the colour keys
     adapter.press(10221);
     adapter.press(10195);
     assert.deepEqual(clicks, ['btnSubtitles', 'btnAudio']);
+});
+
+test('Search opens the search on every page, Tools the playback settings of the video player', () => {
+    const adapter = video({ html: CHAPTERS });
+    const clicks = recordClicks(adapter);
+    assert.ok(adapter.press(10135).defaultPrevented);
+    assert.deepEqual(clicks, ['btnVideoOsdSettings']);
+    adapter.location.hash = '#/home';
+    assert.ok(adapter.press(10225).defaultPrevented);
+    assert.deepEqual(dispatchedCodes(adapter), ['Find']);
+    assert.deepEqual(receivedKeys(adapter), []);
 });
 
 test('a chapter button hidden (one chapter or none) or out of the video player: the key goes on to jellyfin-web', () => {

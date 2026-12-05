@@ -15,6 +15,7 @@ const Shell: NativeShell = {
             debugLog('AppHost.init', { deviceName: AppInfo.deviceName, appVersion: AppInfo.appVersion });
             return Promise.all([getSystemInfo(), getDeviceId()]).then(([, deviceId]) => {
                 AppInfo.deviceId = deviceId;
+                debugLog(`AppHost.init done ${Date.now() - STARTED_AT} ms after the start`);
                 return AppInfo;
             });
         },

@@ -20,6 +20,9 @@ function writeStorage(key: string, value: string): void {
     }
 }
 
+// When the adapter started: the startup times of the debug logs are from it
+const STARTED_AT = Date.now();
+
 // Verbose logs of the NativeShell calls: the Tizen settings (src/settings.ts), or
 // localStorage.setItem('tizenDebug', 'true') and restart
 let DEBUG = false;

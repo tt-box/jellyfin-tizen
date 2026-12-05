@@ -765,7 +765,16 @@ export interface Page {
     tvaudiocontrol?: boolean | 'throw'; // tizen.tvaudiocontrol available (default true), or each call throws
     volume?: number; // TV volume at the start (default 20)
     muted?: boolean; // TV muted at the start
+    outputMode?: string; // tvaudiocontrol.getOutputMode answer (default: not available)
+    firmware?: string; // productinfo.getFirmware answer (default: not available)
+    network?: NetworkPage | 'throw'; // webapis.network (default: not available), or each call throws
+    supportedKeys?: string[] | 'throw'; // tvinputdevice.getSupportedKeys names (default: not available)
+    pms?: { usage: number; limit: number }; // webapis.pms, in KB (default: not available)
+    captions?: Record<number, number> | 'throw'; // webapis.tvinfo menu values (default: not available)
 }
+
+/** The network of the TV: gateway reachable, connection type (0 none, 1 Wi-Fi, 3 Ethernet), Wi-Fi */
+export interface NetworkPage { gateway?: boolean; type?: number; frequency?: number; signal?: number }
 
 export type LogLevel = 'log' | 'info' | 'debug' | 'warn' | 'error';
 
@@ -832,6 +841,12 @@ export interface Adapter {
     inRealm<T>(value: T): T;
     /** Listeners of an event type on a target (both phases) */
     listenerCount(target: DomTarget, type: string): number;
+    /** The volume set on the TV (its remote, a phone): the listener of tvaudiocontrol is called */
+    changeTvVolume(volume: number): void;
+    /** The gateway of the network comes or goes: the network state listeners are called */
+    setGateway(connected: boolean): void;
+    /** Network state listeners of webapis.network */
+    readonly networkListeners: number;
 }
 
 /** The adapters of the running test: each must end it without exceptions it did not take */
@@ -958,7 +973,8 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             is8KPanelSupported: answer('is8KPanelSupported', page.is8K ?? false),
             isUdPanelSupported: answer('isUdPanelSupported', page.uhd ?? true),
             getDuid: answer('getDuid', duid ?? undefined),
-            getRealModel: answer('getRealModel', model ?? undefined)
+            getRealModel: answer('getRealModel', model ?? undefined),
+            getFirmware: page.firmware === undefined ? undefined : answer('getFirmware', page.firmware)
         };
     })();
     const display = page.display ?? { resolutionWidth: 1920, resolutionHeight: 1080 };
@@ -990,8 +1006,43 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             calls.audio.push('setMute ' + mute);
             audio.muted = mute;
         })(),
-        isMute: audioCall('isMute', () => audio.muted)
+        isMute: audioCall('isMute', () => audio.muted),
+        setVolumeChangeListener: (listener: (volume: number) => void): void => audioCall('setVolumeChangeListener', () => {
+            volumeListener = listener;
+        })(),
+        getOutputMode: page.outputMode === undefined ? undefined : audioCall('getOutputMode', () => page.outputMode!)
     };
+    let volumeListener: ((volume: number) => void) | undefined;
+
+    // The network of the TV (webapis.network): states 4 gateway connected, 5 gateway disconnected
+    const networkState = { gateway: true, type: 3, ...(typeof page.network === 'object' ? page.network : {}) };
+    const networkListeners = new Map<number, (state: number) => void>();
+    let networkListenerId = 0;
+    const networkCall = <A extends unknown[], T>(run: (...args: A) => T) => (...args: A): T => {
+        if (page.network === 'throw') throw new Error('network');
+        return run(...args);
+    };
+    const network = page.network === undefined ? undefined : {
+        isConnectedToGateway: networkCall(() => networkState.gateway),
+        getActiveConnectionType: networkCall(() => networkState.type),
+        getWiFiFrequency: networkCall(() => networkState.frequency ?? 0),
+        getWiFiSignalStrengthLevel: networkCall(() => networkState.signal ?? 0),
+        addNetworkStateChangeListener: networkCall((listener: (state: number) => void): number => {
+            networkListeners.set(++networkListenerId, listener);
+            return networkListenerId;
+        }),
+        removeNetworkStateChangeListener: networkCall((id: number): void => void networkListeners.delete(id))
+    };
+
+    // The caption settings of the TV (webapis.tvinfo)
+    const captions = page.captions;
+    const tvinfo = captions === undefined ? undefined : {
+        getMenuValue: (key: number): number => {
+            if (captions === 'throw') throw new Error('tvinfo');
+            return captions[key] ?? 0;
+        }
+    };
+    const pms = page.pms && { getWebAppMemoryUsage: () => page.pms!.usage, getWebAppMemoryLimit: () => page.pms!.limit };
 
     // The sockets of the page
     const sockets: FakeWebSocket[] = [];
@@ -1120,12 +1171,19 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
                     }
                     calls.keys.push(...keys);
                     later(() => onSuccess?.());
-                } : undefined
+                } : undefined,
+                getSupportedKeys: page.supportedKeys === undefined ? undefined : (): { name: string; code: number }[] => {
+                    if (page.supportedKeys === 'throw') throw new Error('getSupportedKeys');
+                    return page.supportedKeys!.map((name, code) => ({ name, code }));
+                }
             },
             tvaudiocontrol
         },
         webapis: {
             productinfo,
+            network,
+            tvinfo,
+            pms,
             avinfo: page.hdr === 'missing' ? undefined : {
                 isHdrTvSupport: (): boolean => {
                     if (page.hdr === 'throw') throw new Error('avinfo');
@@ -1233,7 +1291,16 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         evaluate: (code) => vm.runInContext(code, context),
         takeErrors: () => calls.errors.splice(0),
         inRealm: <T,>(value: T): T => (value === undefined ? value : realm.JSON.parse(JSON.stringify(value)) as T),
-        listenerCount: (target, type) => registrations.get(target)?.get(type)?.length ?? 0
+        listenerCount: (target, type) => registrations.get(target)?.get(type)?.length ?? 0,
+        changeTvVolume(volume) {
+            audio.volume = volume;
+            volumeListener?.(volume);
+        },
+        setGateway(connected) {
+            networkState.gateway = connected;
+            for (const listener of [...networkListeners.values()]) listener(connected ? 4 : 5);
+        },
+        get networkListeners() { return networkListeners.size; }
     };
     adapters.add(adapter);
     return adapter;
@@ -1291,6 +1358,7 @@ export interface PlaybackOptions {
     onCommand?: (playback: Playback) => void; // what the app does on the PlayNow command instead
     report?: 'reportPlaybackStart' | 'reportPlaybackProgress';
     reportedItem?: string;
+    page?: Page; // the TV of the page
 }
 
 export interface Playback {
@@ -1304,7 +1372,7 @@ export interface Playback {
 export function playback(options: PlaybackOptions = {}): Playback {
     const requests: string[] = [];
     const queries: Record<string, string>[] = [];
-    const adapter = loadAdapter(TIZEN_10, { medias: 1, hash: '#/video' });
+    const adapter = loadAdapter(TIZEN_10, { medias: 1, hash: '#/video', ...options.page });
     const media = adapter.medias[0]!;
     const sessions = options.sessions ?? [];
     const result: Playback = { adapter, media, requests, queries };

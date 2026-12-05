@@ -92,6 +92,7 @@ test('PGS rendering and fMP4-HLS are defaults that the user settings keep', asyn
     assert.deepEqual(Object.fromEntries(adapter.store), {
         jellyfin_credentials: JSON.stringify({ Servers: [{ UserId: 'u1' }, { UserId: 'u2' }, {}] }),
         subtitlerenderpgs: 'true',
+        _tizenDisplayInfo: JSON.stringify({ resolutionWidth: 1920, resolutionHeight: 1080 }),
         'u1-preferFmp4HlsContainer': 'true',
         'u2-preferFmp4HlsContainer': 'false',
         _deviceId2: adapter.NativeShell.AppHost.deviceId()

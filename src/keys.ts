@@ -24,16 +24,33 @@ const Keys = [
     'Info',
     'Caption',
     'MTS',
+    'Search',
+    'Tools',
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'
 ];
+
+// The keys of the list this TV has (all of them when it cannot tell): no registration error for a
+// key its remote does not have
+function getRegisteredKeys(input: NonNullable<typeof tizen.tvinputdevice>): string[] {
+    try {
+        const supported = input.getSupportedKeys?.();
+        if (!supported) return Keys;
+        const names = new Set(supported.map((key) => key.name));
+        return Keys.filter((key) => names.has(key));
+    } catch (error) {
+        console.warn('getSupportedKeys failed', error);
+        return Keys;
+    }
+}
 
 // Runs once: installKeys only calls it again at 'load' when it threw here, before any key
 function registerKeys(): void {
     const input = tizen.tvinputdevice;
     if (!input) throw new Error('No tizen.tvinputdevice');
+    const keys = getRegisteredKeys(input);
 
     const registerEach = (): void => {
-        for (const key of Keys) {
+        for (const key of keys) {
             try {
                 input.registerKey(key);
             } catch (error) {
@@ -44,7 +61,7 @@ function registerKeys(): void {
 
     if (input.registerKeyBatch) {
         try {
-            input.registerKeyBatch(Keys, undefined, registerEach);
+            input.registerKeyBatch(keys, undefined, registerEach);
             return;
         } catch (error) {
             console.warn('registerKeyBatch failed', error);
@@ -67,6 +84,8 @@ const KEY_BLUE = 406;
 const KEY_INFO = 457;
 const KEY_CAPTION = 10221;
 const KEY_MTS = 10195;
+const KEY_SEARCH = 10225;
+const KEY_TOOLS = 10135;
 
 // Actions of the remote keys jellyfin-web has no use for: the colour keys have the one of the Tizen
 // settings (src/settings.ts), CC and MTS always the subtitles and the audio track
@@ -99,6 +118,10 @@ const ColourKeys: Record<number, 'keyRed' | 'keyGreen' | 'keyYellow' | 'keyBlue'
 function getKeyAction(keyCode: number): ColourKeyAction | undefined {
     if (keyCode === KEY_CAPTION) return 'subtitles';
     if (keyCode === KEY_MTS) return 'audio';
+    // The Search key of the remote: the search of jellyfin-web, on every page
+    if (keyCode === KEY_SEARCH) return 'search';
+    // Tools: the playback settings of the video player
+    if (keyCode === KEY_TOOLS) return 'settings';
     const setting = ColourKeys[keyCode];
     return setting ? readChoice(setting) : undefined;
 }

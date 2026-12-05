@@ -74,3 +74,32 @@ test('the panel is read once from the product info', async () => {
     adapter.NativeShell.AppHost.getDeviceProfile(sampleProfile);
     assert.deepEqual(adapter.calls.productinfo.filter((name) => name.endsWith('PanelSupported')), ['is8KPanelSupported', 'isUdPanelSupported']);
 });
+
+// --- The display info of the last start -----------------------------------------------------------
+
+const CACHE = '_tizenDisplayInfo';
+
+test('the display info of the last start: init does not wait for the TV, its answer updates it', async () => {
+    const adapter = loadAdapter(TIZEN_10, { display: 'never', storage: { _deviceId2: 'stored', tizenDebug: 'true', [CACHE]: JSON.stringify({ resolutionWidth: 1920, resolutionHeight: 1080 }) } });
+    await adapter.NativeShell.AppHost.init();
+    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+    assert.ok(logged(adapter, 'log').some((message) => /^AppHost.init done \d+ ms after the start$/.test(String(message))));
+
+    adapter.calls.display[0]!({ resolutionWidth: 3840, resolutionHeight: 2160 });
+    assert.equal(adapter.store.get(CACHE), JSON.stringify({ resolutionWidth: 3840, resolutionHeight: 2160 }));
+    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+    assert.equal(adapter.clock.pending, 0);
+});
+
+test('an unreadable display cache is ignored: init waits for the TV', async () => {
+    for (const cached of ['{', JSON.stringify({ resolutionWidth: '1920', resolutionHeight: 1080 }), 'null']) {
+        const adapter = loadAdapter(TIZEN_10, { display: 'never', storage: { _deviceId2: 'stored', [CACHE]: cached } });
+        let done = false;
+        const init = adapter.NativeShell.AppHost.init().then(() => { done = true; });
+        await adapter.advance(0);
+        assert.equal(done, false, cached);
+        adapter.calls.display[0]!({ resolutionWidth: 1920, resolutionHeight: 1080 });
+        await init;
+        assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+    }
+});

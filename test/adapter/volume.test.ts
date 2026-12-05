@@ -306,3 +306,31 @@ test('a report without info goes to the server as it is', () => {
     adapter.ApiClient.reportPlaybackProgress!('text' as unknown as PlaybackReport);
     assert.deepEqual(got, [undefined, 'text']);
 });
+
+// --- The volume set on the TV ---------------------------------------------------------------------
+
+test('a volume set on the TV (remote, phone) is reported 300 ms after its last change, by the playing medias', async () => {
+    const adapter = loadAdapter(TIZEN_10);
+    const [playing, paused] = [adapter.addMedia(), adapter.addMedia('audio')];
+    await playing.play();
+    const events: string[] = [];
+    playing.addEventListener('volumechange', () => events.push('playing ' + adapter.audio.volume), false);
+    paused.addEventListener('volumechange', () => events.push('paused'), false);
+    adapter.changeTvVolume(21);
+    await adapter.advance(200);
+    adapter.changeTvVolume(22);
+    await adapter.advance(299);
+    assert.deepEqual(events, []);
+    await adapter.advance(1);
+    assert.deepEqual(events, ['playing 22']);
+    await adapter.advance(1_000);
+    assert.deepEqual(events, ['playing 22']);
+});
+
+test('without the volume listener of the TV, or when it throws, nothing breaks', () => {
+    for (const tvaudiocontrol of [false, 'throw'] as const) {
+        const adapter = loadAdapter(TIZEN_10, { tvaudiocontrol });
+        adapter.changeTvVolume(30);
+        assert.deepEqual(adapter.calls.errors, [], String(tvaudiocontrol));
+    }
+});
