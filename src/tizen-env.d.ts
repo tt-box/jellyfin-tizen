@@ -202,8 +202,11 @@ interface JellyfinApiClient {
     deviceId(): string;
     serverAddress(): string;
     getSessions(query: Record<string, string>): Promise<JellyfinSession[]>;
+    /** The token of the signed-in user, null when signed out (jellyfin-apiclient) */
+    accessToken?(): string | null;
     getUrl(name: string, params?: Record<string, string | number>): string;
-    ajax(request: { type: string; url: string }): Promise<unknown>;
+    /** data: the body (a string is sent as it is); dataType 'json': resolves the parsed answer */
+    ajax(request: { type: string; url: string; data?: string; contentType?: string; dataType?: 'json' | 'text' }): Promise<unknown>;
     reportPlaybackStart(info: PlaybackReport, ...rest: unknown[]): Promise<unknown>;
     reportPlaybackProgress(info: PlaybackReport, ...rest: unknown[]): Promise<unknown>;
 }
