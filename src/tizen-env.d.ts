@@ -80,11 +80,6 @@ declare const webapis: {
         /** MHz */
         getWiFiFrequency?(): number;
     };
-    /** Memory of the web app, in KB (Tizen 10, privilege http://tizen.org/privilege/system) */
-    pms?: {
-        getWebAppMemoryUsage(): number;
-        getWebAppMemoryLimit(): number;
-    };
     /** TV menu values: the caption (subtitle) settings of the TV */
     tvinfo?: {
         TvInfoMenuKey: Record<string, number>;
