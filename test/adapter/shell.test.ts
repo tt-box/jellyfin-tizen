@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dispatchedCodes, loadAdapter, logged, plain, TIZEN_10 } from '../helpers/adapter.ts';
-import { profileFor, TIZEN_9_PROFILE } from '../helpers/profile.ts';
+import { profileFor, TIZEN_PROFILE } from '../helpers/profile.ts';
 
 test('supported features, whatever their case', () => {
     const { AppHost } = loadAdapter(TIZEN_10).NativeShell;
@@ -71,7 +71,7 @@ test('NativeShell is there even when a TV API the features need is missing', () 
 
 test('a localStorage that throws (disabled, full) does not stop the adapter', async () => {
     const { adapter, profile } = await profileFor(TIZEN_10, { storageError: true });
-    assert.deepEqual(profile, TIZEN_9_PROFILE);
+    assert.deepEqual(profile, TIZEN_PROFILE);
     assert.match(adapter.NativeShell.AppHost.deviceId(), /^[0-9a-f]{32}$/);
     assert.equal(adapter.store.size, 0);
     assert.deepEqual(logged(adapter, 'warn'), ['Cannot read tizenDebug', 'Cannot read _deviceId2', 'Cannot read subtitlerenderpgs', 'Cannot write subtitlerenderpgs',

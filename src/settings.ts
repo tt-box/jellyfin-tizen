@@ -299,7 +299,6 @@ function addSettingsEntry(page: HTMLElement): void {
     const entry = document.createElement('a');
     entry.className = 'emby-button listItem-border show-focus ' + SETTINGS_ENTRY_CLASS;
     entry.setAttribute('href', '#');
-    entry.setAttribute('style', 'display:block;margin:0;padding:0');
     entry.innerHTML = '<div class="listItem">'
         + '<span class="material-icons listItemIcon listItemIcon-transparent settings_remote" aria-hidden="true"></span>'
         + '<div class="listItemBody"><div class="listItemBodyText">Tizen</div></div>'
@@ -310,14 +309,15 @@ function addSettingsEntry(page: HTMLElement): void {
         click.stopPropagation();
         openSettingsDialog(entry);
     });
+    addSettingsStyle();
     section.append(entry);
 }
 
 // --- The dialog -----------------------------------------------------------------------------------
 
 interface SettingsDialog {
-    backdrop: HTMLElement;
     container: HTMLElement;
+    element: HTMLDialogElement;
     opener: HTMLElement;
     lang: SettingsLanguage;
 }
@@ -332,6 +332,7 @@ const KEY_ENTER = 13;
 const KEY_ESCAPE = 27;
 
 const CHOICE_CLASS = 'tizenSettingsChoice';
+const SETTINGS_TITLE_ID = 'tizenSettingsTitle';
 
 function toggleOption(name: ToggleName, lang: SettingsLanguage): string {
     const setting = TOGGLES[name];
@@ -385,19 +386,38 @@ function aboutSection(lang: SettingsLanguage): string {
         + '</div>';
 }
 
-const SETTINGS_STYLE = '<style>'
-    + '.tizenSettingsDialog .emby-checkbox-label:focus-within,.tizenSettingsDialog .tizenSettingsClose:focus,.tizenSettingsDialog .tizenSettingsChoice:focus'
-    + '{background-color:rgba(255,255,255,.15)}'
+const SETTINGS_STYLE_ID = 'tizenSettingsStyle';
+
+// One stylesheet for the entry and the dialog, added once. The dialog is a native modal <dialog>
+// (top layer, page inert, ::backdrop) with the classes of the jellyfin-web dialogs: .dialog sets
+// margin:0, the centring of the modal needs margin:auto. The focus ring is an outline in the colour
+// of the text (it contrasts with the background in every theme), inside the option (the dialog
+// scrolls and would clip it), on a button or a checkbox row that has the focus of the remote
+const SETTINGS_STYLE = '.' + SETTINGS_ENTRY_CLASS + '{display:block;margin:0;padding:0}'
+    + 'dialog.tizenSettingsDialog{width:90%;max-width:50em;max-height:90%;margin:auto;padding:0;border:0;color:inherit;overflow-y:auto}'
+    + '.tizenSettingsDialog::backdrop{background-color:rgba(0,0,0,.5)}'
+    + '.tizenSettingsDialog .formDialogHeaderTitle{margin:1em 1.5em 0;font-size:1.17em}'
+    + '.tizenSettingsDialog .dialogContentInner{padding:1em 1.5em}'
+    + '.tizenSettingsDialog .emby-checkbox-label:has(:focus-visible),.tizenSettingsDialog button:focus-visible'
+    + '{background-color:rgba(255,255,255,.15);outline:.15em solid currentColor;outline-offset:-.15em}'
     + '.tizenSettingsChoice{display:flex;justify-content:space-between;width:100%;padding:.6em .5em;border:0;background:transparent;color:inherit;font:inherit;text-align:left}'
     + '.tizenSettingsChoiceValue{margin-left:1em;white-space:nowrap}'
     + '.tizenSettingsChoiceContainer{margin-bottom:1.2em}'
     + '.tizenSettingsSection{margin:1em 0 .5em}'
     + '.tizenSettingsAboutRow{display:flex;justify-content:space-between;padding:.25em .5em}'
-    + '.tizenSettingsAboutValue{margin-left:1em;opacity:.8}'
-    + '</style>';
+    + '.tizenSettingsAboutValue{margin-left:1em;opacity:.8}';
 
-// Plain DOM with the classes of the jellyfin-web dialogs and checkboxes (their styles only): the
-// keys are handled by onSettingsKeyDown
+function addSettingsStyle(): void {
+    if (document.getElementById(SETTINGS_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = SETTINGS_STYLE_ID;
+    style.textContent = SETTINGS_STYLE;
+    document.head.append(style);
+}
+
+// A native modal <dialog> with the classes of the jellyfin-web dialogs and checkboxes (their styles
+// only), in a .dialogContainer (the selector of jellyfin-web for an open dialog): the keys are
+// handled by onSettingsKeyDown
 function openSettingsDialog(opener: HTMLElement): void {
     if (settingsDialog) return;
     const lang = settingsLanguage();
@@ -407,19 +427,17 @@ function openSettingsDialog(opener: HTMLElement): void {
         + (section.note ? `<div class="fieldDescription tizenSettingsNote">${section.note[lang]}</div>` : '')
         + section.names.map((name) => (isToggle(name) ? toggleOption(name, lang) : choiceOption(name, lang))).join('')).join('');
 
-    const backdrop = document.createElement('div');
-    backdrop.className = 'dialogBackdrop dialogBackdropOpened tizenSettingsBackdrop';
     const container = document.createElement('div');
     container.className = 'dialogContainer tizenSettings';
-    container.innerHTML = SETTINGS_STYLE
-        + '<div class="focuscontainer dialog formDialog opened tizenSettingsDialog" role="dialog" aria-modal="true"'
-        + ' style="width:90%;max-width:50em;max-height:90%;overflow-y:auto">'
-        + `<div class="formDialogHeader"><h3 class="formDialogHeaderTitle" style="margin:1em 1.5em 0">${text.title}</h3></div>`
-        + '<div class="formDialogContent"><div class="dialogContentInner" style="padding:1em 1.5em">'
+    // Its name is its title, the first heading (h1) of the dialog, above the sections (h2)
+    container.innerHTML = `<dialog class="focuscontainer dialog formDialog opened tizenSettingsDialog" aria-labelledby="${SETTINGS_TITLE_ID}">`
+        + `<div class="formDialogHeader"><h1 id="${SETTINGS_TITLE_ID}" class="formDialogHeaderTitle">${text.title}</h1></div>`
+        + '<div class="formDialogContent"><div class="dialogContentInner">'
         + sections
         + aboutSection(lang)
         + `<button type="button" class="raised button-cancel block emby-button tizenSettingsClose">${text.close}</button>`
-        + '</div></div></div>';
+        + '</div></div></dialog>';
+    const element = container.querySelector('dialog')!;
 
     for (const input of Array.from(container.querySelectorAll<HTMLInputElement>('input[data-setting]'))) {
         const name = input.dataset.setting as ToggleName;
@@ -432,9 +450,16 @@ function openSettingsDialog(opener: HTMLElement): void {
         button.addEventListener('click', () => cycleChoice(button, 1, lang));
     }
     container.querySelector('.tizenSettingsClose')?.addEventListener('click', closeSettingsDialog);
+    // A close request the keys did not catch (Escape is): closed the same way
+    element.addEventListener('cancel', (cancel) => {
+        cancel.preventDefault();
+        closeSettingsDialog();
+    });
 
-    document.body.append(backdrop, container);
-    settingsDialog = { backdrop, container, opener, lang };
+    addSettingsStyle();
+    document.body.append(container);
+    element.showModal();
+    settingsDialog = { container, element, opener, lang };
     focusSettingsItem(container.querySelector<HTMLElement>('input, button'));
 }
 
@@ -449,8 +474,9 @@ function closeSettingsDialog(): void {
     const dialog = settingsDialog;
     if (!dialog) return;
     settingsDialog = null;
+    dialog.element.close();
     dialog.container.remove();
-    dialog.backdrop.remove();
+    // Not left to the browser: the dialog element is removed with its container
     dialog.opener.focus();
 }
 

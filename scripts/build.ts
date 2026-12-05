@@ -33,7 +33,7 @@ export const CSP = "default-src * 'self' 'unsafe-inline' 'unsafe-eval' data: blo
     + "script-src 'self' 'unsafe-inline' 'unsafe-eval' file: blob: http: https:; "
     + "object-src 'none'; base-uri 'self'; form-action 'self' http: https:;";
 
-// Files of the jellyfin-web dist that the TV (Chromium 94+) never loads, relative to the dist
+// Files of the jellyfin-web dist that the TV (Chromium 130+) never loads, relative to the dist
 const UNUSED_ASSETS = [
     // Subtitle renderer for browsers without WebAssembly
     /^libraries\/subtitles-octopus-worker-legacy\./,
@@ -51,7 +51,7 @@ export function isUnusedAsset(relativePath: string): boolean {
 
 // jellyfin-web 12.4 runs the libbitsub (PGS subtitles) worker glue through babel, which adds bare
 // core-js imports that a worker cannot resolve: the worker fails and a slower renderer is used.
-// Chromium 94+ has these features natively.
+// Chromium 130+ has these features natively.
 const BARE_CORE_JS_IMPORT = /import\s*"core-js\/[^"]+";/g;
 const WORKER_GLUE = /^libbitsub\..+\.js$/;
 

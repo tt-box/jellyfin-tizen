@@ -38,6 +38,15 @@ declare const tizen: {
         registerKey(keyName: string): void;
         registerKeyBatch?(keyNames: string[], onSuccess?: () => void, onError?: (error: Error) => void): void;
     };
+    /** TV Audio Control API (privilege http://tizen.org/privilege/tv.audio): volume 0-100 and mute of the TV */
+    tvaudiocontrol?: {
+        setVolume(volume: number): void;
+        setVolumeUp(): void;
+        setVolumeDown(): void;
+        getVolume(): number;
+        setMute(mute: boolean): void;
+        isMute(): boolean;
+    };
 };
 
 declare const webapis: {
@@ -142,6 +151,8 @@ interface PlaybackReport {
     MediaSourceId?: string;
     AudioStreamIndex?: number | null;
     SubtitleStreamIndex?: number | null;
+    VolumeLevel?: number;
+    IsMuted?: boolean;
 }
 
 /** A session of the server (the fields the adapter reads) */

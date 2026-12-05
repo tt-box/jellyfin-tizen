@@ -1,16 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type DeviceProfile, loadAdapter, logged, type Page, sampleProfile, TIZEN_10, TIZEN_7, TIZEN_8, TIZEN_9 } from '../helpers/adapter.ts';
-import { profileFor, TIZEN_8_PROFILE, TIZEN_9_PROFILE } from '../helpers/profile.ts';
+import { type DeviceProfile, loadAdapter, logged, type Page, sampleProfile, TIZEN_10 } from '../helpers/adapter.ts';
+import { profileFor, TIZEN_PROFILE } from '../helpers/profile.ts';
 
-test('Tizen 9+ drops Windows Media and Opus in HLS', async () => {
-    assert.deepEqual((await profileFor(TIZEN_10)).profile, TIZEN_9_PROFILE);
-});
-
-test('Windows Media is dropped from Tizen 9.0 exactly, kept on Tizen 8 and 7', async () => {
-    assert.deepEqual((await profileFor(TIZEN_9)).profile, TIZEN_9_PROFILE);
-    assert.deepEqual((await profileFor(TIZEN_8)).profile, TIZEN_8_PROFILE);
-    assert.deepEqual((await profileFor(TIZEN_7)).profile, TIZEN_8_PROFILE);
+test('Windows Media and Opus in HLS are dropped', async () => {
+    assert.deepEqual((await profileFor(TIZEN_10)).profile, TIZEN_PROFILE);
 });
 
 test('the lists are cleaned whatever their case and spaces', async () => {
@@ -22,11 +16,10 @@ test('the lists are cleaned whatever their case and spaces', async () => {
 
 test('a builder without lists gets none', async () => {
     assert.deepEqual((await profileFor(TIZEN_10, {}, () => ({}))).profile, { DirectPlayProfiles: [] });
-    assert.deepEqual((await profileFor(TIZEN_8, {}, () => ({}))).profile, {});
 });
 
-test('Opus is removed from HLS on every TV: an HLS direct play left without audio goes, an HLS transcoding gets AAC', async () => {
-    const { profile } = await profileFor(TIZEN_8, {}, () => ({
+test('Opus is removed from HLS: an HLS direct play left without audio goes, an HLS transcoding gets AAC', async () => {
+    const { profile } = await profileFor(TIZEN_10, {}, () => ({
         DirectPlayProfiles: [{ Container: 'hls', Type: 'Video', AudioCodec: 'opus' }, { Container: 'hls', Type: 'Video' }],
         TranscodingProfiles: [
             { Container: 'ts', Type: 'Video', Protocol: 'hls', AudioCodec: 'opus' },
@@ -118,14 +111,14 @@ test('a user signed in later gets the fMP4-HLS default at the next profile', asy
 
 test('unreadable credentials do not break the profile', async () => {
     const { profile, adapter } = await profileFor(TIZEN_10, { storage: { jellyfin_credentials: '{not json' } });
-    assert.deepEqual(profile, TIZEN_9_PROFILE);
+    assert.deepEqual(profile, TIZEN_PROFILE);
     assert.deepEqual(logged(adapter, 'warn'), ['Cannot read the credentials']);
 });
 
 test('a failing retouch is logged and skipped, the profile of jellyfin-web is still returned', async () => {
     // A broken codec profile: only the HEVC fix fails, the other retouches apply
     const broken = await profileFor(TIZEN_10, {}, () => ({ ...sampleProfile(), CodecProfiles: [null] } as unknown as DeviceProfile));
-    assert.deepEqual(broken.profile, { ...TIZEN_9_PROFILE, CodecProfiles: [null] });
+    assert.deepEqual(broken.profile, { ...TIZEN_PROFILE, CodecProfiles: [null] });
     assert.deepEqual(logged(broken.adapter, 'warn'), ['Profile retouch fixHevcProfile failed, skipped']);
 
     // Broken direct play profiles: both list retouches fail, the lists are returned as they are

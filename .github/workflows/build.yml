@@ -114,7 +114,7 @@ jobs:
           persist-credentials: false
 
       # Jellyfin Web build options (jellyfin-web.build.json): browserslist for the oldest supported TV
-      # browser (Tizen 7 = Chromium 94), not old desktop browsers (less polyfills and transpiled code
+      # browser (Tizen 10 = Chromium 130), not old desktop browsers (less polyfills and transpiled code
       # to parse at startup), and the TV system fonts instead of bundled ones
       - name: Jellyfin Web cache key
         id: web-key

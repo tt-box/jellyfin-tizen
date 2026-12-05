@@ -33,9 +33,6 @@ function installCore(): void {
     DEBUG = readSetting('debug');
 }
 
-// Tizen platform version, from the user agent ("... Tizen 10.0) ...")
-const TIZEN_VERSION = parseFloat(/Tizen (\d+(?:\.\d+)?)/.exec(navigator.userAgent)?.[1] ?? '0');
-
 type ProfileBuilder = (options: ProfileOptions) => DeviceProfile;
 
 type ProductInfo = NonNullable<NonNullable<typeof webapis>['productinfo']>;

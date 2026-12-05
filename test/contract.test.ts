@@ -105,30 +105,28 @@ test('no jellyfin-web script has a bare core-js import (the PGS worker fix of sc
     }
 });
 
-// --- The adapter on Chromium 94 (Tizen 7) ---------------------------------------------------------
+// --- The adapter on Chromium 130 (Tizen 10) -----------------------------------------------------
 
 /** The code without its comments, which may name the APIs to avoid (a // after a : is a URL) */
 const withoutComments = (code: string): string => code.replace(/(^|[^:\\])\/\/.*$/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
-/** APIs newer than Chromium 94 (test/fixtures/chromium.ts) the code uses: tsc does not check the runtime APIs */
-const postChromium94 = (code: string): string[] => LATER_APIS.filter(({ pattern }) => pattern.test(withoutComments(code))).map(({ name, since }) => `${name} (Chromium ${since})`);
+/** APIs newer than Chromium 130 (test/fixtures/chromium.ts) the code uses: tsc does not check the runtime APIs */
+const laterApis = (code: string): string[] => LATER_APIS.filter(({ pattern }) => pattern.test(withoutComments(code))).map(({ name, since }) => `${name} (Chromium ${since})`);
 
-test('the adapter uses no API newer than Chromium 94 (Tizen 7)', () => {
-    assert.deepEqual(postChromium94(readFileSync(new URL('tizen.js', www), 'utf8')), []);
+test('the adapter uses no API newer than Chromium 130 (Tizen 10)', () => {
+    assert.deepEqual(laterApis(readFileSync(new URL('tizen.js', www), 'utf8')), []);
 });
 
 test('the API check finds the APIs, not their names in comments', () => {
-    assert.deepEqual(postChromium94('if (URL.canParse(url)) list.findLast(x);'), ['Array findLast (Chromium 97)', 'URL.canParse (Chromium 120)']);
-    assert.deepEqual(postChromium94('// URL.canParse is Chromium 120\n/* structuredClone */ const a = "http://x"; // [].toSorted()'), []);
-    // The ones the harness cannot remove from the Node.js objects it gives
-    assert.deepEqual(postChromium94('list.with(0, 1); document.querySelector("div:has(video)"); url.searchParams.size; buffer.transfer();'),
-        [':has() selectors (Chromium 105)', 'Array with (Chromium 110)', 'URLSearchParams size (Chromium 113)', 'ArrayBuffer transfer (Chromium 114)']);
-    assert.deepEqual(postChromium94('Error.isError(e); RegExp.escape(s); new Float16Array(1); [].values().map(f); AbortSignal.timeout(1); element.checkVisibility();').length, 6);
-    assert.deepEqual(postChromium94('s.startsWith("a"); new URLSearchParams(q); set.size; [].at(-1); Object.hasOwn(o, "a");'), []);
+    assert.deepEqual(laterApis('if (Error.isError(e)) RegExp.escape(s);'), ['Error.isError (Chromium 134)', 'RegExp.escape (Chromium 136)']);
+    assert.deepEqual(laterApis('// RegExp.escape is Chromium 136\n/* Error.isError */ const a = "http://x"; // new Float16Array(1)'), []);
+    assert.deepEqual(laterApis('Math.f16round(1); view.getFloat16(0);'), ['Float16Array (Chromium 135)']);
+    // Chromium 130 has these
+    assert.deepEqual(laterApis('URL.parse(u); URL.canParse(u); [].toSorted(); Object.groupBy(a, f); document.querySelector("a:has(b)"); new Set().union(s); Promise.try(f);'), []);
 });
 
-test('tsc compiles the adapter to ES2022 at most, which Chromium 94 runs', () => {
+test('tsc compiles the adapter to ES2024 at most, which Chromium 130 runs', () => {
     const { compilerOptions } = JSON.parse(readFileSync(new URL('tsconfig.json', root), 'utf8')) as { compilerOptions: { target: string; lib: string[] } };
     const year = (name: string): number => Number(/^es(\d{4})$/i.exec(name)?.[1] ?? Infinity);
-    assert.ok(year(compilerOptions.target) <= 2022, 'target ' + compilerOptions.target);
-    for (const lib of compilerOptions.lib.filter((name) => /^es/i.test(name))) assert.ok(year(lib) <= 2022, 'lib ' + lib);
+    assert.ok(year(compilerOptions.target) <= 2024, 'target ' + compilerOptions.target);
+    for (const lib of compilerOptions.lib.filter((name) => /^es/i.test(name))) assert.ok(year(lib) <= 2024, 'lib ' + lib);
 });

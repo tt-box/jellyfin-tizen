@@ -4,11 +4,10 @@
  *   phases, stopPropagation and stopImmediatePropagation, once), focus and visibility;
  * - fakes for what linkedom has not or what Tizen adds: tizen, webapis, media elements,
  *   localStorage, timers and the clock (deterministic: they only move with the test);
- * - the globals of the TV browser only: a Tizen 7 TV (Chromium 94) has no URL.canParse,
- *   structuredClone or Array.prototype.findLast, so neither has the adapter here
- *   (test/fixtures/chromium.ts). What the harness gives the adapter comes from its realm (arrays,
- *   buffers, NodeLists: see Adapter.inRealm), or hides the newer APIs too (URLSearchParams size,
- *   :has() selectors).
+ * - the globals of the TV browser only: a Tizen 10 TV (Chromium 130) has no Error.isError,
+ *   Float16Array or RegExp.escape, so neither has the adapter here (test/fixtures/chromium.ts).
+ *   What the harness gives the adapter comes from its realm (arrays, buffers, NodeLists: see
+ *   Adapter.inRealm).
  * npm test builds www/tizen.js first (npm run adapter).
  */
 import { createHash } from 'node:crypto';
@@ -17,15 +16,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach } from 'node:test';
 import vm from 'node:vm';
 import { Element, EventTarget, HTMLAnchorElement, HTMLButtonElement, HTMLElement, HTMLInputElement, HTMLTextAreaElement, Node, parseHTML } from 'linkedom';
-import { LATER_APIS, sinceChromium } from '../fixtures/chromium.ts';
+import { LATER_APIS } from '../fixtures/chromium.ts';
 
 // --- TV browsers ----------------------------------------------------------------------------------
 
+/** The supported TV (config.xml required_version 10.0) */
 export const TIZEN_10 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 10.0) AppleWebKit/537.36 (KHTML, like Gecko) 130.0.6723.58/10.0 TV Safari/537.36';
-export const TIZEN_9 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 9.0) AppleWebKit/537.36 (KHTML, like Gecko) 120.0.6099.5/9.0 TV Safari/537.36';
-export const TIZEN_8 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) AppleWebKit/537.36 (KHTML, like Gecko) 108.0.5359.1/8.0 TV Safari/537.36';
-/** The oldest supported TV (config.xml required_version 7.0) */
-export const TIZEN_7 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36';
 
 /** The built adapter; TIZEN_ADAPTER=<file> runs the tests on another build of it */
 export const ADAPTER = process.env.TIZEN_ADAPTER ? pathToFileURL(process.env.TIZEN_ADAPTER) : new URL('../../www/tizen.js', import.meta.url);
@@ -260,6 +256,20 @@ const scrolls = new WeakMap<object, DomElement[]>();
 htmlElement.scrollIntoView = function (this: DomElement): void {
     scrolls.get(this.ownerDocument)?.push(this);
 };
+// <dialog>: linkedom has no HTMLDialogElement. showModal() as in Chromium (open attribute, throws
+// when already open or not in the document; the top layer and the inert page are not emulated),
+// close() fires close
+htmlElement.showModal = function (this: DomElement & { isConnected: boolean }): void {
+    if (this.localName !== 'dialog') throw new TypeError('showModal is not a function');
+    if (this.hasAttribute('open') || !this.isConnected) throw new Error('InvalidStateError: showModal');
+    this.setAttribute('open', '');
+};
+htmlElement.close = function (this: DomElement): void {
+    if (this.localName !== 'dialog') throw new TypeError('close is not a function');
+    if (!this.hasAttribute('open')) return;
+    this.removeAttribute('open');
+    this.dispatchEvent(new FakeEvent('close'));
+};
 htmlElement.blur = function (this: DomElement): void {
     if (focused.get(this.ownerDocument) !== this) return;
     focused.delete(this.ownerDocument);
@@ -279,12 +289,6 @@ const tvPages = new WeakMap<object, TvPage>();
 // that has the ownerDocument
 const tvPageOf = (node: { ownerDocument?: object | null }): TvPage | undefined => tvPages.get(node.ownerDocument ?? node);
 
-function checkSelectors(page: TvPage | undefined, selectors: unknown): void {
-    if (page && page.chromium < sinceChromium(':has() selectors') && /:has\(/i.test(String(selectors))) {
-        throw new SyntaxError(`'${String(selectors)}' is not a valid selector (:has() is Chromium ${sinceChromium(':has() selectors')}+)`);
-    }
-}
-
 /** The prototype of the chain of an object that defines a member */
 function ownerOf(object: object, name: string): Record<string, unknown> {
     for (let proto: object | null = object; proto; proto = Object.getPrototypeOf(proto)) {
@@ -303,7 +307,6 @@ type Method = (this: { ownerDocument?: object | null }, ...args: unknown[]) => u
         const original = owner[name] as Method;
         owner[name] = function (this: { ownerDocument?: object | null }, selectors: unknown, ...rest: unknown[]): unknown {
             const page = tvPageOf(this);
-            checkSelectors(page, selectors);
             const value = original.call(this, selectors, ...rest);
             return page ? result(page, value) : value;
         };
@@ -364,9 +367,13 @@ export interface DomElement extends DomTarget {
     readonly dataset: Record<string, string | undefined>;
     innerHTML: string;
     insertAdjacentHTML(position: 'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend', html: string): void;
+    readonly parentNode: DomElement | DomDocument | null;
     getAttribute(name: string): string | null;
     setAttribute(name: string, value: string): void;
+    hasAttribute(name: string): boolean;
+    removeAttribute(name: string): void;
     querySelector(selector: string): DomElement | null;
+    querySelectorAll(selector: string): Iterable<DomElement> & { length: number };
     closest(selector: string): DomElement | null;
     append(...nodes: DomElement[]): void;
     remove(): void;
@@ -378,11 +385,13 @@ export interface DomElement extends DomTarget {
 
 export interface DomDocument extends DomTarget {
     readonly body: DomElement;
+    readonly head: DomElement;
     readonly activeElement: DomElement | null;
     readonly hidden: boolean;
     readonly visibilityState: 'visible' | 'hidden';
     querySelector(selector: string): DomElement | null;
     querySelectorAll(selector: string): Iterable<DomElement> & { length: number };
+    getElementById(id: string): DomElement | null;
     createElement(name: string): DomElement;
 }
 
@@ -508,6 +517,94 @@ for (const name of UNFAKED_MEDIA) {
     Object.defineProperty(FakeMedia.prototype, name, { get: unfaked, set: unfaked, configurable: true });
 }
 
+// --- WebSocket ------------------------------------------------------------------------------------
+
+/** A message of the server on a socket */
+export class FakeMessageEvent extends FakeEvent {
+    readonly data: unknown;
+
+    constructor(data: unknown) {
+        super('message');
+        this.data = data;
+    }
+}
+
+const CONNECTING = 0;
+const OPEN = 1;
+const CLOSING = 2;
+const CLOSED = 3;
+
+/**
+ * A WebSocket of the browsers, without network: the test opens it, and gives it the messages of
+ * the server (receive). onmessage is a listener added when first set, as the browsers do.
+ */
+export class FakeWebSocket extends EventTarget {
+    static readonly CONNECTING = CONNECTING;
+    static readonly OPEN = OPEN;
+    static readonly CLOSING = CLOSING;
+    static readonly CLOSED = CLOSED;
+    declare readonly CONNECTING: number;
+    declare readonly OPEN: number;
+    declare readonly CLOSING: number;
+    declare readonly CLOSED: number;
+
+    readonly url: string;
+    readonly protocols: string[];
+    readyState = CONNECTING;
+    /** Data given to send() */
+    sent: string[] = [];
+    #onmessage: ((event: FakeMessageEvent) => void) | null = null;
+    #handler = false;
+
+    constructor(url: string | URL, protocols?: string | string[]) {
+        super();
+        const parsed = new URL(String(url));
+        if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') throw new SyntaxError("The URL's scheme must be either 'ws' or 'wss'");
+        this.url = parsed.href;
+        this.protocols = protocols === undefined ? [] : typeof protocols === 'string' ? [protocols] : [...protocols];
+    }
+
+    override addEventListener(type: string, listener: (event: FakeMessageEvent) => void, options?: boolean | { capture?: boolean; once?: boolean }): void {
+        (super.addEventListener as (type: string, listener: unknown, options?: unknown) => void).call(this, type, listener, options);
+    }
+
+    get onmessage(): ((event: FakeMessageEvent) => void) | null {
+        return this.#onmessage;
+    }
+
+    set onmessage(handler: ((event: FakeMessageEvent) => void) | null) {
+        this.#onmessage = handler;
+        if (this.#handler) return;
+        this.#handler = true;
+        this.addEventListener('message', (event) => this.#onmessage?.call(this, event));
+    }
+
+    send(data: string): void {
+        if (this.readyState === CONNECTING) throw new Error("InvalidStateError: Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.");
+        this.sent.push(String(data));
+    }
+
+    close(): void {
+        this.readyState = CLOSED;
+    }
+
+    /** The server accepted the socket */
+    open(): void {
+        this.readyState = OPEN;
+        this.dispatchEvent(new FakeEvent('open') as unknown as Event);
+    }
+
+    /** A message of the server: returns the event */
+    receive(data: unknown): FakeMessageEvent {
+        const event = new FakeMessageEvent(typeof data === 'string' || typeof data !== 'object' ? data : JSON.stringify(data));
+        this.dispatchEvent(event as unknown as Event);
+        return event;
+    }
+}
+for (const [name, value] of Object.entries({ CONNECTING, OPEN, CLOSING, CLOSED })) {
+    Object.defineProperty(FakeWebSocket.prototype, name, { value, enumerable: true });
+}
+
 // --- Timers and clock -----------------------------------------------------------------------------
 
 /** Start of the clock: a fixed date, the same at every run */
@@ -630,7 +727,7 @@ export interface FakeSession {
     PlayState?: { MediaSourceId?: string | null; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null } | null;
 }
 
-export interface PlaybackReport { ItemId?: string; MediaSourceId?: string; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null }
+export interface PlaybackReport { ItemId?: string; MediaSourceId?: string; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null; VolumeLevel?: number; IsMuted?: boolean; IsPaused?: boolean }
 
 // --- The page and the TV --------------------------------------------------------------------------
 
@@ -665,6 +762,9 @@ export interface Page {
     hide?: boolean; // application hide() available (default true)
     launch?: Outcome; // launchAppControl
     asyncEvents?: boolean; // media events are queued as tasks (the browsers), not dispatched within the call
+    tvaudiocontrol?: boolean | 'throw'; // tizen.tvaudiocontrol available (default true), or each call throws
+    volume?: number; // TV volume at the start (default 20)
+    muted?: boolean; // TV muted at the start
 }
 
 export type LogLevel = 'log' | 'info' | 'debug' | 'warn' | 'error';
@@ -685,7 +785,11 @@ export interface Calls {
     errors: unknown[]; // exceptions of event listeners and timers: see takeErrors
     productinfo: string[]; // webapis.productinfo methods called
     scrolled: DomElement[]; // elements the adapter scrolled into view
+    audio: string[]; // calls of tizen.tvaudiocontrol that change the volume: 'setVolume 40', 'setVolumeUp', 'setMute true'...
 }
+
+/** Volume and mute of the TV, as tizen.tvaudiocontrol changes them */
+export interface TvAudio { volume: number; muted: boolean }
 
 export interface Adapter {
     readonly NativeShell: NativeShellApi;
@@ -699,6 +803,12 @@ export interface Adapter {
     readonly store: Map<string, string>;
     readonly clock: FakeClock;
     readonly medias: FakeMedia[];
+    /** Volume and mute of the TV */
+    readonly audio: TvAudio;
+    /** The sockets the page opened (window.WebSocket of the adapter) */
+    readonly sockets: FakeWebSocket[];
+    /** A socket opened by jellyfin-web (new WebSocket in the page), accepted by the server */
+    openSocket(url: string): FakeWebSocket;
     addMedia(kind?: 'video' | 'audio'): FakeMedia;
     /** A key of the remote, on the focused element: returns the event to check what the adapter did */
     press(keyCode: number, init?: FakeKeyboardEventInit & { trusted?: boolean }): FakeKeyboardEvent;
@@ -767,7 +877,7 @@ const NODE_LIST = `(() => {
 /** Loads the adapter in a new page of a TV */
 export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     const chromium = chromiumVersion(userAgent);
-    const calls: Calls = { appControls: [], exit: 0, hide: 0, keys: [], batches: 0, screenSaver: [], screenSaverAttempts: 0, display: [], logs: [], keydowns: [], errors: [], productinfo: [], scrolled: [] };
+    const calls: Calls = { appControls: [], exit: 0, hide: 0, keys: [], batches: 0, screenSaver: [], screenSaverAttempts: 0, display: [], logs: [], keydowns: [], errors: [], productinfo: [], scrolled: [], audio: [] };
     const store = new Map<string, string>(Object.entries(page.storage ?? {}));
     const clock = new FakeClock(calls.errors);
     // Tizen answers its asynchronous calls later, never within the call
@@ -853,6 +963,46 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     })();
     const display = page.display ?? { resolutionWidth: 1920, resolutionHeight: 1080 };
 
+    // The TV audio: volume 0-100 (another value is an error, as on the TV), up and down unmute
+    const audio: TvAudio = { volume: page.volume ?? 20, muted: page.muted ?? false };
+    const audioCall = <T,>(call: string, run: () => T) => (): T => {
+        if (page.tvaudiocontrol === 'throw') throw new Error('tvaudiocontrol ' + call);
+        return run();
+    };
+    const tvaudiocontrol = page.tvaudiocontrol === false ? undefined : {
+        setVolume: (volume: number): void => audioCall('setVolume', () => {
+            if (!Number.isInteger(volume) || volume < 0 || volume > 100) throw new Error('InvalidValuesError: volume ' + volume);
+            calls.audio.push('setVolume ' + volume);
+            audio.volume = volume;
+        })(),
+        setVolumeUp: audioCall('setVolumeUp', () => {
+            calls.audio.push('setVolumeUp');
+            audio.volume = Math.min(100, audio.volume + 1);
+            audio.muted = false;
+        }),
+        setVolumeDown: audioCall('setVolumeDown', () => {
+            calls.audio.push('setVolumeDown');
+            audio.volume = Math.max(0, audio.volume - 1);
+            audio.muted = false;
+        }),
+        getVolume: audioCall('getVolume', () => audio.volume),
+        setMute: (mute: boolean): void => audioCall('setMute', () => {
+            calls.audio.push('setMute ' + mute);
+            audio.muted = mute;
+        })(),
+        isMute: audioCall('isMute', () => audio.muted)
+    };
+
+    // The sockets of the page
+    const sockets: FakeWebSocket[] = [];
+    const TvWebSocket = class WebSocket extends FakeWebSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+            super(url, protocols);
+            sockets.push(this);
+            errorSinks.set(this, calls.errors);
+        }
+    };
+
     // What the adapter gets from the browser is made in its realm (created below)
     let realm: Realm;
     const encoder = new TextEncoder();
@@ -875,34 +1025,9 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             return realm.Promise.resolve(buffer);
         }
     };
-    // Classes of this page: removeLaterApis hides their newer members (URL.canParse, size), and the
-    // searchParams of a URL, made by Node.js, hides its size too before Chromium 113
+    // Classes of this page: removeLaterApis hides their newer members
     const TvURLSearchParams = class URLSearchParams extends globalThis.URLSearchParams {};
-    const hideSize = chromium < sinceChromium('URLSearchParams size');
-    const searchParams = new WeakMap<object, globalThis.URLSearchParams>();
     const TvURL = class URL extends globalThis.URL {};
-    const nodeSearchParams = Object.getOwnPropertyDescriptor(globalThis.URL.prototype, 'searchParams')!.get!;
-    if (hideSize) {
-        Object.defineProperty(TvURL.prototype, 'searchParams', {
-            configurable: true,
-            get(this: globalThis.URL): globalThis.URLSearchParams {
-                const params = nodeSearchParams.call(this) as globalThis.URLSearchParams;
-                let tv = searchParams.get(params);
-                if (!tv) {
-                    tv = new Proxy(params, {
-                        get: (target, name) => {
-                            if (name === 'size') return undefined;
-                            const value: unknown = Reflect.get(target, name, target);
-                            return typeof value === 'function' ? value.bind(target) : value;
-                        },
-                        has: (target, name) => name !== 'size' && name in target
-                    });
-                    searchParams.set(params, tv);
-                }
-                return tv;
-            }
-        });
-    }
 
     const globals: Record<string, unknown> = {
         console: { log: record('log'), info: record('info'), debug: record('debug'), warn: record('warn'), error: record('error') },
@@ -943,6 +1068,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         HTMLMediaElement: FakeMedia,
         HTMLVideoElement: FakeVideo,
         HTMLAudioElement: FakeAudio,
+        WebSocket: TvWebSocket,
         tizen: {
             ApplicationControl: class ApplicationControl {
                 readonly operation: string;
@@ -995,7 +1121,8 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
                     calls.keys.push(...keys);
                     later(() => onSuccess?.());
                 } : undefined
-            }
+            },
+            tvaudiocontrol
         },
         webapis: {
             productinfo,
@@ -1077,6 +1204,13 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         store,
         clock,
         medias,
+        audio,
+        sockets,
+        openSocket(url) {
+            const socket = vm.runInContext('(url) => new WebSocket(url)', context)(url) as FakeWebSocket;
+            socket.open();
+            return socket;
+        },
         addMedia,
         press(keyCode, init = {}) {
             const event = new FakeKeyboardEvent('keydown', { code: '', key: '', bubbles: true, cancelable: true, ...init, keyCode });

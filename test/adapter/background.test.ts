@@ -238,7 +238,8 @@ test('the playback reports are hooked once per API client, and passed through', 
     assert.equal(adapter.ApiClient.reportPlaybackStart, hooked); // not hooked twice
     assert.equal(adapter.ApiClient.reportPlaybackStart!({ ItemId: 'a' }), 'sent');
     adapter.ApiClient.reportPlaybackStart!({});
-    assert.deepEqual(reports, [{ ItemId: 'a' }, {}]);
+    // With the volume of the TV (src/volume.ts)
+    assert.deepEqual(reports, [{ ItemId: 'a', VolumeLevel: 20, IsMuted: false }, { VolumeLevel: 20, IsMuted: false }]);
 
     // An API client without the reports (or not created yet) is left as it is
     const bare = {};

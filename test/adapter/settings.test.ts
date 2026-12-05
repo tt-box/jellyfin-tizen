@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Adapter, background, type DeviceProfile, type DomElement, FakeEvent, flush, loadAdapter, logged, type Page, plain, playback, POSITION, RESTART, receivedKeys, sampleProfile, SERVER_STREAM, TIZEN_10, TIZEN_7, TIZEN_8 } from '../helpers/adapter.ts';
-import { profileFor, TIZEN_9_PROFILE } from '../helpers/profile.ts';
+import { type Adapter, background, type DeviceProfile, type DomElement, FakeEvent, flush, loadAdapter, logged, type Page, plain, playback, POSITION, RESTART, receivedKeys, sampleProfile, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
+import { profileFor, TIZEN_PROFILE } from '../helpers/profile.ts';
 
 // The Settings page of jellyfin-web 12.4 (React, user/settings) as it renders on a TV
 const entry = (name: string, icon: string, text: string): string =>
@@ -122,8 +122,16 @@ test('no entry on the other pages, nor on a Settings page without its list (logg
 
 test('the entry opens the dialog in sections, focused on the first option, with the defaults', () => {
     const adapter = openDialog();
-    assert.ok(adapter.document.querySelector('body > .dialogBackdrop.dialogBackdropOpened'));
-    assert.ok(adapter.document.querySelector('body > .dialogContainer > .dialog.opened.focuscontainer'));
+    // A native modal <dialog>, named by its title, in the container jellyfin-web looks for; its ::backdrop, no backdrop element
+    const element = adapter.document.querySelector('body > .dialogContainer > dialog.dialog.opened.focuscontainer')!;
+    assert.ok(element.hasAttribute('open'));
+    assert.equal(element.getAttribute('role'), null);
+    assert.equal(element.getAttribute('aria-modal'), null);
+    assert.equal(adapter.document.querySelector('.dialogBackdrop'), null);
+    const title = adapter.document.getElementById(element.getAttribute('aria-labelledby')!)!;
+    assert.equal(title.localName, 'h1');
+    assert.equal(text(title), 'Tizen settings');
+    assert.deepEqual(Array.from(element.querySelectorAll('h1, h2, h3')).map((heading) => heading.localName), ['h1', 'h2', 'h2', 'h2', 'h2', 'h2']);
     assert.deepEqual(Array.from(adapter.document.querySelectorAll('.tizenSettingsDialog .sectionTitle')).map(text),
         ['Playback', 'Remote control', 'Display', 'Advanced', 'About']);
     const items = Array.from(adapter.document.querySelectorAll('.tizenSettingsDialog input, .tizenSettingsDialog button'));
@@ -272,7 +280,7 @@ test('Back closes the dialog without leaving the page: jellyfin-web and the exit
     const event = adapter.press(KEY_BACK);
     assert.ok(event.defaultPrevented);
     assert.equal(dialog(adapter), null);
-    assert.equal(adapter.document.querySelector('.tizenSettingsBackdrop'), null);
+    assert.equal(adapter.document.querySelector('.tizenSettings'), null);
     assert.deepEqual(receivedKeys(adapter), []);
     assert.equal(adapter.location.hash, '#/mypreferencesmenu');
     // The focus is back on the entry
@@ -301,6 +309,35 @@ test('Escape and Enter on Close close the dialog too, it opens again', () => {
     adapter.click(entries(adapter)[0]!);
     adapter.click(adapter.document.querySelector('.tizenSettingsClose')!);
     assert.equal(dialog(adapter) === null, true);
+});
+
+test('a close request of the browser closes the dialog as Back does', () => {
+    const adapter = openDialog();
+    const element = adapter.document.querySelector('dialog.tizenSettingsDialog')!;
+    const cancel = new FakeEvent('cancel', { cancelable: true });
+    element.dispatchEvent(cancel);
+    assert.ok(cancel.defaultPrevented);
+    assert.equal(dialog(adapter), null);
+    assert.equal(adapter.document.activeElement, entries(adapter)[0]);
+    // Closed: the keys go to jellyfin-web again
+    adapter.press(KEY_BACK);
+    assert.deepEqual(receivedKeys(adapter), [KEY_BACK]);
+});
+
+test('one stylesheet in the head for the entry and the dialog, with a visible focus ring', () => {
+    const adapter = openDialog();
+    adapter.press(KEY_ESCAPE);
+    adapter.click(entries(adapter)[0]!);
+    const styles = Array.from(adapter.document.querySelectorAll('style'));
+    assert.equal(styles.length, 1);
+    assert.equal(styles[0]!.parentNode, adapter.document.head);
+    const css = styles[0]!.textContent!;
+    assert.match(css, /\.lnkTizenSettings\{display:block;margin:0;padding:0\}/);
+    assert.match(css, /button:focus-visible[^{]*\{[^}]*outline:[^;}]*solid currentColor/);
+    assert.match(css, /dialog\.tizenSettingsDialog\{[^}]*margin:auto/);
+    // None in the entry or the dialog
+    assert.equal(entries(adapter)[0]!.getAttribute('style'), null);
+    assert.equal(adapter.document.querySelectorAll('.tizenSettings [style]').length, 0);
 });
 
 test('labels in French with a French jellyfin-web or TV, in English otherwise', () => {
@@ -364,13 +401,13 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
 
 test('About: Full HD and 8K panels, no HDR, the panel alone before the display info', async () => {
     const panel = async (page: Page, init = true): Promise<string[]> => {
-        const adapter = loadAdapter(TIZEN_7, { html: MENU, ...page });
+        const adapter = loadAdapter(TIZEN_10, { html: MENU, ...page });
         if (init) await adapter.NativeShell.AppHost.init();
         show(adapter);
         adapter.click(entries(adapter)[0]!);
         return about(adapter).slice(1, 6).map(([, value]) => value!);
     };
-    assert.deepEqual(await panel({ uhd: false, hdr: false }), ['7.0', '94.0.4606.31', 'QE75QN90F', 'Full HD, 1920 × 1080', 'No']);
+    assert.deepEqual(await panel({ uhd: false, hdr: false }), ['10.0', '130.0.6723.58', 'QE75QN90F', 'Full HD, 1920 × 1080', 'No']);
     assert.deepEqual((await panel({ is8K: true }))[3], '8K, 7680 × 4320');
     assert.deepEqual((await panel({}, false))[3], '4K UHD');
 });
@@ -591,7 +628,7 @@ test('HEVC disabled: removed from direct play, transcoding and codec profiles, H
 
 test('HEVC kept by default; disabled, it applies to the next profile without restart', async () => {
     const { adapter, profile } = await profileFor(TIZEN_10);
-    assert.deepEqual(profile, TIZEN_9_PROFILE);
+    assert.deepEqual(profile, TIZEN_PROFILE);
     adapter.store.set('tizen.disableHevc', 'true');
     const next = plain(adapter.NativeShell.AppHost.getDeviceProfile(sampleProfile));
     assert.deepEqual(next.DirectPlayProfiles!.map((directPlay) => directPlay.VideoCodec), ['h264', 'h264', undefined, 'h264']);
@@ -599,7 +636,7 @@ test('HEVC kept by default; disabled, it applies to the next profile without res
 });
 
 test('a failing HEVC removal is logged and skipped', async () => {
-    const { profile, adapter } = await profileFor(TIZEN_8, { storage: { 'tizen.disableHevc': 'true' } }, () => ({ CodecProfiles: [null] } as unknown as DeviceProfile));
+    const { profile, adapter } = await profileFor(TIZEN_10, { storage: { 'tizen.disableHevc': 'true' } }, () => ({ CodecProfiles: [null] } as unknown as DeviceProfile));
     assert.deepEqual(profile, { DirectPlayProfiles: [], CodecProfiles: [null] });
     assert.deepEqual(logged(adapter, 'warn'), ['Profile retouch fixHevcProfile failed, skipped', 'Profile retouch removeHevc failed, skipped']);
 });

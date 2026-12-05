@@ -68,15 +68,13 @@ function removeFromList(list: string | undefined, removed: string[]): string {
     return splitList(list).filter((item) => !removed.includes(item)).join(',');
 }
 
-// 2025 and later TVs (Tizen 9+) no longer decode WMV, VC-1 and WMA (Samsung media specifications),
-// but jellyfin-web still declares them for every Tizen TV: they would fail in direct play
+// Samsung TVs no longer decode WMV, VC-1 and WMA since Tizen 9 (Samsung media specifications), but
+// jellyfin-web still declares them for every Tizen TV: they would fail in direct play
 const DROPPED_VIDEO_CODECS = ['vc1', 'wmv1', 'wmv2', 'wmv3'];
 const DROPPED_AUDIO_CODECS = ['wma', 'wmav1', 'wmav2', 'wmapro', 'wmalossless'];
 const DROPPED_CONTAINERS = ['asf', 'wmv', 'wma'];
 
 function removeWindowsMedia(profile: DeviceProfile): void {
-    if (TIZEN_VERSION < 9) return;
-
     profile.DirectPlayProfiles = (profile.DirectPlayProfiles ?? []).filter((directPlay) => {
         const containers = splitList(directPlay.Container).filter((container) => !DROPPED_CONTAINERS.includes(container));
         // An empty container list would mean "any container": drop the profile instead

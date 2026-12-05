@@ -18,7 +18,7 @@ import path from 'node:path';
 import { runMain, UserError } from './errors.ts';
 
 /** Order of the parts: declarations only, main (the startup) last as it uses all the others */
-export const PARTS = ['core', 'device', 'display', 'profile', 'links', 'shell', 'keys', 'screensaver', 'background', 'settings', 'main'];
+export const PARTS = ['core', 'device', 'display', 'profile', 'links', 'shell', 'keys', 'screensaver', 'volume', 'background', 'settings', 'main'];
 
 // The repository root
 const ROOT = path.resolve(import.meta.dirname, '..');

@@ -32,13 +32,9 @@ function openUrl(url: string): void {
     }
 }
 
-// Host of a URL for the logs, '' when it is not valid (URL.canParse is Chromium 120+)
+// Host of a URL for the logs, '' when it is not valid
 function getUrlHost(url: string): string {
-    try {
-        return new URL(url).host;
-    } catch {
-        return '';
-    }
+    return URL.parse(url)?.host ?? '';
 }
 
 // Links that jellyfin-web does not handle itself (e.g. in an overview) must open in the

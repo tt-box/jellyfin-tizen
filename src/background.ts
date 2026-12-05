@@ -27,6 +27,8 @@ function interceptPlaybackReports(api: JellyfinApiClient): void {
         if (typeof report !== 'function') continue;
 
         api[method] = function (this: JellyfinApiClient, info: PlaybackReport, ...rest: unknown[]): Promise<unknown> {
+            // The volume of the TV (src/volume.ts), not the one of jellyfin-web
+            reportTvVolume(info);
             if (info?.ItemId) {
                 reportSeen = true;
                 lastReport = {

@@ -76,6 +76,20 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'ApiClient.reportPlaybackProgress', files: ANY, needle: 'key:"reportPlaybackProgress"' },
     { what: 'ApiClient.getSessions', files: ANY, needle: 'key:"getSessions"' },
 
+    // Volume commands of the remote control apps (src/volume.ts)
+    { what: 'jellyfin-apiclient opens its socket with new WebSocket on the socket endpoint of the server', files: ANY, needle: /this\.getUrl\("socket"\)[\s\S]{0,300}?new WebSocket\(/ },
+    { what: 'the SDK socket is on the socket endpoint of the server', files: ANY, needle: /this\.webSocket=new \w+\.\w+\(this\.accessToken\?this\.getUri\(\w+\.MD,/ },
+    { what: 'the socket endpoint of the SDK is "socket"', files: ANY, needle: /MD:function\(\)\{return (\w)\}[\s\S]{0,1500}?var \1="socket"/ },
+    { what: 'the SDK opens its socket with new WebSocket', files: ANY, needle: 'this.socket=new WebSocket(this.url.toString())' },
+    { what: 'a GeneralCommand message has the command (Name) in its Data', files: MAIN, needle: /\.GeneralCommand\],\(?function\(\w\)\{return function\(\w,\w\)\{switch\(console\.debug\("Received command: "\+\w\.Name\),\w\.Name\)[\s\S]{0,4000}?\}\(\w\.Data,\w\)\}\)\)/ },
+    { what: 'SetVolume has its volume in Arguments.Volume', files: MAIN, needle: /case"SetVolume":(?:\w+\(\),)?\w+\.\w+\.setVolume\(\w+\.Arguments\.Volume\)/ },
+    { what: 'a local player with PhysicalVolumeControl has no volume of its own', files: MAIN, needle: /function \w+\(\w\)\{return \w\.isLocalPlayer&&\w+\.\w+\.supports\(\w+\.\w+\.PhysicalVolumeControl\)\}/ },
+    { what: 'setVolume is ignored for such a player: the adapter applies it to the TV', files: MAIN, needle: /\.setVolume=function\(\w,\w\)\{\(\w=\w\|\|\w\._currentPlayer\)&&!\w+\(\w\)&&\w\.setVolume\(\w\)\}/ },
+    { what: 'volumeUp is ignored for such a player: the adapter applies it to the TV', files: MAIN, needle: /\.volumeUp=function\(\w\)\{\(\w=\w\|\|\w\._currentPlayer\)&&!\w+\(\w\)&&\w\.volumeUp/ },
+    { what: 'setMute is not: the adapter keeps the mute commands it applies from jellyfin-web', files: MAIN, needle: /key:"setMute",value:function\(\w\)\{var \w=arguments\.length>1&&void 0!==arguments\[1\]\?arguments\[1\]:this\._currentPlayer;\w&&\w\.setMute\(\w\)\}/ },
+    { what: 'a message of the server has a MessageId, the same on each socket (jellyfin-apiclient skips the copies)', files: ANY, needle: /(\w)=\w\.MessageId;if\(\1\)\{if\(\w\[\1\]\)return;/ },
+    { what: 'the playback reports carry VolumeLevel and IsMuted of the player', files: MAIN, needle: /PlayState\.VolumeLevel=\w\.getVolume\(\),\w\.PlayState\.IsMuted=\w\.isMuted\(\)/ },
+
     // Tizen entry of the Settings menu (src/settings.ts)
     { what: 'route mypreferencesmenu is the React page user/settings', files: MAIN, needle: '{path:"mypreferencesmenu",page:"user/settings"}' },
     { what: 'the Settings page element has the id myPreferencesMenuPage', files: 'user-settings.*.js', needle: 'id:"myPreferencesMenuPage"' },
