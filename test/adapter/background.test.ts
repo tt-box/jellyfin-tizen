@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { background, DIRECT_STREAM, FakeEvent, flush, ITEM, loadAdapter, logged, NEW_STREAM, playback, POSITION, RESTART, SERVER, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
+import { background, DIRECT_STREAM, FakeEvent, flush, isPopoverOpen, ITEM, loadAdapter, logged, NEW_STREAM, playback, POSITION, RESTART, SERVER, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
 import type { Playback } from '../helpers/adapter.ts';
 
 // --- Short background: Tizen pauses and resumes the media itself ---------------------------------
@@ -378,6 +378,34 @@ test('a theme song loaded meanwhile, or the same source reloaded, is not the new
         await adapter.advance(1);
         assert.deepEqual(logged(adapter, 'warn'), ['The restart command was not delivered']);
     }
+});
+
+test('a restart is shown 4 s in a message over the page, in the language of jellyfin-web', async () => {
+    for (const [lang, position, expected] of [['fr', POSITION, 'Lecture relancée à 25:38'], ['en', 3725, 'Playback restarted at 1:02:05'], ['en', 65, 'Playback restarted at 1:05']] as const) {
+        const { adapter, media } = playback({ src: SERVER_STREAM });
+        adapter.document.querySelector('html')!.setAttribute('lang', lang);
+        media.setTime(position);
+        await background(adapter, media, 600_000);
+        const toast = adapter.document.querySelector('.tizenToast')!;
+        assert.equal(toast.textContent?.replace(/^[^]*}/, ''), expected);
+        assert.equal(toast.getAttribute('popover'), 'manual');
+        assert.equal(toast.getAttribute('role'), 'status');
+        assert.equal(isPopoverOpen(toast), true);
+        await adapter.advance(3999);
+        assert.equal(isPopoverOpen(toast), true);
+        await adapter.advance(1);
+        assert.equal(isPopoverOpen(toast), false);
+        assert.equal(toast.isConnected, true); // fading out
+        await adapter.advance(300);
+        assert.equal(adapter.document.querySelector('.tizenToast'), null);
+    }
+});
+
+test('no message when the restart fails or is given up', async () => {
+    const { adapter, media } = playback({ src: SERVER_STREAM, deliver: false });
+    await background(adapter, media, 600_000);
+    await adapter.advance(60_000);
+    assert.equal(adapter.document.querySelector('.tizenToast'), null);
 });
 
 test('a new video element of the player is the new playback', async () => {

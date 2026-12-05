@@ -542,7 +542,13 @@ const SETTINGS_STYLE_ID = 'tizenSettingsStyle';
 const SETTINGS_STYLE = '.' + SETTINGS_ENTRY_CLASS + '{display:block;margin:0;padding:0}'
     + 'dialog.tizenSettingsDialog{width:90%;max-width:50em;max-height:90%;margin:auto;padding:0;border:0;color:inherit;overflow-y:auto;overscroll-behavior:contain}'
     + '.' + STATUS_CLASS + '{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}'
-    + '.tizenSettingsDialog::backdrop{background-color:rgba(0,0,0,.5)}'
+    // Opening: a fade (and a zoom without reduced motion) of the dialog and its backdrop; it closes at
+    // once, removed with its container
+    + 'dialog.tizenSettingsDialog{transition:opacity .2s ease-out,transform .2s ease-out}'
+    + '@starting-style{dialog.tizenSettingsDialog[open]{opacity:0}}'
+    + '@media (prefers-reduced-motion:no-preference){@starting-style{dialog.tizenSettingsDialog[open]{transform:scale(.95)}}}'
+    + '.tizenSettingsDialog::backdrop{background-color:rgba(0,0,0,.5);transition:background-color .2s ease-out}'
+    + '@starting-style{.tizenSettingsDialog[open]::backdrop{background-color:rgba(0,0,0,0)}}'
     + '.tizenSettingsDialog .formDialogHeaderTitle{margin:1em 1.5em 0;font-size:1.17em}'
     + '.tizenSettingsDialog .dialogContentInner{padding:1em 1.5em}'
     + '.tizenSettingsDialog .emby-checkbox-label:has(:focus-visible),.tizenSettingsDialog button:focus-visible'

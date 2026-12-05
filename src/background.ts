@@ -267,7 +267,8 @@ function onVisibilityChange(): void {
             // keeps the old position, so only a new playback at that position plays the right part
             media.pause();
             restartServerStream(media, position).then((restarted) => {
-                if (!restarted) console.log('Restart given up: the playback changed meanwhile');
+                if (restarted) showToast(restartMessage(position));
+                else console.log('Restart given up: the playback changed meanwhile');
             }, (error: unknown) => {
                 console.warn('Cannot restart the playback', error);
                 resumeMedia(media);
@@ -280,6 +281,43 @@ function onVisibilityChange(): void {
         }
         resumeMedia(media);
     }
+}
+
+// "Playback restarted at 1:02:03": the new stream starts after a few seconds of loading
+const RESTART_TEXT: Record<SettingsLanguage, string> = { en: 'Playback restarted at ', fr: 'Lecture relancée à ' };
+
+function formatPosition(position: number): string {
+    const seconds = Math.floor(position);
+    const pad = (value: number): string => String(value).padStart(2, '0');
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    return (hours ? hours + ':' + pad(minutes) : String(minutes)) + ':' + pad(seconds % 60);
+}
+
+const restartMessage = (position: number): string => RESTART_TEXT[settingsLanguage()] + formatPosition(position);
+
+// A short message over the page (a manual popover: top layer, not closed by the keys), read by the
+// screen reader (role status), faded in and out
+const TOAST_DURATION = 4000;
+const TOAST_FADE = 300;
+const TOAST_STYLE = '.tizenToast{inset:auto auto 8% 50%;translate:-50% 0;margin:0;padding:.6em 1.2em;border:0;border-radius:.3em;'
+    + 'background:rgba(0,0,0,.8);color:#fff;font-size:1.3em;opacity:0;transition-property:opacity,display,overlay;transition-duration:.3s;transition-behavior:allow-discrete}'
+    + '.tizenToast:popover-open{opacity:1}@starting-style{.tizenToast:popover-open{opacity:0}}';
+
+function showToast(message: string): void {
+    const toast = document.createElement('div');
+    toast.className = 'tizenToast';
+    toast.setAttribute('popover', 'manual');
+    toast.setAttribute('role', 'status');
+    const style = document.createElement('style');
+    style.textContent = TOAST_STYLE;
+    toast.append(style, message);
+    document.body.append(toast);
+    toast.showPopover();
+    setTimeout(() => {
+        toast.hidePopover();
+        setTimeout(() => toast.remove(), TOAST_FADE);
+    }, TOAST_DURATION);
 }
 
 function installBackground(): void {

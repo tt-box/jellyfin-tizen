@@ -34,6 +34,8 @@ function debugLog(...args: unknown[]): void {
 function installCore(): void {
     console.log('Tizen adapter');
     DEBUG = readSetting('debug');
+    // localStorage (the sign-in, the settings) kept even when the TV runs short of space
+    navigator.storage?.persist?.().then((granted) => debugLog('[tizen] persistent storage ' + granted), (error: unknown) => console.warn('No persistent storage', error));
 }
 
 type ProfileBuilder = (options: ProfileOptions) => DeviceProfile;

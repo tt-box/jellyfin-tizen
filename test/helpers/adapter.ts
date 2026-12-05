@@ -270,6 +270,17 @@ htmlElement.close = function (this: DomElement): void {
     this.removeAttribute('open');
     this.dispatchEvent(new FakeEvent('close'));
 };
+// Popover API (manual popovers): open state kept here, as :popover-open; throws as in Chromium
+const openPopovers = new WeakSet<object>();
+htmlElement.showPopover = function (this: DomElement & { isConnected: boolean }): void {
+    if (!this.hasAttribute('popover') || !this.isConnected || openPopovers.has(this)) throw new Error('InvalidStateError: showPopover');
+    openPopovers.add(this);
+};
+htmlElement.hidePopover = function (this: DomElement): void {
+    openPopovers.delete(this);
+};
+/** The element is an open popover (:popover-open) */
+export const isPopoverOpen = (element: object): boolean => openPopovers.has(element);
 htmlElement.blur = function (this: DomElement): void {
     if (focused.get(this.ownerDocument) !== this) return;
     focused.delete(this.ownerDocument);
@@ -777,6 +788,7 @@ export interface Page {
     supportedKeys?: string[] | 'throw'; // tvinputdevice.getSupportedKeys names (default: not available)
     captions?: Record<number, number> | 'throw'; // webapis.tvinfo menu values (default: not available)
     voice?: boolean | 'throw'; // webapis.voiceinteraction (default: not available), or setCallback throws
+    persist?: boolean | 'reject'; // navigator.storage.persist() answer (default: no navigator.storage)
 }
 
 /** The network of the TV: gateway reachable, connection type (0 none, 1 Wi-Fi, 3 Ethernet), Wi-Fi */
@@ -956,7 +968,14 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         }
     };
     const location = { hash: page.hash ?? '', href: 'file:///opt/usr/apps/AprZAARz4r/res/wgt/www/index.html', origin: 'file://', protocol: 'file:' };
-    const navigator = { userAgent, onLine: true };
+    const navigator = {
+        userAgent,
+        onLine: true,
+        ...(page.persist === undefined ? {} : { storage: { persist: async (): Promise<boolean> => {
+            if (page.persist === 'reject') throw new Error('denied');
+            return page.persist === true;
+        } } })
+    };
     const checkStorage = (): void => {
         if (page.storageError) throw new Error('SecurityError: localStorage');
     };

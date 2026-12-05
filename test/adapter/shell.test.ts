@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dispatchedCodes, loadAdapter, logged, plain, TIZEN_10 } from '../helpers/adapter.ts';
+import { dispatchedCodes, flush, loadAdapter, logged, plain, TIZEN_10 } from '../helpers/adapter.ts';
 import { profileFor, TIZEN_PROFILE } from '../helpers/profile.ts';
 
 test('supported features, whatever their case', () => {
@@ -99,4 +99,14 @@ test('a failing install is logged, NativeShell is there and the other installs s
     // the installs after it (keys) still ran
     adapter.press(19);
     assert.deepEqual(dispatchedCodes(adapter), ['Pause']);
+});
+
+test('the storage of the app is asked to be persistent, the answer in the debug logs', async () => {
+    const granted = loadAdapter(TIZEN_10, { persist: true, storage: { tizenDebug: 'true' } });
+    await flush();
+    assert.ok(logged(granted, 'log').includes('[tizen] persistent storage true'));
+
+    const refused = loadAdapter(TIZEN_10, { persist: 'reject' });
+    await flush();
+    assert.deepEqual(logged(refused, 'warn'), ['No persistent storage']);
 });
