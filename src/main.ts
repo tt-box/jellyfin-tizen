@@ -17,6 +17,7 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['screensaver', installScreensaver],
     ['background', installBackground],
     ['captions', installCaptions],
+    ['voice', installVoice],
     // Before jellyfin-web opens its sockets to the server
     ['volume', installVolume]
 ];

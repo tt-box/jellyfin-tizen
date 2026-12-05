@@ -729,7 +729,7 @@ export interface AjaxRequest { type: string; url: string; data?: string; content
 /** A session of the server, as getSessions gives it */
 export interface FakeSession {
     Id: string;
-    NowPlayingItem?: { Id?: string } | null;
+    NowPlayingItem?: { Id?: string; MediaStreams?: { Type?: string; Index?: number; IsDefault?: boolean }[] } | null;
     PlayState?: { MediaSourceId?: string | null; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null } | null;
 }
 
@@ -776,6 +776,7 @@ export interface Page {
     network?: NetworkPage | 'throw'; // webapis.network (default: not available), or each call throws
     supportedKeys?: string[] | 'throw'; // tvinputdevice.getSupportedKeys names (default: not available)
     captions?: Record<number, number> | 'throw'; // webapis.tvinfo menu values (default: not available)
+    voice?: boolean | 'throw'; // webapis.voiceinteraction (default: not available), or setCallback throws
 }
 
 /** The network of the TV: gateway reachable, connection type (0 none, 1 Wi-Fi, 3 Ethernet), Wi-Fi */
@@ -852,6 +853,10 @@ export interface Adapter {
     setGateway(connected: boolean): void;
     /** Network state listeners of webapis.network */
     readonly networkListeners: number;
+    /** A command of the voice assistant: the callback the adapter gave, undefined without one */
+    voice(name: string, ...args: unknown[]): unknown;
+    /** The adapter listens to the voice assistant */
+    readonly voiceListening: boolean;
 }
 
 /** The adapters of the running test: each must end it without exceptions it did not take */
@@ -1041,6 +1046,16 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
 
     // The caption settings of the TV (webapis.tvinfo)
     const captions = page.captions;
+    // The voice assistant of the TV (webapis.voiceinteraction)
+    let voiceCallbacks: Record<string, (...args: unknown[]) => unknown> | undefined;
+    let voiceListening = false;
+    const voiceinteraction = !page.voice ? undefined : {
+        setCallback: (callbacks: Record<string, (...args: unknown[]) => unknown>): void => {
+            if (page.voice === 'throw') throw new Error('SecurityError: Voice Control PrivilegeException');
+            voiceCallbacks = callbacks;
+        },
+        listen: (): void => void (voiceListening = true)
+    };
     const tvinfo = captions === undefined ? undefined : {
         getMenuValue: (key: number): number => {
             if (captions === 'throw') throw new Error('tvinfo');
@@ -1187,6 +1202,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             productinfo,
             network,
             tvinfo,
+            voiceinteraction,
             avinfo: page.hdr === 'missing' ? undefined : {
                 isHdrTvSupport: (): boolean => {
                     if (page.hdr === 'throw') throw new Error('avinfo');
@@ -1303,7 +1319,9 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             networkState.gateway = connected;
             for (const listener of [...networkListeners.values()]) listener(connected ? 4 : 5);
         },
-        get networkListeners() { return networkListeners.size; }
+        get networkListeners() { return networkListeners.size; },
+        voice: (name, ...args) => voiceCallbacks?.[name]?.(...args),
+        get voiceListening() { return voiceListening; }
     };
     adapters.add(adapter);
     return adapter;

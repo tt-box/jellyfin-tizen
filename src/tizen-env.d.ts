@@ -80,6 +80,12 @@ declare const webapis: {
         /** MHz */
         getWiFiFrequency?(): number;
     };
+    /** Voice assistant of the TV (privileges microphone and voicecontrol) */
+    voiceinteraction?: {
+        setCallback(callbacks: Record<string, (...args: unknown[]) => unknown>): void;
+        listen(): void;
+        getVersion?(): string;
+    };
     /** TV menu values: the caption (subtitle) settings of the TV */
     tvinfo?: {
         TvInfoMenuKey: Record<string, number>;
@@ -184,7 +190,7 @@ interface PlaybackReport {
 /** A session of the server (the fields the adapter reads) */
 interface JellyfinSession {
     Id: string;
-    NowPlayingItem?: { Id?: string } | null;
+    NowPlayingItem?: { Id?: string; MediaStreams?: { Type?: string; Index?: number; IsDefault?: boolean }[] } | null;
     PlayState?: {
         MediaSourceId?: string | null;
         AudioStreamIndex?: number | null;

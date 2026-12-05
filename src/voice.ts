@@ -1,0 +1,164 @@
+// Voice control: the voice assistant of the TV (Bixby, the microphone key of the remote) drives
+// the player of jellyfin-web, when the Tizen settings allow it (webapis.voiceinteraction,
+// privileges microphone and voicecontrol). "Next" and "previous" reach the app as media keys
+// without it (src/keys.ts leaves them to jellyfin-web).
+
+// The keys jellyfin-web knows for its player (keyboardnavigation): handled as the remote keys
+const VOICE_KEYS = {
+    play: 'MediaPlay',
+    pause: 'Pause',
+    stop: 'MediaStop',
+    fastForward: 'MediaFastForward',
+    rewind: 'MediaRewind'
+} as const;
+
+type VoiceInteraction = NonNullable<NonNullable<typeof webapis>['voiceinteraction']>;
+
+function getVoiceInteraction(): VoiceInteraction | undefined {
+    return typeof webapis !== 'undefined' ? webapis?.voiceinteraction : undefined;
+}
+
+// The video of the player of jellyfin-web, when it plays one
+function getPlayerVideo(): HTMLVideoElement | undefined {
+    if (!isVideoPage()) return undefined;
+    return Array.from(document.querySelectorAll('video')).find((video) => !!video.currentSrc);
+}
+
+function sendPlayerKey(key: string): boolean {
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { code: key, key, bubbles: true, cancelable: true }));
+    return true;
+}
+
+// A command of the player: only while a video plays, else the assistant answers itself
+function onPlayer(run: (video: HTMLVideoElement) => boolean): () => boolean {
+    return () => {
+        const video = getPlayerVideo();
+        return video ? run(video) : false;
+    };
+}
+
+// Seconds from the assistant (a number, or a numeric string), undefined when not a number
+function parseSeconds(value: unknown): number | undefined {
+    const seconds = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+}
+
+// The position, kept in the media: a seek of the video element, which jellyfin-web follows
+function seekTo(video: HTMLVideoElement, seconds: number): boolean {
+    const end = Number.isFinite(video.duration) ? video.duration : Infinity;
+    video.currentTime = Math.min(Math.max(0, seconds), end);
+    return true;
+}
+
+const seekBy = (sign: 1 | -1) => (offset: unknown): boolean => {
+    const seconds = parseSeconds(offset);
+    const video = getPlayerVideo();
+    if (!video || seconds === undefined) return false;
+    return seekTo(video, video.currentTime + sign * seconds);
+};
+
+// A button of the player, when it shows it: false when hidden (nothing to choose) or missing
+function clickPlayerButton(selector: string): boolean {
+    const button = document.querySelector<HTMLElement>(selector);
+    if (!button || button.classList.contains('hide')) return false;
+    button.click();
+    return true;
+}
+
+// Subtitles on (the default track, else the first) or off, by a command of the server to the
+// session of the app (SetSubtitleStreamIndex), which jellyfin-web applies as from a remote: its
+// subtitle menu, clicked while the assistant shows, leaves no subtitles on the TV
+async function setSubtitles(api: JellyfinApiClient, on: boolean): Promise<void> {
+    const [session] = await api.getSessions({ deviceId: api.deviceId() });
+    if (!session) throw new Error('No session for this device');
+    // Already on: the track the user chose is kept
+    if (on && (session.PlayState?.SubtitleStreamIndex ?? -1) >= 0) return;
+    const tracks = (session.NowPlayingItem?.MediaStreams ?? []).filter((stream) => stream.Type === 'Subtitle');
+    const index = on ? (tracks.find((stream) => stream.IsDefault) ?? tracks[0])?.Index : -1;
+    if (index === undefined) {
+        debugLog('[tizen] voice: no subtitle track');
+        return;
+    }
+    debugLog('[tizen] voice: subtitle track ' + index);
+    await api.ajax({
+        type: 'POST',
+        url: api.getUrl('Sessions/' + session.Id + '/Command'),
+        data: JSON.stringify({ Name: 'SetSubtitleStreamIndex', Arguments: { Index: String(index) } }),
+        contentType: 'application/json'
+    });
+}
+
+function chooseSubtitles(on: boolean): boolean {
+    const api = window.ApiClient;
+    if (!api) return false;
+    setSubtitles(api, on).catch((error: unknown) => console.warn('Cannot change the subtitles', error));
+    return true;
+}
+
+// The callbacks of the assistant: true when the app handled the command
+function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
+    const commands: Record<string, (...args: unknown[]) => boolean> = {
+        onplay: onPlayer(() => sendPlayerKey(VOICE_KEYS.play)),
+        onpause: onPlayer(() => sendPlayerKey(VOICE_KEYS.pause)),
+        onstop: onPlayer(() => sendPlayerKey(VOICE_KEYS.stop)),
+        onexit: onPlayer(() => sendPlayerKey(VOICE_KEYS.stop)),
+        onfastforward: onPlayer(() => sendPlayerKey(VOICE_KEYS.fastForward)),
+        onrewind: onPlayer(() => sendPlayerKey(VOICE_KEYS.rewind)),
+        // From the start, played: "start over" on a paused video means to watch it
+        onrestart: onPlayer((video) => {
+            seekTo(video, 0);
+            if (video.paused) sendPlayerKey(VOICE_KEYS.play);
+            return true;
+        }),
+        onskipforward: seekBy(1),
+        onskipbackward: seekBy(-1),
+        onsetplayposition: (position: unknown) => {
+            const seconds = parseSeconds(position);
+            const video = getPlayerVideo();
+            return !!video && seconds !== undefined && seekTo(video, seconds);
+        },
+        // On (its first track) or off, chosen in the subtitle menu of the player
+        onchangesubtitlemode: (mode: unknown) => (getPlayerVideo() ? chooseSubtitles(!/off/i.test(String(mode))) : false),
+        // "Next chapter" (NAV_NEXT, NAV_PREVIOUS): the chapter buttons of the player, when it has
+        // chapters (jellyfin-web hides them otherwise)
+        onnavigation: (direction: unknown) => {
+            const button = direction === 'NAV_NEXT' ? '.btnNextChapter' : direction === 'NAV_PREVIOUS' ? '.btnPreviousChapter' : undefined;
+            return !!button && !!getPlayerVideo() && clickPlayerButton(button);
+        },
+        // "Search Dune": the search page of jellyfin-web with the words
+        onsearchterm: (_origin: unknown, term: unknown) => {
+            if (typeof term !== 'string' || !term.trim()) return false;
+            location.hash = '#/search?query=' + encodeURIComponent(term.trim());
+            return true;
+        }
+    };
+    const callbacks: Record<string, (...args: unknown[]) => unknown> = {
+        // The state the assistant asks first: the player commands only make sense in the player
+        onupdatestate: () => (getPlayerVideo() ? 'Player' : 'None'),
+        // Nothing listed for a selection by voice (a later step)
+        onrequestcontentcontext: () => []
+    };
+    for (const [name, command] of Object.entries(commands)) {
+        callbacks[name] = (...args: unknown[]) => {
+            const handled = command(...args);
+            debugLog('[tizen] voice: ' + name + ' ' + JSON.stringify(args) + (handled ? ' handled' : ' left to the TV'));
+            return handled;
+        };
+    }
+    return callbacks;
+}
+
+// Read at the start: turned off in the Tizen settings, it applies at the next start
+function installVoice(): void {
+    if (!readSetting('voiceControl')) return;
+    const voice = getVoiceInteraction();
+    if (!voice) return;
+    try {
+        voice.setCallback(voiceCallbacks());
+        voice.listen();
+    } catch (error) {
+        // Without the privileges, or a TV without the voice assistant
+        console.warn('Voice control not available', error);
+    }
+}
+

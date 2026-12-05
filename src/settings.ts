@@ -5,7 +5,7 @@ type SettingsLanguage = 'en' | 'fr';
 type Label = Record<SettingsLanguage, string>;
 
 // On/off options: 'true' or 'false' in localStorage
-type ToggleName = 'debug' | 'restartAfterBackground' | 'blockScreenSaver' | 'disableHevc' | 'backHidesApp' | 'tvCaptions';
+type ToggleName = 'debug' | 'restartAfterBackground' | 'blockScreenSaver' | 'disableHevc' | 'backHidesApp' | 'tvCaptions' | 'voiceControl';
 
 // Options with a list of values (stored as they are)
 interface ChoiceValues {
@@ -73,6 +73,15 @@ const TOGGLES: Record<ToggleName, Toggle> = {
         description: {
             en: 'The server converts the HEVC videos to H.264, for files whose HEVC playback fails (more work for the server). From the next playback.',
             fr: 'Le serveur convertit les vidéos HEVC en H.264, pour les fichiers dont la lecture HEVC échoue (plus de travail pour le serveur). À partir de la prochaine lecture.'
+        }
+    },
+    voiceControl: {
+        key: 'tizen.voiceControl',
+        defaultValue: true,
+        label: { en: 'Voice control', fr: 'Commande vocale' },
+        description: {
+            en: 'The voice assistant of the TV (microphone key) drives the player: play, pause, stop, skip forward or back, go to a position, subtitles, and search. From the next start.',
+            fr: "L'assistant vocal de la TV (touche micro) pilote le lecteur : lecture, pause, stop, avance ou recul, aller à une position, sous-titres, et recherche. Au prochain démarrage."
         }
     },
     tvCaptions: {
@@ -169,7 +178,7 @@ const SETTINGS_SECTIONS: readonly { title: Label; note?: Label; names: readonly 
             en: 'Colour keys: in the video player, Search on every page. CC and MTS stay subtitles and audio track, Tools the playback settings, the Search key the search.',
             fr: 'Touches de couleur : dans le lecteur vidéo, Recherche sur toutes les pages. CC et MTS restent sous-titres et piste audio, Outils les paramètres de lecture, la touche Recherche la recherche.'
         },
-        names: ['keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp']
+        names: ['keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp', 'voiceControl']
     },
     { title: { en: 'Display', fr: 'Affichage' }, names: ['maxVideoResolution', 'tvCaptions'] },
     { title: { en: 'Advanced', fr: 'Avancé' }, names: ['externalLinks', 'debug'], after: sendLogOption }

@@ -43,7 +43,7 @@ const stored = (adapter: Adapter): string[] => [...adapter.store.keys()].filter(
 /** The options of the dialog, in their order: checkboxes, selectors and the button of the diagnostic log */
 const SEND_LOG = 'tizenSettingsSendLog';
 const ORDER = ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc', 'keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp',
-    'maxVideoResolution', 'tvCaptions', 'externalLinks', 'debug', SEND_LOG];
+    'voiceControl', 'maxVideoResolution', 'tvCaptions', 'externalLinks', 'debug', SEND_LOG];
 const CLOSE = 'raised button-cancel block emby-button tizenSettingsClose';
 const text = (element: DomElement | null): string => (element as unknown as { textContent: string }).textContent;
 /** The value a selector shows */
@@ -138,7 +138,7 @@ test('the entry opens the dialog in sections, focused on the first option, with 
     const items = Array.from(adapter.document.querySelectorAll('.tizenSettingsDialog input, .tizenSettingsDialog button'));
     assert.deepEqual(items.map((item) => item.getAttribute('data-setting') ?? item.getAttribute('class')), [...ORDER, CLOSE]);
     assert.deepEqual(inputs(adapter).map((input) => [input.getAttribute('data-setting'), input.checked]),
-        [['restartAfterBackground', true], ['blockScreenSaver', true], ['disableHevc', false], ['backHidesApp', true], ['tvCaptions', false], ['debug', false]]);
+        [['restartAfterBackground', true], ['blockScreenSaver', true], ['disableHevc', false], ['backHidesApp', true], ['voiceControl', true], ['tvCaptions', false], ['debug', false]]);
     for (const input of inputs(adapter)) {
         assert.ok(input.classList.contains('emby-checkbox'));
         assert.ok(input.closest('.emby-checkbox-label')!.querySelector('.checkboxLabel + .checkboxOutline .checkboxIcon-checked'));
@@ -157,7 +157,7 @@ test('the dialog shows the stored values, an unknown value is the default', () =
     const adapter = openDialog({ storage: { tizenDebug: 'true', 'tizen.restartAfterBackground': 'false', 'tizen.backHidesApp': 'yes', 'tizen.disableHevc': 'true',
         'tizen.restartDelay': '300000', 'tizen.keyRed': 'nextChapter', 'tizen.keyGreen': 'Audio', 'tizen.keyBlue': 'none', 'tizen.externalLinks': 'ignore',
         'tizen.maxVideoResolution': '720p' } });
-    assert.deepEqual(inputs(adapter).map((input) => input.checked), [false, true, true, true, false, true]);
+    assert.deepEqual(inputs(adapter).map((input) => input.checked), [false, true, true, true, true, false, true]);
     assert.deepEqual(['restartDelay', 'keyRed', 'keyGreen', 'keyBlue', 'maxVideoResolution', 'externalLinks'].map((name) => choice(adapter, name)),
         ['‹ 5 min ›', '‹ Next chapter ›', '‹ Audio track ›', '‹ None ›', '‹ Panel (4K on a UHD TV) ›', '‹ Ignore ›']);
 });
@@ -325,7 +325,7 @@ test('a colour key selector goes through every action', () => {
 
 test('a pointer click on a checkbox or a selector stores it too', () => {
     const adapter = openDialog();
-    const input = inputs(adapter)[5]!;
+    const input = inputs(adapter)[6]!;
     input.checked = true;
     input.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     assert.equal(adapter.store.get('tizenDebug'), 'true');
@@ -776,7 +776,7 @@ test('external links ignored: nothing opens, a link still does not navigate the 
 
 test('a localStorage that throws: the defaults, a change applies until the restart', () => {
     const adapter = openDialog({ storageError: true });
-    assert.deepEqual(inputs(adapter).map((input) => input.checked), [true, true, false, true, false, false]);
+    assert.deepEqual(inputs(adapter).map((input) => input.checked), [true, true, false, true, true, false, false]);
     focusOn(adapter, 'externalLinks');
     adapter.press(KEY_RIGHT);
     assert.equal(choice(adapter, 'externalLinks'), '‹ Ignore ›');

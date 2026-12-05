@@ -75,7 +75,7 @@ test('a localStorage that throws (disabled, full) does not stop the adapter', as
     assert.match(adapter.NativeShell.AppHost.deviceId(), /^[0-9a-f]{32}$/);
     assert.equal(adapter.store.size, 0);
     assert.deepEqual(logged(adapter, 'warn'), ['Cannot read tizenDebug', 'Cannot read _deviceId2', 'Cannot read subtitlerenderpgs', 'Cannot write subtitlerenderpgs',
-        'Cannot read tizen.tvCaptions', 'Cannot read _tizenDisplayInfo', 'Cannot read _deviceId2', 'Cannot write _deviceId2', 'Cannot write _tizenDisplayInfo',
+        'Cannot read tizen.tvCaptions', 'Cannot read tizen.voiceControl', 'Cannot read _tizenDisplayInfo', 'Cannot read _deviceId2', 'Cannot write _deviceId2', 'Cannot write _tizenDisplayInfo',
         'Cannot read the credentials',
         // The Tizen settings of the profile, read at each profile: their defaults
         'Cannot read tizen.maxVideoResolution', 'Cannot read tizen.disableHevc']);
