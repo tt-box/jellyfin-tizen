@@ -66,6 +66,7 @@ const Shell: NativeShell = {
                 maxVideoWidth: getMaxVideoWidth()
             });
             retouchProfile('fixHevcProfile', () => fixHevcProfile(profile));
+            retouchProfile('raiseVideoLevels', () => raiseVideoLevels(profile));
             retouchProfile('removeWindowsMedia', () => removeWindowsMedia(profile));
             retouchProfile('removeOpusFromHls', () => removeOpusFromHls(profile));
             retouchProfile('removeUnsupportedSurround', () => removeUnsupportedSurround(profile));
