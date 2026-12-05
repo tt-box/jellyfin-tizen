@@ -263,6 +263,17 @@ test('the focus outside the dialog: Up and Down go to its first option, Enter do
     assert.equal(focusedName(adapter), 'restartAfterBackground');
 });
 
+test('OK of the remote in the dialog (Space on Tizen) toggles a checkbox and changes a selector', () => {
+    const KEY_SPACE = 32;
+    const adapter = openDialog();
+    adapter.press(KEY_SPACE);
+    assert.equal(adapter.store.get('tizen.restartAfterBackground'), 'false');
+    focusOn(adapter, 'externalLinks');
+    adapter.press(KEY_SPACE);
+    assert.equal(choice(adapter, 'externalLinks'), '‹ Ignore ›');
+    assert.deepEqual(receivedKeys(adapter), []);
+});
+
 test('Enter toggles the focused checkbox and stores it', () => {
     const adapter = openDialog();
     adapter.press(KEY_ENTER);
@@ -449,7 +460,7 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
         ['Audio output', 'Dolby Digital Plus'],
         ['Network', 'Ethernet'],
         ['App memory', '200 / 1024 MB'],
-        ['Codecs', 'HEVC 10-bit L5.1 ✓ · HEVC 10-bit L5.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC (MKV) ✓']
+        ['Codecs', 'HEVC 10-bit L5.1 ✓ · HEVC 10-bit L5.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓']
     ]);
     // Read only: nothing to focus
     assert.equal(adapter.document.querySelectorAll('.tizenSettingsAbout input, .tizenSettingsAbout button').length, 0);
@@ -478,7 +489,7 @@ test('About: a missing or failing API shows a dash, the dialog still opens', asy
     assert.deepEqual(about(missing).map(([, value]) => value).slice(0, 6), ['—', '—', '—', '—', '—', '—']);
     assert.match(about(missing)[6]![1]!, /^[0-9a-f]{8}…$/);
     // canPlayType answers '': no codec
-    assert.deepEqual(about(missing)[11], ['Codecs', 'HEVC 10-bit L5.1 ✗ · HEVC 10-bit L5.2 ✗ · AV1 ✗ · VP9 ✗ · E-AC-3 ✗ · FLAC (MKV) ✗']);
+    assert.deepEqual(about(missing)[11], ['Codecs', 'HEVC 10-bit L5.1 ✗ · HEVC 10-bit L5.2 ✗ · AV1 ✗ · VP9 ✗ · E-AC-3 ✗ · FLAC ✗']);
     assert.ok(dialog(missing));
     missing.takeErrors();
 

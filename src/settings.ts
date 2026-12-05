@@ -265,7 +265,7 @@ const CODEC_CHECKS: readonly [name: string, type: string][] = [
     ['AV1', 'video/mp4; codecs="av01.0.12M.10"'],
     ['VP9', 'video/webm; codecs="vp09.02.51.10"'],
     ['E-AC-3', 'audio/mp4; codecs="ec-3"'],
-    ['FLAC (MKV)', 'video/x-matroska; codecs="flac"']
+    ['FLAC', 'audio/mp4; codecs="flac"']
 ];
 
 function getCodecSupport(): string {
@@ -379,6 +379,8 @@ const KEY_UP = 38;
 const KEY_RIGHT = 39;
 const KEY_DOWN = 40;
 const KEY_ENTER = 13;
+// OK of the remote on a control of the modal <dialog> (top layer): Tizen sends Space, not Enter
+const KEY_SPACE = 32;
 const KEY_ESCAPE = 27;
 
 const CHOICE_CLASS = 'tizenSettingsChoice';
@@ -578,7 +580,7 @@ function onSettingsKeyDown(e: KeyboardEvent): void {
     } else if (key === KEY_LEFT || key === KEY_RIGHT) {
         // On a checkbox or Close: nothing
         if (choice) cycleChoice(choice, key === KEY_RIGHT ? 1 : -1, dialog.lang);
-    } else if (key === KEY_ENTER) {
+    } else if (key === KEY_ENTER || key === KEY_SPACE) {
         if (focused instanceof HTMLInputElement) {
             focused.checked = !focused.checked;
             writeSetting(focused.dataset.setting as ToggleName, focused.checked);
