@@ -19,38 +19,9 @@ const STATS_STYLE = '.' + STATS_CLASS + '{inset:4% auto auto 3%;margin:0;padding
 
 type StatsRow = 'method' | 'reasons' | 'source' | 'stream' | 'bitrate' | 'decoded' | 'frames' | 'buffer';
 
-const STATS_TEXT: Record<SettingsLanguage, Record<StatsRow, string> & { title: string; copy: string; methods: Record<string, string> }> = {
-    en: {
-        title: 'Playback statistics',
-        method: 'Play method',
-        reasons: 'Conversion reasons',
-        source: 'Source',
-        stream: 'Stream',
-        bitrate: 'Bitrate',
-        decoded: 'Decoded',
-        frames: 'Dropped frames',
-        buffer: 'Buffer ahead',
-        copy: 'copied',
-        methods: { DirectPlay: 'Direct play', DirectStream: 'Direct stream (remux)', Transcode: 'Transcode' }
-    },
-    fr: {
-        title: 'Statistiques de lecture',
-        method: 'Méthode de lecture',
-        reasons: 'Raisons de la conversion',
-        source: 'Source',
-        stream: 'Flux',
-        bitrate: 'Débit',
-        decoded: 'Décodé',
-        frames: 'Images perdues',
-        buffer: 'Tampon',
-        copy: 'copié',
-        methods: { DirectPlay: 'Lecture directe', DirectStream: 'Flux direct (remux)', Transcode: 'Transcodage' }
-    }
-};
-
 interface StatsOverlay {
     element: HTMLElement;
-    lang: SettingsLanguage;
+    lang: Language;
     timer: number;
     ticks: number;
     // The last session the server gave, undefined before its answer (or when it fails)
@@ -99,7 +70,8 @@ function describeFrames(video: HTMLVideoElement): string | undefined {
 // The rows of the overlay: a value the server or the TV did not give is a dash, the conversion
 // rows are only there when the server converts
 function statsRows(video: HTMLVideoElement, overlay: StatsOverlay): [StatsRow, string][] {
-    const text = STATS_TEXT[overlay.lang];
+    const text = texts(overlay.lang).stats;
+    const methods: Record<string, string | undefined> = text.methods;
     const session = overlay.session;
     const method = session?.PlayState?.PlayMethod ?? undefined;
     const transcoding = method !== 'DirectPlay' ? session?.TranscodingInfo ?? undefined : undefined;
@@ -107,7 +79,7 @@ function statsRows(video: HTMLVideoElement, overlay: StatsOverlay): [StatsRow, s
     const reasons = transcoding?.TranscodeReasons ?? [];
     const bitrate = transcoding?.Bitrate ?? source?.BitRate;
     const rows: [StatsRow, string | undefined][] = [
-        ['method', method ? text.methods[method] ?? method : undefined],
+        ['method', method ? methods[method] ?? method : undefined],
         ...(reasons.length ? [['reasons', reasons.join(', ')] as [StatsRow, string]] : []),
         ['source', source ? describeVideo(source.Codec, source.Width, source.Height, source.VideoRangeType) : undefined],
         ...(transcoding ? [['stream', describeStream(transcoding, text.copy)] as [StatsRow, string]] : []),
@@ -120,7 +92,7 @@ function statsRows(video: HTMLVideoElement, overlay: StatsOverlay): [StatsRow, s
 }
 
 function renderStats(video: HTMLVideoElement, overlay: StatsOverlay): void {
-    const text = STATS_TEXT[overlay.lang];
+    const text = texts(overlay.lang).stats;
     const title = document.createElement('h2');
     title.textContent = text.title;
     const list = document.createElement('dl');
@@ -172,7 +144,7 @@ function openStats(): void {
     const element = document.createElement('div');
     element.className = STATS_CLASS;
     element.setAttribute('popover', 'manual');
-    const lang = settingsLanguage();
+    const lang = textLanguage();
     element.setAttribute('lang', lang);
     document.body.append(element);
     try {

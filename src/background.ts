@@ -283,9 +283,6 @@ function onVisibilityChange(): void {
     }
 }
 
-// "Playback restarted at 1:02:03": the new stream starts after a few seconds of loading
-const RESTART_TEXT: Record<SettingsLanguage, string> = { en: 'Playback restarted at ', fr: 'Lecture relancée à ' };
-
 function formatPosition(position: number): string {
     const seconds = Math.floor(position);
     const pad = (value: number): string => String(value).padStart(2, '0');
@@ -294,7 +291,8 @@ function formatPosition(position: number): string {
     return (hours ? hours + ':' + pad(minutes) : String(minutes)) + ':' + pad(seconds % 60);
 }
 
-const restartMessage = (position: number): string => RESTART_TEXT[settingsLanguage()] + formatPosition(position);
+// "Playback restarted at 1:02:03": the new stream starts after a few seconds of loading
+const restartMessage = (position: number): string => texts().background.restarted(formatPosition(position));
 
 // A short message over the page (a manual popover: top layer, not closed by the keys), read by the
 // screen reader (role status), faded in and out

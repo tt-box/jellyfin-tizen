@@ -100,8 +100,6 @@ async function getChannels(api: JellyfinApiClient): Promise<LiveTvChannel[]> {
     return channels;
 }
 
-const NO_CHANNEL_TEXT: Record<SettingsLanguage, string> = { en: 'No channel ', fr: 'Aucune chaîne ' };
-
 // A small box at the top right of the video (a manual popover: over the player, not closed by the
 // keys), read by the screen reader; one at a time
 const CHANNEL_OVERLAY_STYLE = '.tizenChannel{inset:5% 5% auto auto;margin:0;padding:.3em .7em;border:0;border-radius:.3em;'
@@ -158,7 +156,7 @@ async function tuneNumber(api: JellyfinApiClient, item: PlayerItem, number: stri
     const channel = channels.find((candidate) => channelNumber(candidate) === number)
         ?? channels.find((candidate) => parseFloat(channelNumber(candidate)) === Number(number));
     if (!channel) {
-        showChannelOverlay(NO_CHANNEL_TEXT[settingsLanguage()] + number);
+        showChannelOverlay(texts().channels.none(number));
         return;
     }
     if (normalizeId(channel.Id) === item.id) return;

@@ -92,7 +92,7 @@ function diagnosticDocument(): string {
         `Sent: ${new Date().toISOString()}`,
         `TV model: ${getModel() ?? '?'}, firmware: ${firmware || '?'}`,
         `Tizen ${userAgent(/Tizen (\d+(?:\.\d+)?)/)}, Chromium ${userAgent(/\b(\d+\.\d+\.\d+\.\d+)\b/)}`,
-        `Page: ${pageStats('en')}`,
+        `Page: ${pageStats(texts('en').about)}`,
         responsivenessLine(),
         `Lines: ${diagnosticLines.length}${diagnosticDropped ? `, ${diagnosticDropped} older ones dropped` : ''}`,
         '',

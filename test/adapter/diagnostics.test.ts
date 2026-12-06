@@ -205,7 +205,7 @@ test('the button of the Advanced section sends the log as text to /ClientLog/Doc
     await flush();
     assert.deepEqual(server.requests.map(({ type, url, contentType, dataType }) => ({ type, url, contentType, dataType })),
         [{ type: 'POST', url: SERVER + '/ClientLog/Document', contentType: 'text/plain', dataType: 'json' }]);
-    assert.match(server.requests[0]!.data!, /^Jellyfin for Tizen 12\.4\.3: diagnostic log\n/);
+    assert.match(server.requests[0]!.data!, /\nPage: \d+ elements, 0 blurhash canvases \(0 removed\)\n/);
     const sent = 'Diagnostic log sent to the server: upload_Jellyfin for Tizen_12.4.3_20260115200000_abc.log';
     assert.equal(text(adapter, '#' + result.getAttribute('id')), sent);
     assert.equal(text(adapter, '.tizenSettingsStatus'), sent);
@@ -287,6 +287,8 @@ test('in French', async () => {
     await flush();
     assert.equal(server.requests.length, 1);
     assert.equal(text(adapter, '.tizenSettingsStatus'), 'Journal de diagnostic envoyé au serveur : upload_Jellyfin for Tizen_12.4.3_20260115200000_abc.log');
+    // The log itself stays in English, for the administrator of the server
+    assert.match(server.requests[0]!.data!, /\nPage: \d+ elements, 0 blurhash canvases \(0 removed\)\n/);
     server.answer = () => Promise.reject({ status: 403 });
     adapter.press(KEY_ENTER);
     await flush();

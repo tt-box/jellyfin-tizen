@@ -50,12 +50,10 @@ function onBlurhashAdded(records: MutationRecord[]): void {
 
 // What the diagnostics show (About, diagnostic log): elements of the page, blurhash canvases still
 // in it and removed ones, to see the gain on the TV
-function pageStats(lang: SettingsLanguage): string {
+function pageStats(text: Texts['about']): string {
     const elements = document.querySelectorAll('*').length;
     const canvases = document.getElementsByClassName(BLURHASH_CANVAS_CLASS).length;
-    return lang === 'fr'
-        ? `${elements} éléments, ${canvases} canevas blurhash (${blurhashRemoved} retirés)`
-        : `${elements} elements, ${canvases} blurhash canvases (${blurhashRemoved} removed)`;
+    return text.pageStats(elements, canvases, blurhashRemoved);
 }
 
 function installBlurhash(): void {

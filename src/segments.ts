@@ -9,18 +9,11 @@ const SEGMENT_TICKS_PER_SECOND = 10_000_000;
 // audio track menu it opens by default is also on MTS
 const SEGMENT_SKIP_KEY = KEY_GREEN;
 
-// The segment types the key skips ("Unknown" segments are not), and what the message calls them
+// The segment types the key skips ("Unknown" segments are not); the message calls them as the
+// catalog says (src/i18n.ts)
 type SegmentType = 'Intro' | 'Outro' | 'Recap' | 'Preview' | 'Commercial';
 
-const SEGMENT_LABELS: Record<SegmentType, Label> = {
-    Intro: { en: 'Skip intro', fr: "Passer l'intro" },
-    Outro: { en: 'Skip credits', fr: 'Passer le générique' },
-    Recap: { en: 'Skip recap', fr: 'Passer le résumé' },
-    Preview: { en: 'Skip preview', fr: "Passer l'aperçu" },
-    Commercial: { en: 'Skip commercial', fr: 'Passer la publicité' }
-};
-
-const SEGMENT_KEY_TEXT: Label = { en: ': Green key', fr: ' : touche verte' };
+const SEGMENT_TYPES: readonly string[] = ['Intro', 'Outro', 'Recap', 'Preview', 'Commercial'] satisfies SegmentType[];
 
 interface MediaSegment {
     Type: SegmentType;
@@ -51,7 +44,7 @@ function parseSegments(answer: unknown): MediaSegment[] {
     const items = (answer as { Items?: unknown } | null)?.Items;
     if (!Array.isArray(items)) return [];
     return items.filter((item: Partial<MediaSegment> | null): item is MediaSegment => !!item
-        && typeof item.Type === 'string' && Object.hasOwn(SEGMENT_LABELS, item.Type)
+        && typeof item.Type === 'string' && SEGMENT_TYPES.includes(item.Type)
         && Number.isFinite(item.StartTicks) && Number.isFinite(item.EndTicks));
 }
 
@@ -92,8 +85,8 @@ function skipCurrentSegment(): boolean {
 
 // "Skip intro: Green key"
 const segmentMessage = (type: SegmentType): string => {
-    const language = settingsLanguage();
-    return SEGMENT_LABELS[type][language] + SEGMENT_KEY_TEXT[language];
+    const text = texts().segments;
+    return text.message(text.skip[type]);
 };
 
 // Each position of the player: the segments of a new item asked, the message of a segment shown

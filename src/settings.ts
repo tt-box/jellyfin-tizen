@@ -1,9 +1,6 @@
 // Tizen settings: the options of the adapter, in localStorage, and their dialog, opened from a
 // "Tizen" entry the adapter adds to the Settings menu of jellyfin-web (#/mypreferencesmenu)
 
-type SettingsLanguage = 'en' | 'fr';
-type Label = Record<SettingsLanguage, string>;
-
 // On/off options: 'true' or 'false' in localStorage
 type ToggleName = 'debug' | 'restartAfterBackground' | 'blockScreenSaver' | 'disableHevc' | 'ethernetBitrate' | 'backHidesApp' | 'tvCaptions' | 'voiceControl';
 
@@ -24,173 +21,69 @@ interface Toggle {
     // Anything else than 'true' or 'false' (not set, unreadable) is the default
     key: string;
     defaultValue: boolean;
-    label: Label;
-    description: Label;
 }
 
 interface Choice<T extends string> {
     // A value not in the list (not set, unreadable, from an older version) is the default
     key: string;
     defaultValue: T;
-    values: readonly (readonly [value: T, label: Label])[];
-    label: Label;
-    description?: Label;
+    // In the order of the dialog
+    values: readonly T[];
+    // The labels of the values, in the catalog of a language (src/i18n.ts)
+    labels: (text: Texts) => Record<T, string>;
 }
 
 const TOGGLES: Record<ToggleName, Toggle> = {
     // The key of src/core.ts, set by hand before this dialog: kept as it is
-    debug: {
-        key: 'tizenDebug',
-        defaultValue: false,
-        label: { en: 'Debug logs', fr: 'Journaux de débogage' },
-        description: {
-            en: 'Verbose logs of the Tizen adapter, for the web inspector.',
-            fr: "Journaux détaillés de l'adaptateur Tizen, pour l'inspecteur web."
-        }
-    },
-    restartAfterBackground: {
-        key: 'tizen.restartAfterBackground',
-        defaultValue: true,
-        label: { en: 'Restart the playback after a long background', fr: 'Relancer la lecture après une longue mise en arrière-plan' },
-        description: {
-            en: 'After the delay below in the background, a stream converted by the server is played again from its position. Off: the playback only resumes.',
-            fr: 'Après le délai ci-dessous en arrière-plan, un flux converti par le serveur est relu depuis sa position. Désactivé : la lecture reprend seulement.'
-        }
-    },
-    blockScreenSaver: {
-        key: 'tizen.blockScreenSaver',
-        defaultValue: true,
-        label: { en: 'Block the screen saver during the playback', fr: "Bloquer l'économiseur d'écran pendant la lecture" },
-        description: {
-            en: 'Off: the screen saver is left as the TV sets it, it may start during a playback.',
-            fr: "Désactivé : l'économiseur d'écran reste celui de la TV, il peut démarrer pendant une lecture."
-        }
-    },
-    disableHevc: {
-        key: 'tizen.disableHevc',
-        defaultValue: false,
-        label: { en: 'Disable HEVC (H.265)', fr: 'Désactiver HEVC (H.265)' },
-        description: {
-            en: 'The server converts the HEVC videos to H.264, for files whose HEVC playback fails (more work for the server). From the next playback.',
-            fr: 'Le serveur convertit les vidéos HEVC en H.264, pour les fichiers dont la lecture HEVC échoue (plus de travail pour le serveur). À partir de la prochaine lecture.'
-        }
-    },
-    ethernetBitrate: {
-        key: 'tizen.ethernetBitrate',
-        defaultValue: true,
-        label: { en: 'Full quality on Ethernet', fr: 'Qualité maximale en Ethernet' },
-        description: {
-            en: 'On a wired connection, the quality for the local network is 120 Mbps instead of the bandwidth test of Jellyfin, which often underestimates the network and converts the 4K videos. Only while that quality is left on Auto; Wi-Fi keeps the test. From the next playback.',
-            fr: "En connexion filaire, la qualité pour le réseau local est de 120 Mbit/s au lieu du test de débit de Jellyfin, qui sous-estime souvent le réseau et convertit les vidéos 4K. Seulement tant que cette qualité est laissée sur Auto ; le Wi-Fi garde le test. À partir de la prochaine lecture."
-        }
-    },
-    voiceControl: {
-        key: 'tizen.voiceControl',
-        defaultValue: true,
-        label: { en: 'Voice control', fr: 'Commande vocale' },
-        description: {
-            en: 'The voice assistant of the TV (microphone key) drives the player: play, pause, stop, skip forward or back, go to a position, subtitles, and search. From the next start.',
-            fr: "L'assistant vocal de la TV (touche micro) pilote le lecteur : lecture, pause, stop, avance ou recul, aller à une position, sous-titres, et recherche. Au prochain démarrage."
-        }
-    },
-    tvCaptions: {
-        key: 'tizen.tvCaptions',
-        defaultValue: false,
-        label: { en: 'Subtitles with the look of the TV captions', fr: "Sous-titres avec l'apparence de ceux de la TV" },
-        description: {
-            en: 'The size, colours, background and edge of the subtitles follow the caption settings of the TV (Accessibility). Off: the subtitle settings of Jellyfin. From the next playback.',
-            fr: "La taille, les couleurs, le fond et le contour des sous-titres suivent les réglages des sous-titres de la TV (Accessibilité). Désactivé : les réglages de sous-titres de Jellyfin. À partir de la prochaine lecture."
-        }
-    },
-    backHidesApp: {
-        key: 'tizen.backHidesApp',
-        defaultValue: true,
-        label: { en: 'Back on the home screen keeps the app in the background', fr: "Retour sur l'accueil garde l'application en arrière-plan" },
-        description: {
-            en: 'Quitting with Back (within a second) only hides the app, for an instant return. Off: the app quits. Exit in the menu always quits.',
-            fr: "Quitter avec Retour (en moins d'une seconde) masque seulement l'application, pour un retour instantané. Désactivé : l'application se ferme. Quitter dans le menu la ferme toujours."
-        }
-    }
+    debug: { key: 'tizenDebug', defaultValue: false },
+    restartAfterBackground: { key: 'tizen.restartAfterBackground', defaultValue: true },
+    blockScreenSaver: { key: 'tizen.blockScreenSaver', defaultValue: true },
+    disableHevc: { key: 'tizen.disableHevc', defaultValue: false },
+    ethernetBitrate: { key: 'tizen.ethernetBitrate', defaultValue: true },
+    voiceControl: { key: 'tizen.voiceControl', defaultValue: true },
+    tvCaptions: { key: 'tizen.tvCaptions', defaultValue: false },
+    backHidesApp: { key: 'tizen.backHidesApp', defaultValue: true }
 };
 
 // The actions of a colour key (src/keys.ts)
-const COLOUR_KEY_ACTIONS: readonly (readonly [ColourKeyAction, Label])[] = [
-    ['subtitles', { en: 'Subtitles', fr: 'Sous-titres' }],
-    ['audio', { en: 'Audio track', fr: 'Piste audio' }],
-    ['settings', { en: 'Playback settings (speed, quality)', fr: 'Paramètres de lecture (vitesse, qualité)' }],
-    ['previousChapter', { en: 'Previous chapter', fr: 'Chapitre précédent' }],
-    ['nextChapter', { en: 'Next chapter', fr: 'Chapitre suivant' }],
-    ['osd', { en: 'Show the player controls', fr: 'Afficher les commandes du lecteur' }],
-    ['search', { en: 'Search', fr: 'Recherche' }],
-    ['none', { en: 'None', fr: 'Aucune' }]
-];
+const COLOUR_KEY_ACTIONS: readonly ColourKeyAction[] = ['subtitles', 'audio', 'settings', 'previousChapter', 'nextChapter', 'osd', 'search', 'none'];
 
-const colourKey = (defaultValue: ColourKeyAction, key: string, label: Label): Choice<ColourKeyAction> =>
-    ({ key: 'tizen.' + key, defaultValue, values: COLOUR_KEY_ACTIONS, label });
+const colourKey = (defaultValue: ColourKeyAction, key: string): Choice<ColourKeyAction> =>
+    ({ key: 'tizen.' + key, defaultValue, values: COLOUR_KEY_ACTIONS, labels: (text) => text.values.colourKey });
 
 const CHOICES: { [N in ChoiceName]: Choice<ChoiceValues[N]> } = {
     // A minute by default: when the server stops a converted stream (src/background.ts)
     restartDelay: {
         key: 'tizen.restartDelay',
         defaultValue: '60000',
-        values: [
-            ['30000', { en: '30 s', fr: '30 s' }],
-            ['60000', { en: '1 min', fr: '1 min' }],
-            ['120000', { en: '2 min', fr: '2 min' }],
-            ['300000', { en: '5 min', fr: '5 min' }]
-        ],
-        label: { en: 'Delay before the restart', fr: 'Délai avant la relance' },
-        description: {
-            en: 'The server stops a converted stream after about a minute in the background: with a longer delay, such a stream may resume at a wrong position.',
-            fr: 'Le serveur arrête un flux converti après environ une minute en arrière-plan : avec un délai plus long, ce flux peut reprendre à une mauvaise position.'
-        }
+        values: ['30000', '60000', '120000', '300000'],
+        labels: (text) => text.values.restartDelay
     },
-    keyRed: colourKey('subtitles', 'keyRed', { en: 'Red key', fr: 'Touche rouge' }),
-    keyGreen: colourKey('audio', 'keyGreen', { en: 'Green key', fr: 'Touche verte' }),
-    keyYellow: colourKey('settings', 'keyYellow', { en: 'Yellow key', fr: 'Touche jaune' }),
-    keyBlue: colourKey('search', 'keyBlue', { en: 'Blue key', fr: 'Touche bleue' }),
+    keyRed: colourKey('subtitles', 'keyRed'),
+    keyGreen: colourKey('audio', 'keyGreen'),
+    keyYellow: colourKey('settings', 'keyYellow'),
+    keyBlue: colourKey('search', 'keyBlue'),
     maxVideoResolution: {
         key: 'tizen.maxVideoResolution',
         defaultValue: 'panel',
-        values: [
-            ['panel', { en: 'Panel (4K on a UHD TV)', fr: 'Écran (4K sur une TV UHD)' }],
-            ['1080p', { en: '1080p', fr: '1080p' }]
-        ],
-        label: { en: 'Video resolution', fr: 'Résolution des vidéos' },
-        description: {
-            en: 'The resolution given to the server: 1080p plays the 4K videos converted to 1080p (less bandwidth). The TV chooses the resolution of the interface. From the next playback.',
-            fr: 'La résolution donnée au serveur : 1080p lit les vidéos 4K converties en 1080p (moins de débit). La TV choisit la résolution de l\'interface. À partir de la prochaine lecture.'
-        }
+        values: ['panel', '1080p'],
+        labels: (text) => text.values.maxVideoResolution
     },
     externalLinks: {
         key: 'tizen.externalLinks',
         defaultValue: 'browser',
-        values: [
-            ['browser', { en: 'Open in the TV browser', fr: 'Ouvrir dans le navigateur de la TV' }],
-            ['ignore', { en: 'Ignore', fr: 'Ignorer' }]
-        ],
-        label: { en: 'External links', fr: 'Liens externes' },
-        description: {
-            en: 'Links to other sites (IMDb, TMDB...) in the details of an item. Ignore: nothing opens.',
-            fr: "Liens vers d'autres sites (IMDb, TMDB...) dans les détails d'un élément. Ignorer : rien ne s'ouvre."
-        }
+        values: ['browser', 'ignore'],
+        labels: (text) => text.values.externalLinks
     }
 };
 
 // Dialog order, by section
 // after: markup below the options of the section (a button that is not a setting)
-const SETTINGS_SECTIONS: readonly { title: Label; note?: Label; names: readonly SettingName[]; after?: (lang: SettingsLanguage) => string }[] = [
-    { title: { en: 'Playback', fr: 'Lecture' }, names: ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc', 'ethernetBitrate'] },
-    {
-        title: { en: 'Remote control', fr: 'Télécommande' },
-        note: {
-            en: 'Colour keys: in the video player, Search on every page. CC and MTS stay subtitles and audio track, Tools the playback settings, the Search key the search.',
-            fr: 'Touches de couleur : dans le lecteur vidéo, Recherche sur toutes les pages. CC et MTS restent sous-titres et piste audio, Outils les paramètres de lecture, la touche Recherche la recherche.'
-        },
-        names: ['keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp', 'voiceControl']
-    },
-    { title: { en: 'Display', fr: 'Affichage' }, names: ['maxVideoResolution', 'tvCaptions'] },
-    { title: { en: 'Advanced', fr: 'Avancé' }, names: ['externalLinks', 'debug'], after: sendLogOption }
+const SETTINGS_SECTIONS: readonly { name: keyof Texts['sections']; names: readonly SettingName[]; after?: (text: Texts) => string }[] = [
+    { name: 'playback', names: ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc', 'ethernetBitrate'] },
+    { name: 'remote', names: ['keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp', 'voiceControl'] },
+    { name: 'display', names: ['maxVideoResolution', 'tvCaptions'] },
+    { name: 'advanced', names: ['externalLinks', 'debug'], after: sendLogOption }
 ];
 
 const isToggle = (name: SettingName): name is ToggleName => Object.hasOwn(TOGGLES, name);
@@ -219,7 +112,7 @@ function readSetting(name: ToggleName): boolean {
 function readChoice<N extends ChoiceName>(name: N): ChoiceValues[N] {
     const choice: Choice<string> = CHOICES[name];
     const value = readValue(choice.key);
-    return (choice.values.some(([known]) => known === value) ? value : choice.defaultValue) as ChoiceValues[N];
+    return (value !== null && choice.values.includes(value) ? value : choice.defaultValue) as ChoiceValues[N];
 }
 
 function writeSetting(name: ToggleName, value: boolean): void {
@@ -237,25 +130,9 @@ function writeChoice(name: ChoiceName, value: string): void {
     debugLog('Tizen setting', name, value);
 }
 
-// The language of jellyfin-web (its lang attribute), else of the TV
-function settingsLanguage(): SettingsLanguage {
-    const lang = document.documentElement.getAttribute('lang') || navigator.language || '';
-    return /^fr/i.test(lang) ? 'fr' : 'en';
-}
-
-const SETTINGS_TEXT: Record<SettingsLanguage, { title: string; close: string }> = {
-    en: { title: 'Tizen settings', close: 'Close' },
-    fr: { title: 'Paramètres Tizen', close: 'Fermer' }
-};
-
 // --- About ----------------------------------------------------------------------------------------
 
 const NOT_AVAILABLE = '—';
-
-const ABOUT_TEXT: Record<SettingsLanguage, { title: string; yes: string; no: string; automatic: string; ethernetDefault: string; keys: (count: number) => string; megabytes: string }> = {
-    en: { title: 'About', yes: 'Yes', no: 'No', automatic: 'Auto (bandwidth test)', ethernetDefault: 'Ethernet default', keys: (count) => (count === 1 ? '1 key' : `${count} keys`), megabytes: 'MB' },
-    fr: { title: 'À propos', yes: 'Oui', no: 'Non', automatic: 'Auto (test de débit)', ethernetDefault: 'défaut Ethernet', keys: (count) => (count > 1 ? `${count} touches` : `${count} touche`), megabytes: 'Mo' }
-};
 
 // Not getPanelScale: Full HD there is also "unknown"
 function getPanelName(): string | undefined {
@@ -314,46 +191,45 @@ function getAudioOutput(): string | undefined {
 }
 
 // The keys slower than a frame (src/diagnostics.ts): "p75 48 ms · max 220 ms · 35 keys"
-function describeKeyLatency(lang: SettingsLanguage): string | undefined {
+function describeKeyLatency(text: Texts['about']): string | undefined {
     const latency = getKeyLatency();
     if (!latency) return undefined;
-    const keys = ABOUT_TEXT[lang].keys(latency.count);
+    const keys = text.keys(latency.count);
     return latency.count ? `p75 ${latency.p75} ms · max ${latency.max} ms · ${keys}` : keys;
 }
 
-function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
-    const text = ABOUT_TEXT[lang];
+function aboutRows(text: Texts['about']): [label: string, value: string][] {
     const userAgent = (pattern: RegExp): string | undefined => pattern.exec(navigator.userAgent)?.[1];
     const resolution = systeminfo ? `${systeminfo.resolutionWidth} × ${systeminfo.resolutionHeight}` : '';
     return [
         // The placeholder of getAppVersion is not a version
-        [{ en: 'App version', fr: "Version de l'application" }, aboutValue(() => (AppInfo.appVersion === '0.0.0' ? undefined : AppInfo.appVersion))],
-        [{ en: 'Tizen', fr: 'Tizen' }, aboutValue(() => userAgent(/Tizen (\d+(?:\.\d+)?)/))],
-        [{ en: 'Chromium', fr: 'Chromium' }, aboutValue(() => userAgent(/\b(\d+\.\d+\.\d+\.\d+)\b/))],
-        [{ en: 'TV model', fr: 'Modèle de TV' }, aboutValue(getModel)],
+        [text.appVersion, aboutValue(() => (AppInfo.appVersion === '0.0.0' ? undefined : AppInfo.appVersion))],
+        [text.tizen, aboutValue(() => userAgent(/Tizen (\d+(?:\.\d+)?)/))],
+        [text.chromium, aboutValue(() => userAgent(/\b(\d+\.\d+\.\d+\.\d+)\b/))],
+        [text.model, aboutValue(getModel)],
         // The panel is only known with the product info, its resolution after AppHost.init
-        [{ en: 'Panel', fr: 'Écran' }, aboutValue(() => [getPanelName(), resolution].filter(Boolean).join(', '))],
-        [{ en: 'HDR', fr: 'HDR' }, aboutValue(() => {
+        [text.panel, aboutValue(() => [getPanelName(), resolution].filter(Boolean).join(', '))],
+        [text.hdr, aboutValue(() => {
             const hdr = getHdrSupport();
             return hdr === undefined ? undefined : hdr ? text.yes : text.no;
         })],
-        [{ en: 'Device id', fr: "Identifiant de l'appareil" }, aboutValue(() => (AppInfo.deviceId ? AppInfo.deviceId.slice(0, 8) + '…' : undefined))],
+        [text.deviceId, aboutValue(() => (AppInfo.deviceId ? AppInfo.deviceId.slice(0, 8) + '…' : undefined))],
         // Diagnostics
-        [{ en: 'Firmware', fr: 'Micrologiciel' }, aboutValue(() => getProductInfo((productinfo) => productinfo.getFirmware?.()))],
-        [{ en: 'Audio output', fr: 'Sortie audio' }, aboutValue(getAudioOutput)],
-        [{ en: 'Network', fr: 'Réseau' }, aboutValue(getConnectionInfo)],
-        [{ en: 'Local quality', fr: 'Qualité locale' }, aboutValue(() => {
+        [text.firmware, aboutValue(() => getProductInfo((productinfo) => productinfo.getFirmware?.()))],
+        [text.audioOutput, aboutValue(getAudioOutput)],
+        [text.network, aboutValue(getConnectionInfo)],
+        [text.localQuality, aboutValue(() => {
             const bitrate = getLocalBitrate();
             if (!bitrate) return text.automatic;
             return [`${bitrate.mbps} Mbps`, bitrate.ethernetDefault ? text.ethernetDefault : ''].filter(Boolean).join(', ');
         })],
-        [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)],
+        [text.codecs, aboutValue(getCodecSupport)],
         // The DOM of jellyfin-web (views kept in memory included) and the blurhash canvases
-        [{ en: 'Page', fr: 'Page' }, aboutValue(() => pageStats(lang))],
+        [text.page, aboutValue(() => pageStats(text))],
         // Responsiveness, since the start
-        [{ en: 'Keys slower than a frame', fr: "Touches plus lentes qu'une image" }, aboutValue(() => describeKeyLatency(lang))],
-        [{ en: 'Long animation frames', fr: "Images d'animation longues" }, aboutValue(() => getLongAnimationFrames()?.toString())],
-        [{ en: 'JS memory', fr: 'Mémoire JS' }, aboutValue(() => {
+        [text.keyLatency, aboutValue(() => describeKeyLatency(text))],
+        [text.longFrames, aboutValue(() => getLongAnimationFrames()?.toString())],
+        [text.jsMemory, aboutValue(() => {
             const heap = getJsHeapSize();
             return heap === undefined ? undefined : `${heap} ${text.megabytes}`;
         })]
@@ -395,7 +271,7 @@ function addSettingsEntry(page: HTMLElement): void {
     entry.setAttribute('aria-haspopup', 'dialog');
     entry.innerHTML = '<div class="listItem">'
         + '<span class="material-icons listItemIcon listItemIcon-transparent settings_remote" aria-hidden="true"></span>'
-        + '<div class="listItemBody"><div class="listItemBodyText">Tizen</div></div>'
+        + `<div class="listItemBody"><div class="listItemBodyText">${texts().settings.entry}</div></div>`
         + '</div>';
     entry.addEventListener('click', (click) => {
         // Not the # link: jellyfin-web would navigate
@@ -413,7 +289,7 @@ interface SettingsDialog {
     container: HTMLElement;
     element: HTMLDialogElement;
     opener: HTMLElement;
-    lang: SettingsLanguage;
+    lang: Language;
 }
 
 let settingsDialog: SettingsDialog | null = null;
@@ -434,62 +310,62 @@ const STATUS_CLASS = 'tizenSettingsStatus';
 // The id of the description of an option: read by the screen reader with the option
 const descriptionId = (name: SettingName): string => 'tizenSettingsDescription-' + name;
 
-function toggleOption(name: ToggleName, lang: SettingsLanguage): string {
-    const setting = TOGGLES[name];
+function toggleOption(name: ToggleName, text: Texts): string {
+    const setting = text.toggles[name];
     return '<div class="checkboxContainer checkboxContainer-withDescription">'
         + '<label class="emby-checkbox-label">'
         + `<input type="checkbox" class="emby-checkbox" data-setting="${name}" aria-describedby="${descriptionId(name)}">`
-        + `<span class="checkboxLabel">${setting.label[lang]}</span>`
+        + `<span class="checkboxLabel">${setting.label}</span>`
         + '<span class="checkboxOutline">'
         + '<span class="material-icons checkboxIcon checkboxIcon-checked check" aria-hidden="true"></span>'
         + '<span class="material-icons checkboxIcon checkboxIcon-unchecked" aria-hidden="true"></span>'
         + '</span></label>'
-        + `<div class="fieldDescription checkboxFieldDescription" id="${descriptionId(name)}">${setting.description[lang]}</div>`
+        + `<div class="fieldDescription checkboxFieldDescription" id="${descriptionId(name)}">${setting.description}</div>`
         + '</div>';
 }
 
 // A selector: Left and Right (or Enter, or a click) go through its values
-function choiceOption(name: ChoiceName, lang: SettingsLanguage): string {
-    const choice: Choice<string> = CHOICES[name];
-    const describedBy = choice.description ? ` aria-describedby="${descriptionId(name)}"` : '';
+function choiceOption(name: ChoiceName, text: Texts): string {
+    const option: OptionText = text.choices[name];
+    const describedBy = option.description ? ` aria-describedby="${descriptionId(name)}"` : '';
     return '<div class="tizenSettingsChoiceContainer">'
         + `<button type="button" class="${CHOICE_CLASS}" data-setting="${name}"${describedBy}>`
-        + `<span class="tizenSettingsChoiceLabel">${choice.label[lang]}</span>`
+        + `<span class="tizenSettingsChoiceLabel">${option.label}</span>`
         + '<span class="tizenSettingsChoiceValue"></span></button>'
-        + (choice.description ? `<div class="fieldDescription" id="${descriptionId(name)}">${choice.description[lang]}</div>` : '')
+        + (option.description ? `<div class="fieldDescription" id="${descriptionId(name)}">${option.description}</div>` : '')
         + '</div>';
 }
 
 // The label of the value of a selector
-function choiceValueLabel(name: ChoiceName, lang: SettingsLanguage): string {
+function choiceValueLabel(name: ChoiceName, text: Texts): string {
     const choice: Choice<string> = CHOICES[name];
     const value = readChoice(name);
-    return choice.values.find(([known]) => known === value)?.[1][lang] ?? value;
+    return choice.labels(text)[value] ?? value;
 }
 
 // The value between arrows that the screen reader does not read
-function showChoice(button: HTMLElement, lang: SettingsLanguage): void {
+function showChoice(button: HTMLElement, text: Texts): void {
     const shown = button.querySelector('.tizenSettingsChoiceValue');
     if (!shown) return;
-    const arrow = (text: string): HTMLElement => {
+    const arrow = (symbol: string): HTMLElement => {
         const span = document.createElement('span');
         span.setAttribute('aria-hidden', 'true');
-        span.textContent = text;
+        span.textContent = symbol;
         return span;
     };
-    shown.replaceChildren(arrow('‹ '), choiceValueLabel(button.dataset.setting as ChoiceName, lang), arrow(' ›'));
+    shown.replaceChildren(arrow('‹ '), choiceValueLabel(button.dataset.setting as ChoiceName, text), arrow(' ›'));
 }
 
-function cycleChoice(button: HTMLElement, step: number, lang: SettingsLanguage): void {
+function cycleChoice(button: HTMLElement, step: number, text: Texts): void {
     const name = button.dataset.setting as ChoiceName;
-    const values = (CHOICES[name] as Choice<string>).values.map(([value]) => value);
+    const values: readonly string[] = CHOICES[name].values;
     const index = values.indexOf(readChoice(name));
     // Round: after the last value comes the first one
     writeChoice(name, values[(index + step + values.length) % values.length]!);
-    showChoice(button, lang);
+    showChoice(button, text);
     // The new value is announced: the text of the focused button changing may not be
     const status = button.closest('dialog')?.querySelector('.' + STATUS_CLASS);
-    if (status) status.textContent = CHOICES[name].label[lang] + ' : ' + choiceValueLabel(name, lang);
+    if (status) status.textContent = text.settings.announce(text.choices[name].label, choiceValueLabel(name, text));
 }
 
 // --- Diagnostic log (src/diagnostics.ts) ----------------------------------------------------------
@@ -497,32 +373,10 @@ function cycleChoice(button: HTMLElement, step: number, lang: SettingsLanguage):
 const SEND_LOG_CLASS = 'tizenSettingsSendLog';
 const SEND_LOG_RESULT_ID = 'tizenSettingsSendLogResult';
 
-const SEND_LOG_TEXT: Record<SettingsLanguage, Record<'label' | 'description' | 'sending' | DiagnosticFailure, string> & { sent: (fileName: string) => string }> = {
-    en: {
-        label: 'Send the diagnostic log to the server',
-        description: 'The last warnings and errors of the app, with the TV model and versions (no password, token nor address of a stream), for the administrator of the server: a file in its log directory (Dashboard, Logs).',
-        sending: 'Sending the diagnostic log…',
-        sent: (fileName) => `Diagnostic log sent to the server: ${fileName}`,
-        signedOut: 'Not sent: sign in to a server first.',
-        refused: 'Not sent: the server refuses the logs of the apps (AllowClientLogUpload of its configuration).',
-        failed: 'Not sent: the server cannot be reached'
-    },
-    fr: {
-        label: 'Envoyer le journal de diagnostic au serveur',
-        description: "Les derniers avertissements et erreurs de l'application, avec le modèle de TV et les versions (ni mot de passe, ni jeton, ni adresse de flux), pour l'administrateur du serveur : un fichier dans son dossier des journaux (Tableau de bord, Journaux).",
-        sending: 'Envoi du journal de diagnostic…',
-        sent: (fileName) => `Journal de diagnostic envoyé au serveur : ${fileName}`,
-        signedOut: "Non envoyé : connectez-vous d'abord à un serveur.",
-        refused: "Non envoyé : le serveur refuse les journaux des applications (AllowClientLogUpload de sa configuration).",
-        failed: 'Non envoyé : le serveur est injoignable'
-    }
-};
-
-function sendLogOption(lang: SettingsLanguage): string {
-    const text = SEND_LOG_TEXT[lang];
+function sendLogOption(text: Texts): string {
     return '<div class="tizenSettingsChoiceContainer">'
-        + `<button type="button" class="${SEND_LOG_CLASS}" aria-describedby="${SEND_LOG_RESULT_ID}">${text.label}</button>`
-        + `<div class="fieldDescription" id="${SEND_LOG_RESULT_ID}">${text.description}</div>`
+        + `<button type="button" class="${SEND_LOG_CLASS}" aria-describedby="${SEND_LOG_RESULT_ID}">${text.sendLog.label}</button>`
+        + `<div class="fieldDescription" id="${SEND_LOG_RESULT_ID}">${text.sendLog.description}</div>`
         + '</div>';
 }
 
@@ -540,15 +394,14 @@ let sendingLog = false;
 async function sendLogFromDialog(dialog: SettingsDialog): Promise<void> {
     if (sendingLog) return;
     sendingLog = true;
-    const text = SEND_LOG_TEXT[dialog.lang];
+    const text = texts(dialog.lang).sendLog;
     showSendLogResult(dialog, text.sending);
     let message: string;
     try {
         message = text.sent(await sendDiagnosticLog());
     } catch (error) {
         const reason = error instanceof DiagnosticSendError ? error.reason : 'failed';
-        // The detail of a failure (HTTP status, network error) helps the administrator
-        message = reason === 'failed' ? `${text.failed} (${(error as Error).message}).` : text[reason];
+        message = reason === 'failed' ? text.failed((error as Error).message) : text[reason];
         console.warn('Cannot send the diagnostic log', error);
     } finally {
         sendingLog = false;
@@ -556,11 +409,11 @@ async function sendLogFromDialog(dialog: SettingsDialog): Promise<void> {
     showSendLogResult(dialog, message);
 }
 
-function aboutSection(lang: SettingsLanguage): string {
-    return `<h2 class="sectionTitle tizenSettingsSection">${ABOUT_TEXT[lang].title}</h2>`
+function aboutSection(text: Texts['about']): string {
+    return `<h2 class="sectionTitle tizenSettingsSection">${text.title}</h2>`
         + '<div class="tizenSettingsAbout">'
-        + aboutRows(lang).map(([label, value]) => '<div class="tizenSettingsAboutRow">'
-            + `<span class="tizenSettingsAboutLabel">${label[lang]}</span>`
+        + aboutRows(text).map(([label, value]) => '<div class="tizenSettingsAboutRow">'
+            + `<span class="tizenSettingsAboutLabel">${label}</span>`
             + `<span class="tizenSettingsAboutValue">${escapeHtml(value)}</span></div>`).join('')
         + '</div>';
 }
@@ -606,23 +459,26 @@ function addSettingsStyle(): void {
 // handled by onSettingsKeyDown
 function openSettingsDialog(opener: HTMLElement): void {
     if (settingsDialog) return;
-    const lang = settingsLanguage();
-    const text = SETTINGS_TEXT[lang];
+    const lang = textLanguage();
+    const text = texts(lang);
 
-    const sections = SETTINGS_SECTIONS.map((section) => `<h2 class="sectionTitle tizenSettingsSection">${section.title[lang]}</h2>`
-        + (section.note ? `<div class="fieldDescription tizenSettingsNote">${section.note[lang]}</div>` : '')
-        + section.names.map((name) => (isToggle(name) ? toggleOption(name, lang) : choiceOption(name, lang))).join('')
-        + (section.after?.(lang) ?? '')).join('');
+    const sections = SETTINGS_SECTIONS.map((section) => {
+        const heading: SectionText = text.sections[section.name];
+        return `<h2 class="sectionTitle tizenSettingsSection">${heading.title}</h2>`
+            + (heading.note ? `<div class="fieldDescription tizenSettingsNote">${heading.note}</div>` : '')
+            + section.names.map((name) => (isToggle(name) ? toggleOption(name, text) : choiceOption(name, text))).join('')
+            + (section.after?.(text) ?? '');
+    }).join('');
 
     const container = document.createElement('div');
     container.className = 'dialogContainer tizenSettings';
     // Its name is its title, the first heading (h1) of the dialog, above the sections (h2)
     container.innerHTML = `<dialog class="focuscontainer dialog formDialog opened tizenSettingsDialog" lang="${lang}" aria-labelledby="${SETTINGS_TITLE_ID}">`
-        + `<div class="formDialogHeader"><h1 id="${SETTINGS_TITLE_ID}" class="formDialogHeaderTitle">${text.title}</h1></div>`
+        + `<div class="formDialogHeader"><h1 id="${SETTINGS_TITLE_ID}" class="formDialogHeaderTitle">${text.settings.title}</h1></div>`
         + '<div class="formDialogContent"><div class="dialogContentInner">'
         + sections
-        + aboutSection(lang)
-        + `<button type="button" class="raised button-cancel block emby-button tizenSettingsClose">${text.close}</button>`
+        + aboutSection(text.about)
+        + `<button type="button" class="raised button-cancel block emby-button tizenSettingsClose">${text.settings.close}</button>`
         + `</div></div><div class="${STATUS_CLASS}" role="status"></div></dialog>`;
     const element = container.querySelector('dialog')!;
     // The first option gets the focus when the dialog opens
@@ -635,8 +491,8 @@ function openSettingsDialog(opener: HTMLElement): void {
         input.addEventListener('change', () => writeSetting(name, input.checked));
     }
     for (const button of Array.from(container.querySelectorAll<HTMLElement>('.' + CHOICE_CLASS))) {
-        showChoice(button, lang);
-        button.addEventListener('click', () => cycleChoice(button, 1, lang));
+        showChoice(button, text);
+        button.addEventListener('click', () => cycleChoice(button, 1, text));
     }
     container.querySelector('.tizenSettingsClose')?.addEventListener('click', closeSettingsDialog);
     // settingsDialog is set below, before any click
@@ -696,13 +552,13 @@ function onSettingsKeyDown(e: KeyboardEvent): void {
         focusSettingsItem(items[index + 1]);
     } else if (key === KEY_LEFT || key === KEY_RIGHT) {
         // On a checkbox or Close: nothing
-        if (choice) cycleChoice(choice, key === KEY_RIGHT ? 1 : -1, dialog.lang);
+        if (choice) cycleChoice(choice, key === KEY_RIGHT ? 1 : -1, texts(dialog.lang));
     } else if (key === KEY_ENTER || key === KEY_SPACE) {
         if (focused instanceof HTMLInputElement) {
             focused.checked = !focused.checked;
             writeSetting(focused.dataset.setting as ToggleName, focused.checked);
         } else if (choice) {
-            cycleChoice(choice, 1, dialog.lang);
+            cycleChoice(choice, 1, texts(dialog.lang));
         } else if (focused?.classList.contains(SEND_LOG_CLASS)) {
             void sendLogFromDialog(dialog);
         } else if (focused) {
