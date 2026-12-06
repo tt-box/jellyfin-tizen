@@ -50,7 +50,7 @@ Press Home, check an input, come back: the playback paused when the app went to 
 
 ### 🎮 The whole remote works
 
-Play/Pause/Stop/⏪⏩, ⏮⏭, **Channel +/−** for the next/previous item, **0–9** to jump to 0–90 %, **colour keys** (subtitles, audio, playback settings, search by default, each one configurable), **CC** and **MTS**, **Info** (playback statistics), **Search** and **Tools** (playback settings), **Green skips the intro or the credits** (a message says so when one starts), and **Back on the home screen hides the app** for an instant return. → [Remote control](#remote-control)
+Play/Pause/Stop/⏪⏩, ⏮⏭, **Channel +/−** to page through the rows and grids, to zap on **Live TV** (with **0–9** to type a channel number) and for the next/previous item of other videos, **0–9** to jump to 0–90 %, **colour keys** (subtitles, audio, playback settings, search by default, each one configurable), **CC** and **MTS**, **Info** (playback statistics), **Search** and **Tools** (playback settings), **Green skips the intro or the credits** (a message says so when one starts), and **Back on the home screen hides the app** for an instant return. → [Remote control](#remote-control)
 
 ### 🎙️ Voice control
 
@@ -91,8 +91,8 @@ A typed adapter with **300+ tests** on fake Tizen APIs (every limit tested on bo
 | --- | --- |
 | Play, Pause, Stop, ⏪ ⏩ | playback control |
 | ⏮ ⏭ | previous / next item of the queue |
-| Channel + / − | next / previous item of the queue (video player) |
-| 0–9 | seek to 0 %–90 % (video player) |
+| Channel + / − | previous / next page of the focused row or grid (12 items); next / previous channel by number on Live TV; next / previous item of the queue (other videos) |
+| 0–9 | Live TV: channel number (digits typed within 1.5 s, tuned after); other videos: seek to 0 %–90 % |
 | Red | subtitle menu (video player) by default, configurable |
 | Green | audio track menu (video player) by default, configurable |
 | Green during an intro, credits, recap, preview or commercial | skips it: the end of the media segment of the server (Jellyfin 10.10+, `/MediaSegments`), a message (« Passer l'intro : touche verte ») when it starts; without segments on the server, Green keeps its action |
@@ -105,6 +105,8 @@ A typed adapter with **300+ tests** on fake Tizen APIs (every limit tested on bo
 | Back on the home screen | puts the app in the background (instant return); *Exit* in the menu quits it (see the *Tizen* settings) |
 
 The colour keys are on the "123" on-screen keypad of the SolarCell remotes. Each one can be given another action in the *Tizen* settings: subtitles, audio track, playback settings (speed, quality), previous or next chapter (clicks of the buttons of the video player, which jellyfin-web hides when there is nothing to choose: one audio track, no chapters), show the player controls (as Up), search (on every page, as Blue) or none (the key goes to Jellyfin Web as it is). The other actions only work in the video player.
+
+On Live TV, the channel tuned (or the digits being typed) shows at the top right for a moment; the channels are those of the server (`LiveTv/Channels`), in the order of their number, and the channel is played through the remote control API of the server (`PlayNow`), as from a phone. Whether the video is a Live TV channel is asked to the server (the session of the TV) once per stream: until it answers, the first key of a new stream waits for it.
 
 Only the keys the remote of the TV has are registered (`tvinputdevice.getSupportedKeys`).
 
@@ -235,7 +237,7 @@ JELLYFIN_WEB_DIR=/path/to/jellyfin-web/dist npm run build  # from another place
 
 If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above. `npm run build` compiles the adapter itself; `npm run adapter` rebuilds only `www/tizen.js` after a change in `src/` (tests, quick checks).
 
-> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) that also builds the adapter: TypeScript 7 (`tsc`) compiles the parts of the adapter in `src/` (core, device, display, profile, links, shell, keys, screensaver, volume, network, captions, voice, segments, stats, background, blurhash, diagnostics, settings, main), and `scripts/adapter.ts` joins them, in order, into one closure, `www/tizen.js`. Use `npm run typecheck` to check types without building.
+> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) that also builds the adapter: TypeScript 7 (`tsc`) compiles the parts of the adapter in `src/` (core, device, display, profile, links, shell, keys, channels, screensaver, volume, network, captions, voice, segments, stats, background, blurhash, diagnostics, settings, main), and `scripts/adapter.ts` joins them, in order, into one closure, `www/tizen.js`. Use `npm run typecheck` to check types without building.
 
 > The adapter is compiled to ES2024 for Chromium 130: it needs a TV with Tizen 10.0+ (2026 models).
 
@@ -338,6 +340,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `src/links.ts` | External links (http/https only) opened in the TV browser, or ignored (Tizen settings) |
 | `src/shell.ts` | `window.NativeShell`: init, device profile, exit (Back on the home screen hides the app), layout, screen, features |
 | `src/keys.ts` | Remote keys: registration (the keys of the remote only), Pause, Channel +/−, digits, colour keys (action of the Tizen settings: player button, search, player controls or none), CC/MTS, Info (playback statistics, `src/stats.ts`), Search, Tools, Samsung keyboard Done/Cancel |
+| `src/channels.ts` | Channel +/− and digits beyond the seek: paging of the rows and grids (the `pageup`/`pagedown` command of Jellyfin Web, else the focus moved 12 items), Live TV zap by channel number and channel number typed, with its overlay |
 | `src/screensaver.ts` | TV screen saver off during the playback only (a call without an answer is retried after 10 s), unless turned off in the Tizen settings |
 | `src/volume.ts` | Volume commands of the remote control apps (`GeneralCommand` `SetVolume`, `VolumeUp`/`VolumeDown`, `Mute`/`Unmute`/`ToggleMute`) taken from the server websockets (`window.WebSocket` subclassed, sockets ending in `/socket`, a command on both sockets of the session applied once) and applied to the TV (`tizen.tvaudiocontrol`); TV volume and mute in the playback reports, sent again when the TV volume changes |
 | `src/network.ts` | Network of the TV (`webapis.network`): the wait of the restart for the gateway, the connection shown in *About*, the full local quality on Ethernet |
@@ -393,6 +396,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `test/adapter/shell.test.ts` | Supported features (any case), layout, app name and version, adapter loaded twice, failing install, `localStorage` that throws, unreadable app version, persistent storage granted or refused |
 | `test/adapter/tizen10.test.ts` | The adapter gets only the builtins of Chromium 130 (none of `test/fixtures/chromium.ts`), NodeLists and selectors of its realm; Tizen 10 smoke test |
 | `test/adapter/keys.test.ts` | Key registration (batch, failing batch or key), Pause, digits 0–9, Channel +/−, trusted events only, dialogs and text fields, Samsung keyboard, colour keys (default mapping, each action of the settings: player buttons, hidden chapter buttons, None, search on every page, player controls in the video player only, CC/MTS fixed, change applied at the next key), Info outside the player, Blue, Back 999/1000 ms |
+| `test/adapter/channels.test.ts` | Paging of a grid and a list (both ends, hidden items, rows with their own paging, nothing focused, dialogs); Live TV: zap by number around the list (decimal numbers, channels without a number, `Number` field), channel list kept 10 min, item asked once per stream, digits within 1.5 s (leading 0, 4 digits at most, unknown number in English and French, current channel, player left), overlay, other videos unchanged, no ApiClient/session/Live TV API, failures |
 | `test/adapter/screensaver.test.ts` | Off during the playback only, several media, retries after 5 s doubling up to 60 s, call without an answer (9 999/10 000 ms) and its late answer, no appcommon API |
 | `test/adapter/background.test.ts` | Short background, Tizen pause 1499/1500 ms, position 5/5.5 s, long background 59 999/60 000 ms, server stream restart (streams of the report, of the session, of the URL; live TV, NaN duration, position 0, other server), waits for the session and the network, 8 attempts, restart given up (hidden again, player closed, another source), restart message (French and English, hours, 4 s then removed after its fade, none when given up), what counts as the new playback (theme song, same source, new video element), no-report warning at 29 999/30 000 ms once per playback and re-armed after a pause; media events queued as tasks (a Tizen pause whose event comes after the hide) |
 | `test/adapter/blurhash.test.ts` | Canvas removed at the end of the fade-in (normal and fast), kept while the image loads (`data-src`), other animations and canvases untouched, event stopped on the image, canvas inserted late (shown image, loading image, running or finished fade-in), no `MutationObserver`; *About* page stats in English and French |

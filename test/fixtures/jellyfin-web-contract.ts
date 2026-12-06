@@ -74,6 +74,14 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'the profile builder names HEVC "hevc" in its codec lists', files: MAIN, needle: '.push("hevc")' },
     { what: 'the profile builder names HEVC "hevc" in its codec profiles', files: MAIN, needle: 'Codec:"hevc"' },
 
+    // Channel +/- and Live TV (src/channels.ts)
+    { what: 'the rows with data-navcommands page 12 items on the pageup command', files: ANY, needle: /"pageup"===\w\?\(\w+\.\w+\.moveFocus\(\w\.target,this,"\."\+this\.getAttribute\("data-navcommands"\),-12\)/ },
+    { what: 'the rows with data-navcommands page 12 items on the pagedown command', files: ANY, needle: /"pagedown"===\w&&\(\w+\.\w+\.moveFocus\(\w\.target,this,"\."\+this\.getAttribute\("data-navcommands"\),12\)/ },
+    { what: 'the commands of the input manager are "command" events with detail.command', files: MAIN, needle: 'new CustomEvent("command",{detail:{command:e},bubbles:!0,cancelable:!0})' },
+    { what: 'ApiClient.getLiveTvChannels asks LiveTv/Channels with the query', files: ANY, needle: 'key:"getLiveTvChannels",value:function(e){var t=this.getUrl("LiveTv/Channels",e||{})' },
+    { what: 'ApiClient.getCurrentUserId', files: ANY, needle: 'key:"getCurrentUserId"' },
+    { what: 'a Live TV channel plays as an item of Type TvChannel', files: VIDEO_PLAYER, needle: '"TvChannel"===e.Type' },
+
     // Background restart (src/background.ts)
     { what: 'the playback manager reports the start', files: MAIN, needle: /,"reportPlaybackStart"\)/ },
     { what: 'the playback manager reports the progress', files: MAIN, needle: /,"reportPlaybackProgress"[,)]/ },

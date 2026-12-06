@@ -218,7 +218,7 @@ interface JellyfinTranscodingInfo {
 /** A session of the server (the fields the adapter reads) */
 interface JellyfinSession {
     Id: string;
-    NowPlayingItem?: { Id?: string; MediaStreams?: JellyfinMediaStream[] } | null;
+    NowPlayingItem?: { Id?: string; Type?: string; MediaStreams?: JellyfinMediaStream[] } | null;
     PlayState?: {
         MediaSourceId?: string | null;
         AudioStreamIndex?: number | null;
@@ -229,6 +229,14 @@ interface JellyfinSession {
     TranscodingInfo?: JellyfinTranscodingInfo | null;
 }
 
+/** A Live TV channel of the server (the fields the adapter reads) */
+interface LiveTvChannel {
+    Id: string;
+    Name?: string;
+    ChannelNumber?: string | null;
+    Number?: string | null;
+}
+
 /** The jellyfin-apiclient instance of jellyfin-web (window.ApiClient) */
 interface JellyfinApiClient {
     deviceId(): string;
@@ -236,6 +244,9 @@ interface JellyfinApiClient {
     getSessions(query: Record<string, string>): Promise<JellyfinSession[]>;
     /** The token of the signed-in user, null when signed out (jellyfin-apiclient) */
     accessToken?(): string | null;
+    getCurrentUserId?(): string;
+    /** GET LiveTv/Channels with the query */
+    getLiveTvChannels?(query: Record<string, string | boolean>): Promise<{ Items?: LiveTvChannel[] }>;
     getUrl(name: string, params?: Record<string, string | number>): string;
     /** data: the body (a string is sent as it is); dataType 'json': resolves the parsed answer */
     ajax(request: { type: string; url: string; data?: string; contentType?: string; dataType?: 'json' | 'text' }): Promise<unknown>;

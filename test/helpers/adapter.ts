@@ -151,6 +151,16 @@ export class FakeKeyboardEvent extends FakeEvent {
     }
 }
 
+/** The CustomEvent of the adapter realm (the command events of jellyfin-web) */
+export class FakeCustomEvent extends FakeEvent {
+    readonly detail: unknown;
+
+    constructor(type: string, init: FakeEventInit & { detail?: unknown } = {}) {
+        super(type, init);
+        this.detail = init.detail ?? null;
+    }
+}
+
 type Listener = ((event: FakeEvent) => void) | { handleEvent(event: FakeEvent): void };
 type ListenerOptions = boolean | { capture?: boolean; once?: boolean; passive?: boolean } | undefined;
 interface Registration { listener: Listener; capture: boolean; once: boolean; removed: boolean }
@@ -751,11 +761,16 @@ export interface FakeApiClient {
     getSessions?(query: Record<string, string>): Promise<FakeSession[]>;
     /** The token of the signed-in user, null when signed out */
     accessToken?(): string | null;
+    getCurrentUserId?(): string;
+    getLiveTvChannels?(query: Record<string, string | boolean>): Promise<{ Items?: FakeChannel[] }>;
     getUrl?(name: string, params?: Record<string, string | number>): string;
     ajax?(request: AjaxRequest): Promise<unknown>;
     reportPlaybackStart?(info: PlaybackReport): unknown;
     reportPlaybackProgress?(info: PlaybackReport): unknown;
 }
+
+/** A Live TV channel, as getLiveTvChannels gives it */
+export interface FakeChannel { Id: string; Name?: string; ChannelNumber?: string | null; Number?: string | null }
 
 /** A request of ApiClient.ajax: data is the body, dataType 'json' resolves the parsed answer */
 export interface AjaxRequest { type: string; url: string; data?: string; contentType?: string; dataType?: string }
@@ -763,7 +778,7 @@ export interface AjaxRequest { type: string; url: string; data?: string; content
 /** A session of the server, as getSessions gives it */
 export interface FakeSession {
     Id: string;
-    NowPlayingItem?: { Id?: string; MediaStreams?: FakeMediaStream[] } | null;
+    NowPlayingItem?: { Id?: string; Type?: string; MediaStreams?: FakeMediaStream[] } | null;
     PlayState?: { MediaSourceId?: string | null; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null; PlayMethod?: string | null } | null;
     TranscodingInfo?: {
         VideoCodec?: string | null; AudioCodec?: string | null; Width?: number | null; Height?: number | null; Bitrate?: number | null;
@@ -1213,6 +1228,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         dispatchEvent: windowTarget.dispatchEvent,
         Event: FakeEvent,
         KeyboardEvent: FakeKeyboardEvent,
+        CustomEvent: FakeCustomEvent,
         EventTarget,
         Node,
         Element,
