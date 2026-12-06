@@ -20,6 +20,14 @@ function writeStorage(key: string, value: string): void {
     }
 }
 
+function removeStorage(key: string): void {
+    try {
+        localStorage.removeItem(key);
+    } catch (error) {
+        console.warn(`Cannot remove ${key}`, error);
+    }
+}
+
 // When the adapter started: the startup times of the debug logs are from it
 const STARTED_AT = Date.now();
 

@@ -5,7 +5,7 @@ type SettingsLanguage = 'en' | 'fr';
 type Label = Record<SettingsLanguage, string>;
 
 // On/off options: 'true' or 'false' in localStorage
-type ToggleName = 'debug' | 'restartAfterBackground' | 'blockScreenSaver' | 'disableHevc' | 'backHidesApp' | 'tvCaptions' | 'voiceControl';
+type ToggleName = 'debug' | 'restartAfterBackground' | 'blockScreenSaver' | 'disableHevc' | 'ethernetBitrate' | 'backHidesApp' | 'tvCaptions' | 'voiceControl';
 
 // Options with a list of values (stored as they are)
 interface ChoiceValues {
@@ -73,6 +73,15 @@ const TOGGLES: Record<ToggleName, Toggle> = {
         description: {
             en: 'The server converts the HEVC videos to H.264, for files whose HEVC playback fails (more work for the server). From the next playback.',
             fr: 'Le serveur convertit les vidéos HEVC en H.264, pour les fichiers dont la lecture HEVC échoue (plus de travail pour le serveur). À partir de la prochaine lecture.'
+        }
+    },
+    ethernetBitrate: {
+        key: 'tizen.ethernetBitrate',
+        defaultValue: true,
+        label: { en: 'Full quality on Ethernet', fr: 'Qualité maximale en Ethernet' },
+        description: {
+            en: 'On a wired connection, the quality for the local network is 120 Mbps instead of the bandwidth test of Jellyfin, which often underestimates the network and converts the 4K videos. Only while that quality is left on Auto; Wi-Fi keeps the test. From the next playback.',
+            fr: "En connexion filaire, la qualité pour le réseau local est de 120 Mbit/s au lieu du test de débit de Jellyfin, qui sous-estime souvent le réseau et convertit les vidéos 4K. Seulement tant que cette qualité est laissée sur Auto ; le Wi-Fi garde le test. À partir de la prochaine lecture."
         }
     },
     voiceControl: {
@@ -171,7 +180,7 @@ const CHOICES: { [N in ChoiceName]: Choice<ChoiceValues[N]> } = {
 // Dialog order, by section
 // after: markup below the options of the section (a button that is not a setting)
 const SETTINGS_SECTIONS: readonly { title: Label; note?: Label; names: readonly SettingName[]; after?: (lang: SettingsLanguage) => string }[] = [
-    { title: { en: 'Playback', fr: 'Lecture' }, names: ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc'] },
+    { title: { en: 'Playback', fr: 'Lecture' }, names: ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc', 'ethernetBitrate'] },
     {
         title: { en: 'Remote control', fr: 'Télécommande' },
         note: {
@@ -219,6 +228,8 @@ function writeSetting(name: ToggleName, value: boolean): void {
     debugLog('Tizen setting', name, value);
     // A playback that goes on (audio) blocks the screen saver, or not, at once
     if (name === 'blockScreenSaver') refreshScreenSaver();
+    // The local quality of jellyfin-web is set or taken back at once
+    if (name === 'ethernetBitrate') applyEthernetBitrate();
 }
 
 function writeChoice(name: ChoiceName, value: string): void {
@@ -241,9 +252,9 @@ const SETTINGS_TEXT: Record<SettingsLanguage, { title: string; close: string }> 
 
 const NOT_AVAILABLE = '—';
 
-const ABOUT_TEXT: Record<SettingsLanguage, { title: string; yes: string; no: string }> = {
-    en: { title: 'About', yes: 'Yes', no: 'No' },
-    fr: { title: 'À propos', yes: 'Oui', no: 'Non' }
+const ABOUT_TEXT: Record<SettingsLanguage, { title: string; yes: string; no: string; automatic: string; ethernetDefault: string }> = {
+    en: { title: 'About', yes: 'Yes', no: 'No', automatic: 'Auto (bandwidth test)', ethernetDefault: 'Ethernet default' },
+    fr: { title: 'À propos', yes: 'Oui', no: 'Non', automatic: 'Auto (test de débit)', ethernetDefault: 'défaut Ethernet' }
 };
 
 // Not getPanelScale: Full HD there is also "unknown"
@@ -323,6 +334,11 @@ function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
         [{ en: 'Firmware', fr: 'Micrologiciel' }, aboutValue(() => getProductInfo((productinfo) => productinfo.getFirmware?.()))],
         [{ en: 'Audio output', fr: 'Sortie audio' }, aboutValue(getAudioOutput)],
         [{ en: 'Network', fr: 'Réseau' }, aboutValue(getConnectionInfo)],
+        [{ en: 'Local quality', fr: 'Qualité locale' }, aboutValue(() => {
+            const bitrate = getLocalBitrate();
+            if (!bitrate) return text.automatic;
+            return [`${bitrate.mbps} Mbps`, bitrate.ethernetDefault ? text.ethernetDefault : ''].filter(Boolean).join(', ');
+        })],
         [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)]
     ];
 }

@@ -10,6 +10,7 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['core', installCore],
     ['device', installAppInfo],
     ['profile', applyProfileDefaults],
+    ['bitrate', applyEthernetBitrate],
     ['links', installLinks],
     // Before keys: the keys of its dialog go to it first
     ['settings', installSettings],

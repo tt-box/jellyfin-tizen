@@ -42,7 +42,7 @@ function entries(adapter: Adapter): DomElement[] {
 const stored = (adapter: Adapter): string[] => [...adapter.store.keys()].filter((key) => key === 'tizenDebug' || key.startsWith('tizen.'));
 /** The options of the dialog, in their order: checkboxes, selectors and the button of the diagnostic log */
 const SEND_LOG = 'tizenSettingsSendLog';
-const ORDER = ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc', 'keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp',
+const ORDER = ['restartAfterBackground', 'restartDelay', 'blockScreenSaver', 'disableHevc', 'ethernetBitrate', 'keyRed', 'keyGreen', 'keyYellow', 'keyBlue', 'backHidesApp',
     'voiceControl', 'maxVideoResolution', 'tvCaptions', 'externalLinks', 'debug', SEND_LOG];
 const CLOSE = 'raised button-cancel block emby-button tizenSettingsClose';
 const text = (element: DomElement | null): string => (element as unknown as { textContent: string }).textContent;
@@ -138,7 +138,7 @@ test('the entry opens the dialog in sections, focused on the first option, with 
     const items = Array.from(adapter.document.querySelectorAll('.tizenSettingsDialog input, .tizenSettingsDialog button'));
     assert.deepEqual(items.map((item) => item.getAttribute('data-setting') ?? item.getAttribute('class')), [...ORDER, CLOSE]);
     assert.deepEqual(inputs(adapter).map((input) => [input.getAttribute('data-setting'), input.checked]),
-        [['restartAfterBackground', true], ['blockScreenSaver', true], ['disableHevc', false], ['backHidesApp', true], ['voiceControl', true], ['tvCaptions', false], ['debug', false]]);
+        [['restartAfterBackground', true], ['blockScreenSaver', true], ['disableHevc', false], ['ethernetBitrate', true], ['backHidesApp', true], ['voiceControl', true], ['tvCaptions', false], ['debug', false]]);
     for (const input of inputs(adapter)) {
         assert.ok(input.classList.contains('emby-checkbox'));
         assert.ok(input.closest('.emby-checkbox-label')!.querySelector('.checkboxLabel + .checkboxOutline .checkboxIcon-checked'));
@@ -156,8 +156,8 @@ test('the entry opens the dialog in sections, focused on the first option, with 
 test('the dialog shows the stored values, an unknown value is the default', () => {
     const adapter = openDialog({ storage: { tizenDebug: 'true', 'tizen.restartAfterBackground': 'false', 'tizen.backHidesApp': 'yes', 'tizen.disableHevc': 'true',
         'tizen.restartDelay': '300000', 'tizen.keyRed': 'nextChapter', 'tizen.keyGreen': 'Audio', 'tizen.keyBlue': 'none', 'tizen.externalLinks': 'ignore',
-        'tizen.maxVideoResolution': '720p' } });
-    assert.deepEqual(inputs(adapter).map((input) => input.checked), [false, true, true, true, true, false, true]);
+        'tizen.maxVideoResolution': '720p', 'tizen.ethernetBitrate': 'false' } });
+    assert.deepEqual(inputs(adapter).map((input) => input.checked), [false, true, true, false, true, true, false, true]);
     assert.deepEqual(['restartDelay', 'keyRed', 'keyGreen', 'keyBlue', 'maxVideoResolution', 'externalLinks'].map((name) => choice(adapter, name)),
         ['‹ 5 min ›', '‹ Next chapter ›', '‹ Audio track ›', '‹ None ›', '‹ Panel (4K on a UHD TV) ›', '‹ Ignore ›']);
 });
@@ -325,7 +325,7 @@ test('a colour key selector goes through every action', () => {
 
 test('a pointer click on a checkbox or a selector stores it too', () => {
     const adapter = openDialog();
-    const input = inputs(adapter)[6]!;
+    const input = inputs(adapter)[7]!;
     input.checked = true;
     input.dispatchEvent(new FakeEvent('change', { bubbles: true }));
     assert.equal(adapter.store.get('tizenDebug'), 'true');
@@ -460,6 +460,7 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
         ['Firmware', 'T-PTMFDEUC-1020.4'],
         ['Audio output', 'Dolby Digital Plus'],
         ['Network', 'Ethernet'],
+        ['Local quality', '120 Mbps, Ethernet default'],
         ['Codecs', 'HEVC 10-bit L6.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓ · DTS ✓ · TrueHD ✓']
     ]);
     // Read only: nothing to focus
@@ -489,7 +490,8 @@ test('About: a missing or failing API shows a dash, the dialog still opens', asy
     assert.deepEqual(about(missing).map(([, value]) => value).slice(0, 6), ['—', '—', '—', '—', '—', '—']);
     assert.match(about(missing)[6]![1]!, /^[0-9a-f]{8}…$/);
     // canPlayType answers '': no codec
-    assert.deepEqual(about(missing)[10], ['Codecs', 'HEVC 10-bit ✗ · AV1 ✗ · VP9 ✗ · E-AC-3 ✗ · FLAC ✗ · DTS ✗ · TrueHD ✗']);
+    assert.deepEqual(about(missing)[10], ['Local quality', 'Auto (bandwidth test)']);
+    assert.deepEqual(about(missing)[11], ['Codecs', 'HEVC 10-bit ✗ · AV1 ✗ · VP9 ✗ · E-AC-3 ✗ · FLAC ✗ · DTS ✗ · TrueHD ✗']);
     assert.ok(dialog(missing));
     missing.takeErrors();
 
@@ -776,7 +778,7 @@ test('external links ignored: nothing opens, a link still does not navigate the 
 
 test('a localStorage that throws: the defaults, a change applies until the restart', () => {
     const adapter = openDialog({ storageError: true });
-    assert.deepEqual(inputs(adapter).map((input) => input.checked), [true, true, false, true, true, false, false]);
+    assert.deepEqual(inputs(adapter).map((input) => input.checked), [true, true, false, true, true, true, false, false]);
     focusOn(adapter, 'externalLinks');
     adapter.press(KEY_RIGHT);
     assert.equal(choice(adapter, 'externalLinks'), '‹ Ignore ›');

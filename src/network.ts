@@ -50,15 +50,82 @@ function waitForNetwork(timeout = NETWORK_WAIT): Promise<boolean> {
     });
 }
 
+// webapis.network.getActiveConnectionType(): 0 none, 1 Wi-Fi, 3 Ethernet
+const CONNECTION_WIFI = 1;
+const CONNECTION_ETHERNET = 3;
+
 // The connection, for the About section: Ethernet, Wi-Fi (band and signal), or undefined
 function getConnectionInfo(): string | undefined {
     const network = getNetwork();
     if (!network) return undefined;
     const type = network.getActiveConnectionType();
-    if (type === 3) return 'Ethernet';
-    if (type !== 1) return type === 0 ? '—' : undefined;
+    if (type === CONNECTION_ETHERNET) return 'Ethernet';
+    if (type !== CONNECTION_WIFI) return type === 0 ? '—' : undefined;
     const frequency = network.getWiFiFrequency?.();
     const band = frequency ? (frequency >= 5900 ? '6 GHz' : frequency >= 5000 ? '5 GHz' : '2.4 GHz') : '';
     const level = network.getWiFiSignalStrengthLevel?.();
     return ['Wi-Fi', band, level ? level + '/5' : ''].filter(Boolean).join(', ');
+}
+
+// --- Bitrate on Ethernet --------------------------------------------------------------------------
+
+// The quality of jellyfin-web for the local network (appSettings, IsInNetwork true): its bandwidth
+// test (on by default) is short and often underestimates a wired network, so a 4K remux gets
+// transcoded. The internet keys (-Video-false) are left alone.
+const LOCAL_AUTO_BITRATE_KEY = 'enableautobitratebitrate-Video-true';
+const LOCAL_MAX_BITRATE_KEY = 'maxbitrate-Video-true';
+// 120 Mbps, the highest quality of jellyfin-web: a value out of its list leaves the quality selector
+// of the playback settings empty, and saving that page would turn the test back on
+const ETHERNET_MAX_BITRATE = '120000000';
+// Set when the adapter wrote the default above (not the user): only then is it taken back
+const ETHERNET_BITRATE_MARK = 'tizen.ethernetBitrateDefault';
+
+function isEthernet(): boolean {
+    try {
+        return getNetwork()?.getActiveConnectionType() === CONNECTION_ETHERNET;
+    } catch (error) {
+        debugLog('[tizen] network: getActiveConnectionType failed', error);
+        return false;
+    }
+}
+
+function hasEthernetBitrate(): boolean {
+    return readStorage(LOCAL_AUTO_BITRATE_KEY) === 'false' && readStorage(LOCAL_MAX_BITRATE_KEY) === ETHERNET_MAX_BITRATE;
+}
+
+/**
+ * On Ethernet (and the Tizen setting on), the local quality of jellyfin-web is 120 Mbps without its
+ * bandwidth test, as a default: only when the user has not chosen a local quality yet. On Wi-Fi or
+ * with the setting off, a default of the adapter is taken back (the test of jellyfin-web again).
+ * A quality the user chose since (playback settings, player menu) is theirs: never touched.
+ */
+function applyEthernetBitrate(): void {
+    const marked = readStorage(ETHERNET_BITRATE_MARK) === 'true';
+    if (marked && !hasEthernetBitrate()) {
+        removeStorage(ETHERNET_BITRATE_MARK);
+        debugLog('[tizen] bitrate: the local quality was changed by the user, kept');
+        return;
+    }
+    const wanted = isEthernet() && readSetting('ethernetBitrate');
+    if (wanted && !marked && readStorage(LOCAL_AUTO_BITRATE_KEY) === null) {
+        writeStorage(LOCAL_AUTO_BITRATE_KEY, 'false');
+        writeStorage(LOCAL_MAX_BITRATE_KEY, ETHERNET_MAX_BITRATE);
+        writeStorage(ETHERNET_BITRATE_MARK, 'true');
+        debugLog('[tizen] bitrate: Ethernet, local quality 120 Mbps without the bandwidth test');
+    } else if (!wanted && marked) {
+        removeStorage(LOCAL_AUTO_BITRATE_KEY);
+        removeStorage(LOCAL_MAX_BITRATE_KEY);
+        removeStorage(ETHERNET_BITRATE_MARK);
+        debugLog('[tizen] bitrate: back to the bandwidth test of jellyfin-web');
+    } else {
+        debugLog(`[tizen] bitrate: local quality left as it is (${wanted ? 'Ethernet' : 'no Ethernet or setting off'})`);
+    }
+}
+
+/** The local quality of jellyfin-web, for the About section: undefined when its test chooses it */
+function getLocalBitrate(): { mbps: number; ethernetDefault: boolean } | undefined {
+    if (readStorage(LOCAL_AUTO_BITRATE_KEY) !== 'false') return undefined;
+    // The fallback of jellyfin-web for a missing or unreadable value
+    const bitrate = parseInt(readStorage(LOCAL_MAX_BITRATE_KEY) ?? '0', 10) || 1500000;
+    return { mbps: bitrate / 1000000, ethernetDefault: readStorage(ETHERNET_BITRATE_MARK) === 'true' };
 }
