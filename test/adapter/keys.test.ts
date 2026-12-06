@@ -192,14 +192,14 @@ test('a colour key without its button on the page does nothing', () => {
     assert.deepEqual(receivedKeys(adapter), [405]);
 });
 
-test('Info shows the video OSD and Blue opens the search', () => {
+test('Blue opens the search; Info without a video in the player goes to jellyfin-web as it is (see stats.test.ts)', () => {
     const adapter = loadAdapter(TIZEN_10, { hash: '#/home' });
-    adapter.press(457);
+    assert.ok(!adapter.press(457).defaultPrevented);
     adapter.press(406);
     adapter.location.hash = '#/video';
-    adapter.press(457);
-    assert.deepEqual(dispatchedCodes(adapter), ['Find', 'ArrowUp']);
-    assert.deepEqual(receivedKeys(adapter), [457]);
+    assert.ok(!adapter.press(457).defaultPrevented);
+    assert.deepEqual(dispatchedCodes(adapter), ['Find']);
+    assert.deepEqual(receivedKeys(adapter), [457, 457]);
 });
 
 test('Back hides the app when jellyfin-web exits less than 1 s after it, the Exit menu quits', async () => {
@@ -301,7 +301,7 @@ test('the search on another colour key works on every page and in a dialog, not 
     assert.deepEqual(dispatchedCodes(adapter), ['Find', 'Find']);
 });
 
-test('the player controls on a colour key: in the video player only, as Info', () => {
+test('the player controls on a colour key: in the video player only, as Up', () => {
     const adapter = loadAdapter(TIZEN_10, { hash: '#/home', storage: { 'tizen.keyBlue': 'osd' } });
     assert.ok(!adapter.press(406).defaultPrevented); // no search any more
     adapter.location.hash = '#/video';

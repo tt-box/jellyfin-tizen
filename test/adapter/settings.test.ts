@@ -450,7 +450,7 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
     show(adapter);
     adapter.click(entries(adapter)[0]!);
     const rows = about(adapter);
-    assert.deepEqual(rows.slice(0, 11), [
+    assert.deepEqual(rows.slice(0, 12), [
         ['App version', '12.4.3'],
         ['Tizen', '10.0'],
         ['Chromium', '130.0.6723.58'],
@@ -465,8 +465,14 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
         ['Codecs', 'HEVC 10-bit L6.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓ · DTS ✓ · TrueHD ✓']
     ]);
     // The elements and blurhash canvases of the page (blurhash.test.ts)
-    assert.equal(rows[11]![0], 'Page');
-    assert.match(rows[11]![1]!, /^\d+ elements, 0 blurhash canvases \(0 removed\)$/);
+    assert.equal(rows[12]![0], 'Page');
+    assert.match(rows[12]![1]!, /^\d+ elements, 0 blurhash canvases \(0 removed\)$/);
+    // Since the start (see diagnostics.test.ts)
+    assert.deepEqual(rows.slice(13), [
+        ['Keys slower than a frame', '0 keys'],
+        ['Long animation frames', '0'],
+        ['JS memory', '—']
+    ]);
     // Read only: nothing to focus
     assert.equal(adapter.document.querySelectorAll('.tizenSettingsAbout input, .tizenSettingsAbout button').length, 0);
 });

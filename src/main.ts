@@ -8,6 +8,8 @@ const INSTALLS: [name: string, install: () => void][] = [
     // First: the warnings and errors of the startup are in the diagnostic log
     ['diagnostics', installDiagnostics],
     ['core', installCore],
+    // Early: the keys and the long frames of the startup are measured too
+    ['responsiveness', installResponsiveness],
     ['device', installAppInfo],
     ['profile', applyProfileDefaults],
     ['bitrate', applyEthernetBitrate],

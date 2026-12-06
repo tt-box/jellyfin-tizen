@@ -134,7 +134,6 @@ const KeyCodes: Record<number, string> = {
     [KEY_PAUSE]: 'Pause',
     [KEY_CHANNEL_UP]: 'MediaTrackNext',
     [KEY_CHANNEL_DOWN]: 'MediaTrackPrevious',
-    [KEY_INFO]: ActionCodes.osd,
     // Seek to N*10% in the video OSD
     ...Object.fromEntries(Array.from({ length: 10 }, (_, digit) => [48 + digit, `Digit${digit}`]))
 };
@@ -168,6 +167,16 @@ function onKeyDown(e: KeyboardEvent): void {
 
     if (e.keyCode === KEY_BACK) lastBackAt = Date.now();
 
+    // Info: the playback statistics (src/stats.ts), while the player plays a video; elsewhere the
+    // key goes to jellyfin-web as it is
+    if (e.keyCode === KEY_INFO) {
+        if (isDialogOpen() || isTextInput(target) || !getPlayerVideo()) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        toggleStats();
+        return;
+    }
+
     const action = getKeyAction(e.keyCode);
     // None: the key goes to jellyfin-web as it is
     if (action === 'none') return;
@@ -186,7 +195,7 @@ function onKeyDown(e: KeyboardEvent): void {
     const code = action ? ActionCodes[action] : KeyCodes[e.keyCode];
     if (!code || e.code === code) return;
 
-    // Digits, Channel +/-, Info and the OSD action only drive the video player: elsewhere (dialogs,
+    // Digits, Channel +/- and the OSD action only drive the video player: elsewhere (dialogs,
     // other pages) they keep their default behavior; Pause and the search work on every page, and
     // text fields keep every key but Pause
     if (e.keyCode !== KEY_PAUSE && isTextInput(target)) return;

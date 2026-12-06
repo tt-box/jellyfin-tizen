@@ -93,6 +93,7 @@ function diagnosticDocument(): string {
         `TV model: ${getModel() ?? '?'}, firmware: ${firmware || '?'}`,
         `Tizen ${userAgent(/Tizen (\d+(?:\.\d+)?)/)}, Chromium ${userAgent(/\b(\d+\.\d+\.\d+\.\d+)\b/)}`,
         `Page: ${pageStats('en')}`,
+        responsivenessLine(),
         `Lines: ${diagnosticLines.length}${diagnosticDropped ? `, ${diagnosticDropped} older ones dropped` : ''}`,
         '',
         ...diagnosticLines
@@ -131,6 +132,94 @@ async function sendDiagnosticLog(): Promise<string> {
         if (status === 401) throw new DiagnosticSendError('signedOut', 'HTTP 401');
         throw new DiagnosticSendError('failed', typeof status === 'number' ? `HTTP ${status}` : isError(error) ? error.message : String(error));
     }
+}
+
+// --- Responsiveness -------------------------------------------------------------------------------
+
+// How fast the app answers the remote, for the diagnostics (About of the Tizen settings, and the
+// header of the log): the time from a key to the next paint (Event Timing), the long animation
+// frames, the memory of the scripts. Observed from the start (src/main.ts), at little cost
+
+// The last keys only: the percentile of a rolling window, whatever the time the app runs
+const RESPONSIVENESS_SAMPLES = 200;
+// The smallest duration Event Timing reports (a frame at 60 Hz): a quicker key is not counted
+const KEY_LATENCY_THRESHOLD = 16;
+
+// Durations (ms) of the last keydowns slower than the threshold, oldest first
+const keyLatencies: number[] = [];
+// Set when the TV reports them: undefined is "not measured", not 0
+let keyLatencyObserved = false;
+let longAnimationFrames: number | undefined;
+
+interface KeyLatency {
+    count: number;
+    p75: number;
+    max: number;
+}
+
+function onEventTiming(list: PerformanceObserverEntryList): void {
+    for (const entry of list.getEntries()) {
+        if (entry.name !== 'keydown') continue;
+        keyLatencies.push(entry.duration);
+        if (keyLatencies.length > RESPONSIVENESS_SAMPLES) keyLatencies.shift();
+    }
+}
+
+function onLongAnimationFrames(list: PerformanceObserverEntryList): void {
+    longAnimationFrames = (longAnimationFrames ?? 0) + list.getEntries().length;
+}
+
+// An entry type the browser has (feature detection): false when it does not, or cannot observe it
+function observePerformance(type: string, options: { durationThreshold?: number }, callback: (list: PerformanceObserverEntryList) => void): boolean {
+    if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return false;
+    try {
+        // buffered: the entries from before the observer too (the startup)
+        new PerformanceObserver(callback).observe({ type, buffered: true, ...options } as PerformanceObserverInit);
+        return true;
+    } catch (error) {
+        console.warn(`Cannot observe ${type}`, error);
+        return false;
+    }
+}
+
+// The smallest value of the slowest quarter: nearest rank
+function percentile(values: readonly number[], fraction: number): number {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.max(Math.ceil(sorted.length * fraction) - 1, 0)] ?? 0;
+}
+
+// undefined: the TV does not report the keys (no Event Timing); count 0: no key slower than 16 ms
+function getKeyLatency(): KeyLatency | undefined {
+    if (!keyLatencyObserved) return undefined;
+    return {
+        count: keyLatencies.length,
+        p75: Math.round(percentile(keyLatencies, 0.75)),
+        max: Math.round(Math.max(0, ...keyLatencies))
+    };
+}
+
+function getLongAnimationFrames(): number | undefined {
+    return longAnimationFrames;
+}
+
+// The heap of the scripts in MB, when the browser tells it (performance.memory, Chromium only)
+function getJsHeapSize(): number | undefined {
+    const used = (performance as Performance & { memory?: { usedJSHeapSize?: number } }).memory?.usedJSHeapSize;
+    return typeof used === 'number' ? Math.round(used / 1048576) : undefined;
+}
+
+// One line of the header of the log
+function responsivenessLine(): string {
+    const latency = getKeyLatency();
+    const keys = !latency ? 'not measured' : latency.count ? `p75 ${latency.p75} ms, max ${latency.max} ms (${latency.count} keys)` : 'none';
+    const heap = getJsHeapSize();
+    return `Keys over ${KEY_LATENCY_THRESHOLD} ms: ${keys}, long animation frames: ${longAnimationFrames ?? '?'}, JS heap: ${heap === undefined ? '?' : heap + ' MB'}`;
+}
+
+function installResponsiveness(): void {
+    if (typeof PerformanceObserver === 'undefined') return;
+    keyLatencyObserved = observePerformance('event', { durationThreshold: KEY_LATENCY_THRESHOLD }, onEventTiming);
+    if (observePerformance('long-animation-frame', {}, onLongAnimationFrames)) longAnimationFrames ??= 0;
 }
 
 function installDiagnostics(): void {

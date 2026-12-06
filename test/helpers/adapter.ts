@@ -428,6 +428,13 @@ export class FakeMedia extends HTMLElement {
     seeks: number[] = [];
     /** play() rejects (autoplay refused, source gone) */
     failPlay = false;
+    /** Size of the decoded video, 0 before its first frame */
+    videoWidth = 0;
+    videoHeight = 0;
+    /** Buffered ranges, [start, end] in seconds */
+    bufferedRanges: [number, number][] = [];
+    /** Frames of the decoder (getVideoPlaybackQuality); null: the TV has no such method */
+    frames: { dropped: number; total: number } | null = null;
     #time = 0;
 
     constructor(ownerDocument: unknown, localName = 'video') {
@@ -446,6 +453,22 @@ export class FakeMedia extends HTMLElement {
     /** Moves the position as the player does (not a seek of the adapter) */
     setTime(time: number): void {
         this.#time = time;
+    }
+
+    /** A TimeRanges: start() and end() throw out of range, as in the browsers */
+    get buffered(): { length: number; start(index: number): number; end(index: number): number } {
+        const ranges = this.bufferedRanges;
+        const side = (index: number, end: 0 | 1): number => {
+            const range = ranges[index];
+            if (!range) throw new Error('IndexSizeError: ' + index);
+            return range[end];
+        };
+        return { length: ranges.length, start: (index) => side(index, 0), end: (index) => side(index, 1) };
+    }
+
+    get getVideoPlaybackQuality(): (() => { droppedVideoFrames: number; totalVideoFrames: number }) | undefined {
+        const frames = this.frames;
+        return frames ? () => ({ droppedVideoFrames: frames.dropped, totalVideoFrames: frames.total }) : undefined;
     }
 
     canPlayType(type: string): string {
@@ -518,10 +541,10 @@ export class FakeAudio extends FakeMedia {
 }
 
 /** Members of HTMLMediaElement the fake does not have */
-const UNFAKED_MEDIA = ['load', 'fastSeek', 'buffered', 'seekable', 'played', 'seeking', 'networkState',
+const UNFAKED_MEDIA = ['load', 'fastSeek', 'seekable', 'played', 'seeking', 'networkState',
     'src', 'srcObject', 'preload', 'autoplay', 'loop', 'controls', 'crossOrigin', 'volume', 'muted', 'defaultMuted',
     'playbackRate', 'defaultPlaybackRate', 'textTracks', 'audioTracks', 'videoTracks', 'addTextTrack', 'mediaKeys',
-    'setMediaKeys', 'captureStream', 'sinkId', 'setSinkId', 'getStartDate', 'videoWidth', 'videoHeight', 'poster'];
+    'setMediaKeys', 'captureStream', 'sinkId', 'setSinkId', 'getStartDate', 'poster'];
 for (const name of UNFAKED_MEDIA) {
     const unfaked = (): never => {
         throw new Error('HTMLMediaElement.' + name + ' is not faked: add it to FakeMedia (test/helpers/adapter.ts) with a test');
@@ -740,8 +763,17 @@ export interface AjaxRequest { type: string; url: string; data?: string; content
 /** A session of the server, as getSessions gives it */
 export interface FakeSession {
     Id: string;
-    NowPlayingItem?: { Id?: string; MediaStreams?: { Type?: string; Index?: number; IsDefault?: boolean }[] } | null;
-    PlayState?: { MediaSourceId?: string | null; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null } | null;
+    NowPlayingItem?: { Id?: string; MediaStreams?: FakeMediaStream[] } | null;
+    PlayState?: { MediaSourceId?: string | null; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null; PlayMethod?: string | null } | null;
+    TranscodingInfo?: {
+        VideoCodec?: string | null; AudioCodec?: string | null; Width?: number | null; Height?: number | null; Bitrate?: number | null;
+        IsVideoDirect?: boolean; IsAudioDirect?: boolean; TranscodeReasons?: string[] | null;
+    } | null;
+}
+
+/** A stream of an item of the server */
+export interface FakeMediaStream {
+    Type?: string; Index?: number; IsDefault?: boolean; Codec?: string | null; Width?: number | null; Height?: number | null; BitRate?: number | null; VideoRangeType?: string | null;
 }
 
 export interface PlaybackReport { ItemId?: string; MediaSourceId?: string; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null; VolumeLevel?: number; IsMuted?: boolean; IsPaused?: boolean }
@@ -790,6 +822,8 @@ export interface Page {
     voice?: boolean | 'throw'; // webapis.voiceinteraction (default: not available), or setCallback throws
     persist?: boolean | 'reject'; // navigator.storage.persist() answer (default: no navigator.storage)
     mutationObserver?: boolean; // MutationObserver of linkedom available (default true)
+    entryTypes?: readonly string[] | false | 'throw'; // PerformanceObserver.supportedEntryTypes (default: the ones of Chromium 130), no PerformanceObserver, or observe() throws
+    heap?: number; // performance.memory.usedJSHeapSize in bytes (default: no performance.memory)
 }
 
 /** The network of the TV: gateway reachable, connection type (0 none, 1 Wi-Fi, 3 Ethernet), Wi-Fi */
@@ -870,6 +904,13 @@ export interface Adapter {
     voice(name: string, ...args: unknown[]): unknown;
     /** The adapter listens to the voice assistant */
     readonly voiceListening: boolean;
+    /**
+     * Performance entries of a type for the observers of the adapter: the ones of an 'event'
+     * observer only from its durationThreshold (104 ms by default, 16 ms at least), as in Chromium
+     */
+    performanceEntries(type: string, entries: readonly { name?: string; duration: number }[]): void;
+    /** Performance observers the adapter set, by entry type */
+    readonly observedTypes: string[];
 }
 
 /** The adapters of the running test: each must end it without exceptions it did not take */
@@ -1083,6 +1124,29 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         }
     };
 
+    // Performance observers: the entries come from adapter.performanceEntries
+    const observers: { type: string; threshold: number; callback: (list: { getEntries(): unknown[] }) => void }[] = [];
+    const entryTypes = page.entryTypes ?? ['element', 'event', 'first-input', 'largest-contentful-paint', 'layout-shift', 'long-animation-frame',
+        'longtask', 'mark', 'measure', 'navigation', 'paint', 'resource', 'visibility-state'];
+    const supportedEntryTypes: readonly string[] = entryTypes === 'throw' ? ['event', 'long-animation-frame'] : entryTypes || [];
+    const TvPerformanceObserver = entryTypes === false ? undefined : class PerformanceObserver {
+        static readonly supportedEntryTypes = supportedEntryTypes;
+        readonly #callback: (list: { getEntries(): unknown[] }) => void;
+        constructor(callback: (list: { getEntries(): unknown[] }) => void) {
+            this.#callback = callback;
+        }
+
+        observe(options: { type: string; durationThreshold?: number }): void {
+            if (entryTypes === 'throw') throw new Error('TypeError: observe');
+            // Chromium ignores (with a console warning) a type it does not have
+            if (!supportedEntryTypes.includes(options.type)) return;
+            observers.push({ type: options.type, threshold: Math.max(16, options.durationThreshold ?? 104), callback: this.#callback });
+        }
+
+        disconnect(): void {}
+    };
+    const performance = { now: (): number => clock.now - EPOCH, ...(page.heap === undefined ? {} : { memory: { usedJSHeapSize: page.heap } }) };
+
     // The sockets of the page
     const sockets: FakeWebSocket[] = [];
     const TvWebSocket = class WebSocket extends FakeWebSocket {
@@ -1122,6 +1186,8 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     const globals: Record<string, unknown> = {
         console: { log: record('log'), info: record('info'), debug: record('debug'), warn: record('warn'), error: record('error') },
         navigator,
+        performance,
+        ...(TvPerformanceObserver ? { PerformanceObserver: TvPerformanceObserver } : {}),
         location,
         localStorage,
         document,
@@ -1343,7 +1409,15 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         },
         get networkListeners() { return networkListeners.size; },
         voice: (name, ...args) => voiceCallbacks?.[name]?.(...args),
-        get voiceListening() { return voiceListening; }
+        get voiceListening() { return voiceListening; },
+        performanceEntries(type, entries) {
+            for (const observer of observers.filter((candidate) => candidate.type === type)) {
+                const reported = entries.filter((entry) => type !== 'event' || entry.duration >= observer.threshold)
+                    .map((entry) => ({ entryType: type, name: entry.name ?? '', duration: entry.duration, startTime: 0 }));
+                if (reported.length) observer.callback({ getEntries: () => reported });
+            }
+        },
+        get observedTypes() { return observers.map((observer) => observer.type); }
     };
     adapters.add(adapter);
     return adapter;

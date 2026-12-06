@@ -252,9 +252,9 @@ const SETTINGS_TEXT: Record<SettingsLanguage, { title: string; close: string }> 
 
 const NOT_AVAILABLE = '—';
 
-const ABOUT_TEXT: Record<SettingsLanguage, { title: string; yes: string; no: string; automatic: string; ethernetDefault: string }> = {
-    en: { title: 'About', yes: 'Yes', no: 'No', automatic: 'Auto (bandwidth test)', ethernetDefault: 'Ethernet default' },
-    fr: { title: 'À propos', yes: 'Oui', no: 'Non', automatic: 'Auto (test de débit)', ethernetDefault: 'défaut Ethernet' }
+const ABOUT_TEXT: Record<SettingsLanguage, { title: string; yes: string; no: string; automatic: string; ethernetDefault: string; keys: (count: number) => string; megabytes: string }> = {
+    en: { title: 'About', yes: 'Yes', no: 'No', automatic: 'Auto (bandwidth test)', ethernetDefault: 'Ethernet default', keys: (count) => (count === 1 ? '1 key' : `${count} keys`), megabytes: 'MB' },
+    fr: { title: 'À propos', yes: 'Oui', no: 'Non', automatic: 'Auto (test de débit)', ethernetDefault: 'défaut Ethernet', keys: (count) => (count > 1 ? `${count} touches` : `${count} touche`), megabytes: 'Mo' }
 };
 
 // Not getPanelScale: Full HD there is also "unknown"
@@ -313,6 +313,14 @@ function getAudioOutput(): string | undefined {
     return mode ? AUDIO_OUTPUTS[mode] ?? mode : undefined;
 }
 
+// The keys slower than a frame (src/diagnostics.ts): "p75 48 ms · max 220 ms · 35 keys"
+function describeKeyLatency(lang: SettingsLanguage): string | undefined {
+    const latency = getKeyLatency();
+    if (!latency) return undefined;
+    const keys = ABOUT_TEXT[lang].keys(latency.count);
+    return latency.count ? `p75 ${latency.p75} ms · max ${latency.max} ms · ${keys}` : keys;
+}
+
 function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
     const text = ABOUT_TEXT[lang];
     const userAgent = (pattern: RegExp): string | undefined => pattern.exec(navigator.userAgent)?.[1];
@@ -341,7 +349,14 @@ function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
         })],
         [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)],
         // The DOM of jellyfin-web (views kept in memory included) and the blurhash canvases
-        [{ en: 'Page', fr: 'Page' }, aboutValue(() => pageStats(lang))]
+        [{ en: 'Page', fr: 'Page' }, aboutValue(() => pageStats(lang))],
+        // Responsiveness, since the start
+        [{ en: 'Keys slower than a frame', fr: "Touches plus lentes qu'une image" }, aboutValue(() => describeKeyLatency(lang))],
+        [{ en: 'Long animation frames', fr: "Images d'animation longues" }, aboutValue(() => getLongAnimationFrames()?.toString())],
+        [{ en: 'JS memory', fr: 'Mémoire JS' }, aboutValue(() => {
+            const heap = getJsHeapSize();
+            return heap === undefined ? undefined : `${heap} ${text.megabytes}`;
+        })]
     ];
 }
 
