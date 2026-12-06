@@ -135,7 +135,7 @@ test('About: the elements of the page, the blurhash canvases left and the remove
     fadedIn(adapter, 'b');
     const elements = adapter.document.querySelectorAll('*').length;
     // The dialog is in the page when the row is read
-    assert.match(aboutPage(adapter), /^\d+ elements, 1 blurhash canvases \(2 removed\)$/);
+    assert.match(aboutPage(adapter), /^\d+ elements, 1 blurhash canvas \(2 removed\)$/);
     assert.ok(Number(/^\d+/.exec(aboutPage(adapter))![0]) > elements);
 });
 
@@ -146,5 +146,5 @@ test('About in French: the same counts', () => {
     adapter.document.querySelector('#myPreferencesMenuPage')!.dispatchEvent(new FakeEvent('viewshow', { bubbles: true }));
     adapter.click(adapter.document.querySelector('.lnkTizenSettings')!);
     const values = Array.from(adapter.document.querySelectorAll('.tizenSettingsAboutValue')).map((element) => element.textContent);
-    assert.ok(values.some((value) => /^\d+ éléments, 0 canevas blurhash \(1 retirés\)$/.test(value ?? '')), values.join(' | '));
+    assert.ok(values.some((value) => /^\d+ éléments, 0 canevas blurhash \(1 retiré\)$/.test(value ?? '')), values.join(' | '));
 });

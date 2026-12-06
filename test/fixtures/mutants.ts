@@ -320,4 +320,10 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'i18n', find: "Object.hasOwn(TEXTS, primary) ? primary : 'en'", replace: "primary in TEXTS ? primary : 'en'", why: 'a name of Object.prototype is not a catalog' },
     { part: 'i18n', find: "Object.hasOwn(TEXTS, primary) ? primary : 'en'", replace: "Object.hasOwn(TEXTS, primary) ? primary : 'fr'", why: 'a language without a catalog is English' },
     { part: 'diagnostics', find: "pageStats(texts('en').about)", replace: 'pageStats(texts().about)', why: 'the diagnostic log is in English, whatever the language of the TV' },
+
+    // English and French forms of the texts (src/i18n.ts)
+    { part: 'i18n', find: "announce: (label, value) => label + ': ' + value", replace: "announce: (label, value) => label + ' : ' + value", why: 'English puts no space before a colon' },
+    { part: 'i18n', find: "blurhash canvas${canvases === 1 ? '' : 'es'}", replace: "blurhash canvases", why: 'one blurhash canvas is singular in English' },
+    { part: 'i18n', find: "retiré${removed > 1 ? 's' : ''}", replace: "retirés", why: 'one removed canvas is singular in French' },
+    { part: 'i18n', find: "`${value.toFixed(2)}%`", replace: "`${value.toFixed(2)} %`", why: 'English percentages have no space' },
 ];

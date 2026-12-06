@@ -227,7 +227,7 @@ test('the screen reader gets the descriptions, the language, the new values and 
     assert.equal(text(status), '');
     focusOn(adapter, 'restartDelay');
     adapter.press(KEY_RIGHT);
-    assert.equal(text(status), 'Delay before the restart : 2 min');
+    assert.equal(text(status), 'Delay before the restart: 2 min');
     // The entry opens a dialog
     assert.equal(entries(adapter)[0]!.getAttribute('role'), 'button');
     assert.equal(entries(adapter)[0]!.getAttribute('aria-haspopup'), 'dialog');

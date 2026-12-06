@@ -22,7 +22,7 @@ const TEXTS_EN = {
         title: 'Tizen settings',
         close: 'Close',
         // The new value of a selector, announced by the screen reader
-        announce: (label: string, value: string): string => label + ' : ' + value
+        announce: (label: string, value: string): string => label + ': ' + value
     },
     sections: {
         playback: { title: 'Playback' },
@@ -138,7 +138,8 @@ const TEXTS_EN = {
         keys: (count: number): string => (count === 1 ? '1 key' : `${count} keys`),
         megabytes: 'MB',
         // The elements of the page, the blurhash canvases still in it and the removed ones (src/blurhash.ts)
-        pageStats: (elements: number, canvases: number, removed: number): string => `${elements} elements, ${canvases} blurhash canvases (${removed} removed)`
+        pageStats: (elements: number, canvases: number, removed: number): string =>
+            `${elements} element${elements === 1 ? '' : 's'}, ${canvases} blurhash canvas${canvases === 1 ? '' : 'es'} (${removed} removed)`
     },
     background: {
         // "Playback restarted at 1:02:03": the new stream starts after a few seconds of loading
@@ -172,6 +173,8 @@ const TEXTS_EN = {
         buffer: 'Buffer ahead',
         // A stream the server keeps as it is when it converts the other one
         copy: 'copied',
+        // The share of dropped frames, in the number format of the language
+        percent: (value: number): string => `${value.toFixed(2)}%`,
         methods: { DirectPlay: 'Direct play', DirectStream: 'Direct stream (remux)', Transcode: 'Transcode' }
     } satisfies Record<StatsRow, string> & Record<string, unknown>
 };
@@ -296,7 +299,7 @@ const TEXTS_FR: Texts = {
         // Singular for 0 and 1 in French
         keys: (count) => (count > 1 ? `${count} touches` : `${count} touche`),
         megabytes: 'Mo',
-        pageStats: (elements, canvases, removed) => `${elements} éléments, ${canvases} canevas blurhash (${removed} retirés)`
+        pageStats: (elements, canvases, removed) => `${elements} élément${elements > 1 ? 's' : ''}, ${canvases} canevas blurhash (${removed} retiré${removed > 1 ? 's' : ''})`
     },
     background: {
         restarted: (position) => 'Lecture relancée à ' + position
@@ -325,6 +328,7 @@ const TEXTS_FR: Texts = {
         frames: 'Images perdues',
         buffer: 'Tampon',
         copy: 'copié',
+        percent: (value) => `${value.toFixed(2).replace('.', ',')} %`,
         methods: { DirectPlay: 'Lecture directe', DirectStream: 'Flux direct (remux)', Transcode: 'Transcodage' }
     }
 };

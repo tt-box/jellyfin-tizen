@@ -60,10 +60,10 @@ function bufferedAhead(video: HTMLVideoElement): number {
 }
 
 // Dropped and total frames of the decoder, when the TV tells them
-function describeFrames(video: HTMLVideoElement): string | undefined {
+function describeFrames(video: HTMLVideoElement, percentOf: (value: number) => string): string | undefined {
     if (typeof video.getVideoPlaybackQuality !== 'function') return undefined;
     const quality = video.getVideoPlaybackQuality();
-    const percent = quality.totalVideoFrames ? ` (${(quality.droppedVideoFrames / quality.totalVideoFrames * 100).toFixed(2)} %)` : '';
+    const percent = quality.totalVideoFrames ? ` (${percentOf(quality.droppedVideoFrames / quality.totalVideoFrames * 100)})` : '';
     return `${quality.droppedVideoFrames} / ${quality.totalVideoFrames}${percent}`;
 }
 
@@ -85,7 +85,7 @@ function statsRows(video: HTMLVideoElement, overlay: StatsOverlay): [StatsRow, s
         ...(transcoding ? [['stream', describeStream(transcoding, text.copy)] as [StatsRow, string]] : []),
         ['bitrate', bitrate ? formatBitrate(bitrate) : undefined],
         ['decoded', video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : undefined],
-        ['frames', describeFrames(video)],
+        ['frames', describeFrames(video, text.percent)],
         ['buffer', `${bufferedAhead(video).toFixed(1)} s`]
     ];
     return rows.map(([row, value]) => [row, value || NOT_AVAILABLE]);

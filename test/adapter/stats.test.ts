@@ -94,7 +94,7 @@ test('Info in the player shows the statistics of a direct play, in a manual popo
         source: 'HEVC 3840×2160 HDR10',
         bitrate: '45.2 Mb/s',
         decoded: '3840×2160',
-        frames: '24 / 48000 (0.05 %)',
+        frames: '24 / 48000 (0.05%)',
         buffer: '30.5 s'
     });
 
@@ -138,7 +138,7 @@ test('refreshed every second, the session read every 5 s only', async () => {
     media.frames = { dropped: 30, total: 48500 };
     await adapter.advance(1000);
     assert.equal(stats(adapter).buffer, '20.5 s');
-    assert.equal(stats(adapter).frames, '30 / 48500 (0.06 %)');
+    assert.equal(stats(adapter).frames, '30 / 48500 (0.06%)');
     await adapter.advance(3000);
     await flush();
     assert.equal(queries.length, 1);
