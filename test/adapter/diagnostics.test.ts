@@ -98,6 +98,8 @@ test('the header gives the app, the TV and its versions, and the number of lines
         'Sent: ' + new Date(EPOCH).toISOString(),
         'TV model: QE75QN90F, firmware: T-PTMFDEUC-1234.5',
         'Tizen 10.0, Chromium 130.0.6723.58',
+        // The elements when the log was sent: the dialog is open
+        `Page: ${adapter.document.querySelectorAll('*').length} elements, 0 blurhash canvases (0 removed)`,
         'Lines: 1'
     ]);
 });

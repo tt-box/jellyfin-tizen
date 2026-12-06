@@ -219,4 +219,17 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'core', find: "debugLog('[tizen] persistent storage ' + granted)", replace: 'undefined', why: 'the answer of the persistent storage is in the debug logs' },
     { part: 'voice', find: "pause: 'Pause',", replace: "pause: 'MediaPlayPause',", why: 'pause never resumes a paused video' },
     { part: 'settings', find: 'key === KEY_ENTER || key === KEY_SPACE', replace: 'key === KEY_ENTER', why: 'OK of the remote in the dialog comes as Space on Tizen' },
+
+    // Blurhash canvases (src/blurhash.ts)
+    { part: 'blurhash', find: "isShownImage(element) {\n    return !element.hasAttribute('data-src') && ", replace: 'isShownImage(element) {\n    return ', why: 'an image still loading keeps its blurhash canvas' },
+    { part: 'blurhash', find: "['lazy-image-fadein', 'lazy-image-fadein-fast']", replace: "['lazy-image-fadein']", why: 'the fast fade-in also removes the blurhash canvas' },
+    { part: 'blurhash', find: "document.addEventListener('animationend', onImageFadedIn, true);", replace: "document.addEventListener('animationend', onImageFadedIn);", why: 'the blurhash canvas is removed even when the event is stopped on the image' },
+    { part: 'blurhash', find: 'node instanceof Element && node.classList.contains(BLURHASH_CANVAS_CLASS)', replace: 'node instanceof Element', why: 'a canvas that is not a blurhash one is kept' },
+    { part: 'blurhash', find: "animation.playState === 'running'", replace: 'true', why: 'a finished animation does not keep a late blurhash canvas' },
+    { part: 'blurhash', find: '    return !element.getAnimations?.()', replace: '    return true || !element.getAnimations?.()', why: 'a late blurhash canvas waits for a running fade-in' },
+    { part: 'blurhash', find: 'if (image && isShownImage(image) && hasFadedIn(image))', replace: 'if (image && hasFadedIn(image))', why: 'a late blurhash canvas of an image still loading is kept' },
+    { part: 'blurhash', find: '    new MutationObserver(onBlurhashAdded).observe(document, { childList: true, subtree: true });\n', replace: '', why: 'a blurhash canvas inserted after its image was shown is removed' },
+    { part: 'blurhash', find: '    blurhashRemoved++;\n', replace: '', why: 'the removed blurhash canvases are counted' },
+    { part: 'blurhash', find: "return lang === 'fr'\n", replace: 'return false\n', why: 'the page stats of About in French' },
+    { part: 'diagnostics', find: "`Page: ${pageStats('en')}`,", replace: '', why: 'the diagnostic log gives the elements and blurhash canvases of the page' },
 ];

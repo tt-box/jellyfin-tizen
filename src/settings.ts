@@ -323,7 +323,9 @@ function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
         [{ en: 'Firmware', fr: 'Micrologiciel' }, aboutValue(() => getProductInfo((productinfo) => productinfo.getFirmware?.()))],
         [{ en: 'Audio output', fr: 'Sortie audio' }, aboutValue(getAudioOutput)],
         [{ en: 'Network', fr: 'Réseau' }, aboutValue(getConnectionInfo)],
-        [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)]
+        [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)],
+        // The DOM of jellyfin-web (views kept in memory included) and the blurhash canvases
+        [{ en: 'Page', fr: 'Page' }, aboutValue(() => pageStats(lang))]
     ];
 }
 
