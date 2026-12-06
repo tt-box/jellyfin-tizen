@@ -187,15 +187,46 @@ interface PlaybackReport {
     IsMuted?: boolean;
 }
 
+/** A stream of an item of the server (the fields the adapter reads) */
+interface JellyfinMediaStream {
+    Type?: string;
+    Index?: number;
+    IsDefault?: boolean;
+    Codec?: string | null;
+    Width?: number | null;
+    Height?: number | null;
+    /** Bits per second */
+    BitRate?: number | null;
+    /** 'SDR', 'HDR10', 'HDR10Plus', 'HLG', 'DOVI'... */
+    VideoRangeType?: string | null;
+}
+
+/** What the server converts for a session, while it remuxes or transcodes */
+interface JellyfinTranscodingInfo {
+    VideoCodec?: string | null;
+    AudioCodec?: string | null;
+    Width?: number | null;
+    Height?: number | null;
+    /** Bits per second */
+    Bitrate?: number | null;
+    IsVideoDirect?: boolean;
+    IsAudioDirect?: boolean;
+    /** 'VideoCodecNotSupported', 'ContainerBitrateExceedsLimit'... */
+    TranscodeReasons?: string[] | null;
+}
+
 /** A session of the server (the fields the adapter reads) */
 interface JellyfinSession {
     Id: string;
-    NowPlayingItem?: { Id?: string; MediaStreams?: { Type?: string; Index?: number; IsDefault?: boolean }[] } | null;
+    NowPlayingItem?: { Id?: string; MediaStreams?: JellyfinMediaStream[] } | null;
     PlayState?: {
         MediaSourceId?: string | null;
         AudioStreamIndex?: number | null;
         SubtitleStreamIndex?: number | null;
+        /** 'DirectPlay', 'DirectStream' or 'Transcode' */
+        PlayMethod?: string | null;
     } | null;
+    TranscodingInfo?: JellyfinTranscodingInfo | null;
 }
 
 /** The jellyfin-apiclient instance of jellyfin-web (window.ApiClient) */

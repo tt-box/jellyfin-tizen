@@ -98,6 +98,7 @@ test('the header gives the app, the TV and its versions, and the number of lines
         'Sent: ' + new Date(EPOCH).toISOString(),
         'TV model: QE75QN90F, firmware: T-PTMFDEUC-1234.5',
         'Tizen 10.0, Chromium 130.0.6723.58',
+        'Keys over 16 ms: none, long animation frames: 0, JS heap: ?',
         'Lines: 1'
     ]);
 });
@@ -288,4 +289,72 @@ test('in French', async () => {
     adapter.press(KEY_ENTER);
     await flush();
     assert.match(text(adapter, '.tizenSettingsStatus'), /^Non envoyé : le serveur refuse/);
+});
+
+// --- Responsiveness -------------------------------------------------------------------------------
+
+/** The rows of About for the responsiveness: [label, value] */
+function responsiveness(adapter: Adapter): string[][] {
+    openDialog(adapter);
+    return Array.from(adapter.document.querySelectorAll('.tizenSettingsAboutRow')).slice(-3)
+        .map((row) => ['.tizenSettingsAboutLabel', '.tizenSettingsAboutValue'].map((selector) => row.querySelector(selector)?.textContent ?? ''));
+}
+
+test('the keys slower than a frame: p75 and max of their time to the next paint, observed from the start', async () => {
+    const adapter = load({ heap: 89128960 });
+    assert.deepEqual(adapter.observedTypes, ['event', 'long-animation-frame']);
+    // 8 ms: under the threshold of 16 ms (not 104 ms, the default of Event Timing); clicks are not keys
+    adapter.performanceEntries('event', [24, 40, 16, 200, 32, 8].map((duration) => ({ name: 'keydown', duration })));
+    adapter.performanceEntries('event', [{ name: 'click', duration: 300 }]);
+    adapter.performanceEntries('long-animation-frame', [{ duration: 80 }, { duration: 120 }]);
+    adapter.performanceEntries('long-animation-frame', [{ duration: 60 }]);
+    assert.deepEqual(responsiveness(adapter), [
+        ['Keys slower than a frame', 'p75 40 ms · max 200 ms · 5 keys'],
+        ['Long animation frames', '3'],
+        ['JS memory', '85 MB']
+    ]);
+    adapter.document.querySelector('.tizenSettingsClose')!.dispatchEvent(new FakeEvent('click', { bubbles: true }));
+
+    const server = signIn(adapter);
+    const [header] = (await send(adapter, server)).split('\n\n');
+    assert.ok(header!.split('\n').includes('Keys over 16 ms: p75 40 ms, max 200 ms (5 keys), long animation frames: 3, JS heap: 85 MB'), header);
+});
+
+test('the last 200 keys only; one key; in French', () => {
+    const adapter = load();
+    adapter.performanceEntries('event', [{ name: 'keydown', duration: 25.4 }]);
+    assert.deepEqual(responsiveness(adapter)[0], ['Keys slower than a frame', 'p75 25 ms · max 25 ms · 1 key']);
+
+    const french = load();
+    (french.document as unknown as { documentElement: DomElement }).documentElement.setAttribute('lang', 'fr');
+    french.performanceEntries('event', [...Array.from({ length: 50 }, () => 1000), ...Array.from({ length: 200 }, (_, i) => 20 + i % 2)]
+        .map((duration) => ({ name: 'keydown', duration })));
+    assert.deepEqual(responsiveness(french), [
+        ["Touches plus lentes qu'une image", 'p75 21 ms · max 21 ms · 200 touches'],
+        ["Images d'animation longues", '0'],
+        ['Mémoire JS', '—']
+    ]);
+
+    const one = load({ heap: 1048576 });
+    (one.document as unknown as { documentElement: DomElement }).documentElement.setAttribute('lang', 'fr');
+    one.performanceEntries('event', [{ name: 'keydown', duration: 16 }]);
+    assert.deepEqual(responsiveness(one).map(([, value]) => value), ['p75 16 ms · max 16 ms · 1 touche', '0', '1 Mo']);
+});
+
+test('a TV without long animation frames, without Event Timing, or whose observers fail: dashes, the app goes on', async () => {
+    const noFrames = load({ entryTypes: ['event', 'paint'] });
+    assert.deepEqual(noFrames.observedTypes, ['event']);
+    assert.deepEqual(responsiveness(noFrames).map(([, value]) => value), ['0 keys', '—', '—']);
+
+    const none = load({ entryTypes: false });
+    assert.deepEqual(responsiveness(none).map(([, value]) => value), ['—', '—', '—']);
+    const server = signIn(none);
+    none.document.querySelector('.tizenSettingsClose')!.dispatchEvent(new FakeEvent('click', { bubbles: true }));
+    const [header] = (await send(none, server)).split('\n\n');
+    assert.ok(header!.split('\n').includes('Keys over 16 ms: not measured, long animation frames: ?, JS heap: ?'), header);
+
+    const failing = load({ entryTypes: 'throw' });
+    assert.deepEqual(failing.observedTypes, []);
+    assert.deepEqual(logged(failing, 'warn'), ['Cannot observe event', 'Cannot observe long-animation-frame']);
+    assert.deepEqual(responsiveness(failing).map(([, value]) => value), ['—', '—', '—']);
 });

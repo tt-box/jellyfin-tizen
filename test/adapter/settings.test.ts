@@ -460,7 +460,11 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
         ['Firmware', 'T-PTMFDEUC-1020.4'],
         ['Audio output', 'Dolby Digital Plus'],
         ['Network', 'Ethernet'],
-        ['Codecs', 'HEVC 10-bit L6.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓ · DTS ✓ · TrueHD ✓']
+        ['Codecs', 'HEVC 10-bit L6.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓ · DTS ✓ · TrueHD ✓'],
+        // Since the start (see diagnostics.test.ts)
+        ['Keys slower than a frame', '0 keys'],
+        ['Long animation frames', '0'],
+        ['JS memory', '—']
     ]);
     // Read only: nothing to focus
     assert.equal(adapter.document.querySelectorAll('.tizenSettingsAbout input, .tizenSettingsAbout button').length, 0);
