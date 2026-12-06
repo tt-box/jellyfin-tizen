@@ -49,7 +49,7 @@ Press Home, check an input, come back: the playback paused when the app went to 
 
 ### 🎮 The whole remote works
 
-Play/Pause/Stop/⏪⏩, ⏮⏭, **Channel +/−** for the next/previous item, **0–9** to jump to 0–90 %, **colour keys** (subtitles, audio, playback settings, search by default, each one configurable), **CC** and **MTS**, **Info**, **Search** and **Tools** (playback settings), and **Back on the home screen hides the app** for an instant return. → [Remote control](#remote-control)
+Play/Pause/Stop/⏪⏩, ⏮⏭, **Channel +/−** for the next/previous item, **0–9** to jump to 0–90 %, **colour keys** (subtitles, audio, playback settings, search by default, each one configurable), **CC** and **MTS**, **Info**, **Search** and **Tools** (playback settings), **Green skips the intro or the credits** (a message says so when one starts), and **Back on the home screen hides the app** for an instant return. → [Remote control](#remote-control)
 
 ### 🎙️ Voice control
 
@@ -93,6 +93,7 @@ A typed adapter with **300+ tests** on fake Tizen APIs (every limit tested on bo
 | 0–9 | seek to 0 %–90 % (video player) |
 | Red | subtitle menu (video player) by default, configurable |
 | Green | audio track menu (video player) by default, configurable |
+| Green during an intro, credits, recap, preview or commercial | skips it: the end of the media segment of the server (Jellyfin 10.10+, `/MediaSegments`), a message (« Passer l'intro : touche verte ») when it starts; without segments on the server, Green keeps its action |
 | Yellow | playback settings (video player) by default, configurable |
 | Blue | search (every page) by default, configurable |
 | CC, MTS | subtitle menu, audio track menu (video player) |
@@ -317,11 +318,12 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `src/volume.ts` | Volume commands of the remote control apps (`GeneralCommand` `SetVolume`, `VolumeUp`/`VolumeDown`, `Mute`/`Unmute`/`ToggleMute`) taken from the server websockets (`window.WebSocket` subclassed, sockets ending in `/socket`, a command on both sockets of the session applied once) and applied to the TV (`tizen.tvaudiocontrol`); TV volume and mute in the playback reports, sent again when the TV volume changes |
 | `src/network.ts` | Network of the TV (`webapis.network`): the wait of the restart for the gateway, the connection shown in *About* |
 | `src/voice.ts` | Voice control: the commands of the voice assistant of the TV (`webapis.voiceinteraction`) on the player of Jellyfin Web, and the search |
+| `src/segments.ts` | Media segments (intro, credits, recap, preview, commercial, `GET /MediaSegments/<item>` asked once per item): Green in one seeks to its end, before the action of the colour key; a message when one starts; `skipCurrentSegment()` for the voice control |
 | `src/captions.ts` | Subtitles in the caption style of the TV (`webapis.tvinfo`), when the Tizen settings ask for it |
 | `src/diagnostics.ts` | Diagnostic log: the last 300 console warnings and errors, uncaught errors and unhandled rejections (the console shows the same, no recursion; URL queries and tokens left out), sent to `/ClientLog/Document` of the server with the app and TV versions |
 | `src/background.ts` | Pause and resume around the background (Home, multitasking), position restore, restart of a server stream after a long background (streams of the last playback report, else of the server session) |
 | `src/settings.ts` | Tizen settings: options in `localStorage` (checkboxes and selectors, defaults, typed read and write, kept in memory when `localStorage` cannot write), the *Tizen* entry added to the Settings page of jellyfin-web on its `viewshow`, and its dialog (sections, selectors, the button that sends the diagnostic log, About, remote keys, scroll to the focused option, Back closes it, French or English) |
-| `src/main.ts` | Startup, last part: gives `window.NativeShell` to jellyfin-web first, then runs each install (diagnostic log first, so it has the errors of the startup, logs, app info, defaults, links, settings, keys, screen saver, background, captions, volume) on its own, a failing one logged |
+| `src/main.ts` | Startup, last part: gives `window.NativeShell` to jellyfin-web first, then runs each install (diagnostic log first, so it has the errors of the startup, logs, app info, defaults, links, settings, segments, keys, screen saver, background, captions, volume) on its own, a failing one logged |
 | `src/tizen-env.d.ts` | Typings of the Tizen and Samsung APIs, of the jellyfin-web objects the adapter uses |
 | `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges (`tv.audio` for the volume, `network.public` for the network state, `microphone` and `voicecontrol` for the voice control), start page (`www/index.html`), icon |
 | `jellyfin-web.build.json` | How Jellyfin Web must be built (`BROWSERSLIST`, `USE_SYSTEM_FONTS`), read by the CI, checked and printed by the build |
@@ -357,6 +359,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `test/adapter/display.test.ts` | Full HD, UHD and 8K panels, UI already in UHD (3839/3840), display info error, 2 s time limit and late answer, display info of the last start (used at once, updated, unreadable) |
 | `test/adapter/network.test.ts` | Restart waiting for the gateway (listener removed), a state still down, 30 s limit and next attempt, throwing API (`online` event); the connection in *About* (Ethernet, Wi-Fi 2.4/5/6 GHz and signal) |
 | `test/adapter/voice.test.ts` | Voice control: player state, media keys, chapters, skip forward and back within the video, position, start over, values that are not numbers, outside the player, subtitles (server command, default or first track, track kept, no track, failures), search, debug logs, turned off, missing or refused API |
+| `test/adapter/segments.test.ts` | Media segments: asked once per item (direct and HLS streams, signed out then in), message once as a segment starts and again when entered again (each type, French and English), Green seeks to the end (capped at the end of the video) instead of its action, first tick in and last tick out, dialogs, other keys and keys of a script, unknown and malformed segments, server without segments or failing, other pages, sources and medias, debug logs |
 | `test/adapter/captions.test.ts` | Caption settings of the TV → subtitle appearance of each user (other settings kept), off by default, defaults of the TV, each size, colour, opacity and edge, applied again at each playback, unreadable credentials, no or throwing `tvinfo` |
 | `test/adapter/profile.test.ts` | Windows Media, Opus in HLS, widest video per panel, HEVC Main10 and level (152/153/156), HEVC and AV1 levels on both sides of each probe (highest confirmed, never lowered, no/empty answers, other codecs and conditions untouched), PGS and fMP4-HLS defaults, unreadable credentials |
 | `test/adapter/links.test.ts` | Only http/https opened (file:, tizen:, data:, javascript:, relative, invalid refused), launch error, clicks on external links |

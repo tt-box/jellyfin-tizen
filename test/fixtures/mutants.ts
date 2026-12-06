@@ -219,4 +219,18 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'core', find: "debugLog('[tizen] persistent storage ' + granted)", replace: 'undefined', why: 'the answer of the persistent storage is in the debug logs' },
     { part: 'voice', find: "pause: 'Pause',", replace: "pause: 'MediaPlayPause',", why: 'pause never resumes a paused video' },
     { part: 'settings', find: 'key === KEY_ENTER || key === KEY_SPACE', replace: 'key === KEY_ENTER', why: 'OK of the remote in the dialog comes as Space on Tizen' },
+    // Media segments (src/segments.ts)
+    { part: 'segments', find: 'ticks >= item.StartTicks', replace: 'ticks > item.StartTicks', why: 'a segment starts at its first tick' },
+    { part: 'segments', find: 'ticks < item.EndTicks', replace: 'ticks <= item.EndTicks', why: 'the end of a segment is out of it' },
+    { part: 'segments', find: 'const SEGMENT_TICKS_PER_SECOND = 10_000_000;', replace: 'const SEGMENT_TICKS_PER_SECOND = 1_000_000;', why: 'segment ticks are 100 ns' },
+    { part: 'segments', find: 'if (!api || segmentCache.has(itemId))', replace: 'if (!api)', why: 'the segments of an item are asked once' },
+    { part: 'segments', find: 'if (!api || segmentCache.has(itemId))', replace: 'if (segmentCache.has(itemId))', why: 'signed out, the segments are asked once signed in' },
+    { part: 'segments', find: '    announcedSegment = key;\n', replace: '', why: 'the message of a segment is shown once as it starts' },
+    { part: 'segments', find: "&& Object.hasOwn(SEGMENT_LABELS, item.Type)", replace: '', why: 'unknown segments are not skipped' },
+    { part: 'segments', find: '&& Number.isFinite(item.StartTicks) ', replace: '', why: 'a segment start that is not a number is left out' },
+    { part: 'segments', find: ' && Number.isFinite(item.EndTicks)', replace: '', why: 'a segment end that is not a finite number is left out' },
+    { part: 'segments', find: '    e.preventDefault();\n    e.stopImmediatePropagation();\n', replace: '    e.preventDefault();\n', why: 'Green in a segment does not run its action of the Tizen settings' },
+    { part: 'segments', find: ' || isDialogOpen())', replace: ')', why: 'a dialog of jellyfin-web keeps Green' },
+    { part: 'segments', find: '!e.isTrusted || ', replace: '', why: 'a key of a script does not skip a segment' },
+    { part: 'segments', find: '!video || e.target !== video', replace: '!video', why: 'only the position events of the player video ask the segments' },
 ];

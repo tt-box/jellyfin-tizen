@@ -11,6 +11,8 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['device', installAppInfo],
     ['profile', applyProfileDefaults],
     ['links', installLinks],
+    // Before keys: Green in a segment skips it instead of its action
+    ['segments', installSegments],
     // Before keys: the keys of its dialog go to it first
     ['settings', installSettings],
     ['keys', installKeys],
