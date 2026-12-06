@@ -339,7 +339,9 @@ function aboutRows(lang: SettingsLanguage): [label: Label, value: string][] {
             if (!bitrate) return text.automatic;
             return [`${bitrate.mbps} Mbps`, bitrate.ethernetDefault ? text.ethernetDefault : ''].filter(Boolean).join(', ');
         })],
-        [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)]
+        [{ en: 'Codecs', fr: 'Codecs' }, aboutValue(getCodecSupport)],
+        // The DOM of jellyfin-web (views kept in memory included) and the blurhash canvases
+        [{ en: 'Page', fr: 'Page' }, aboutValue(() => pageStats(lang))]
     ];
 }
 

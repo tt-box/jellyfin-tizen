@@ -789,6 +789,7 @@ export interface Page {
     captions?: Record<number, number> | 'throw'; // webapis.tvinfo menu values (default: not available)
     voice?: boolean | 'throw'; // webapis.voiceinteraction (default: not available), or setCallback throws
     persist?: boolean | 'reject'; // navigator.storage.persist() answer (default: no navigator.storage)
+    mutationObserver?: boolean; // MutationObserver of linkedom available (default true)
 }
 
 /** The network of the TV: gateway reachable, connection type (0 none, 1 Wi-Fi, 3 Ethernet), Wi-Fi */
@@ -1158,6 +1159,8 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         HTMLVideoElement: FakeVideo,
         HTMLAudioElement: FakeAudio,
         WebSocket: TvWebSocket,
+        // linkedom's, on this document (its records come in a microtask, as in the browsers)
+        MutationObserver: page.mutationObserver === false ? undefined : (document as unknown as { defaultView: { MutationObserver: unknown } }).defaultView.MutationObserver,
         tizen: {
             ApplicationControl: class ApplicationControl {
                 readonly operation: string;

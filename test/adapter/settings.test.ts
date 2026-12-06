@@ -449,7 +449,8 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
     await adapter.NativeShell.AppHost.init();
     show(adapter);
     adapter.click(entries(adapter)[0]!);
-    assert.deepEqual(about(adapter), [
+    const rows = about(adapter);
+    assert.deepEqual(rows.slice(0, 11), [
         ['App version', '12.4.3'],
         ['Tizen', '10.0'],
         ['Chromium', '130.0.6723.58'],
@@ -463,6 +464,9 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
         ['Local quality', '120 Mbps, Ethernet default'],
         ['Codecs', 'HEVC 10-bit L6.2 ✓ · AV1 ✓ · VP9 ✓ · E-AC-3 ✓ · FLAC ✓ · DTS ✓ · TrueHD ✓']
     ]);
+    // The elements and blurhash canvases of the page (blurhash.test.ts)
+    assert.equal(rows[11]![0], 'Page');
+    assert.match(rows[11]![1]!, /^\d+ elements, 0 blurhash canvases \(0 removed\)$/);
     // Read only: nothing to focus
     assert.equal(adapter.document.querySelectorAll('.tizenSettingsAbout input, .tizenSettingsAbout button').length, 0);
 });
