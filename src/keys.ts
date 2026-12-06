@@ -74,6 +74,7 @@ function registerKeys(): void {
 const KEY_PAUSE = 19;
 const KEY_CHANNEL_UP = 427;
 const KEY_CHANNEL_DOWN = 428;
+const KEY_DIGIT_0 = 48;
 const KEY_IME_DONE = 65376;
 const KEY_IME_CANCEL = 65385;
 const KEY_BACK = 10009;
@@ -136,7 +137,7 @@ const KeyCodes: Record<number, string> = {
     [KEY_CHANNEL_DOWN]: 'MediaTrackPrevious',
     [KEY_INFO]: ActionCodes.osd,
     // Seek to N*10% in the video OSD
-    ...Object.fromEntries(Array.from({ length: 10 }, (_, digit) => [48 + digit, `Digit${digit}`]))
+    ...Object.fromEntries(Array.from({ length: 10 }, (_, digit) => [KEY_DIGIT_0 + digit, `Digit${digit}`]))
 };
 
 
@@ -190,15 +191,25 @@ function onKeyDown(e: KeyboardEvent): void {
     // other pages) they keep their default behavior; Pause and the search work on every page, and
     // text fields keep every key but Pause
     if (e.keyCode !== KEY_PAUSE && isTextInput(target)) return;
+    // Channel +/- out of the player, Channel +/- and the digits of Live TV (src/channels.ts)
+    if (!isDialogOpen() && handleChannelKey(e, () => sendKey(code, e.repeat))) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+    }
     if (e.keyCode !== KEY_PAUSE && action !== 'search' && (!isVideoPage() || isDialogOpen())) return;
 
     e.preventDefault();
     e.stopImmediatePropagation();
+    sendKey(code, e.repeat);
+}
 
-    (target || document.body).dispatchEvent(new KeyboardEvent('keydown', {
+// To the focused element, as jellyfin-web gets the keys
+function sendKey(code: string, repeat: boolean): void {
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', {
         code,
         key: code,
-        repeat: e.repeat,
+        repeat,
         bubbles: true,
         cancelable: true
     }));
