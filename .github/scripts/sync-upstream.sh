@@ -9,7 +9,7 @@
 # (tizen.js -> src/*.ts, gulpfile.babel.js -> scripts/build.ts, ...).
 #
 # Paths upstream changes outside OWNED and ALLOWED (app files such as index.html or
-# icon.png, new files, tool configuration) reach the signed app: such a merge is never
+# icon.png, new files, tool configuration) reach the app: such a merge is never
 # pushed automatically, it is reported in an issue to be reviewed and merged by hand.
 #
 # Run it from a copy made before the merge (the Maintain workflow copies it with git-push.sh
@@ -113,6 +113,23 @@ fi
 before=$(git rev-parse HEAD)
 base=$(git merge-base HEAD "$upstream")
 
+# The merge by hand, for the issues: as below, the owned paths go back to HEAD. git checkout restores
+# nothing when one of its paths is not in HEAD: only those that are there are listed, the others
+# stay removed. A conflict elsewhere stops at git commit, to be solved first.
+in_head=()
+for path in "${OWNED[@]}"; do
+    if git cat-file -e "$before:$path" 2> /dev/null; then in_head+=("$path"); fi
+done
+manual_merge="\`\`\`sh
+git fetch https://github.com/$UPSTREAM_REPO.git $upstream &&
+{ git merge --no-ff --no-commit -X no-renames FETCH_HEAD || git rev-parse -q --verify MERGE_HEAD > /dev/null; } &&
+git rm -r -q -f --ignore-unmatch -- ${OWNED[*]} &&
+git checkout HEAD -- ${in_head[*]} &&
+git commit
+\`\`\`
+
+If \`git commit\` reports unmerged files, solve their conflicts, \`git add\` them and run it again."
+
 # no-renames: upstream tizen.js changes must not be merged blindly into src/
 merge_log=$(git merge --no-ff --no-commit -X no-renames "$upstream" 2>&1) || true
 
@@ -130,10 +147,7 @@ $(head -c 20000 <<< "$merge_log")
 
 Merge it by hand:
 
-\`\`\`sh
-git fetch https://github.com/$UPSTREAM_REPO.git master
-git merge FETCH_HEAD
-\`\`\`
+$manual_merge
 
 Jellyfin Web updates keep running in the meantime." "$upstream"
     exit 0
@@ -147,9 +161,24 @@ for path in "${OWNED[@]}"; do
     fi
 done
 
+# Upstream changes outside the owned (kept as in the fork) and allowed paths: not pushed, to be
+# reviewed (renames as a deletion and an addition, so that no path hides behind another)
+unreviewed_spec=(. "${OWNED[@]/#/:(exclude)}" "${ALLOWED[@]/#/:(exclude)}")
+unreviewed=$(git diff --no-renames --name-status "$base" "$upstream" -- "${unreviewed_spec[@]}")
+
 conflicts=$(git diff --name-only --diff-filter=U)
 if [ -n "$conflicts" ]; then
     git merge --abort
+    unreviewed_note=""
+    if [ -n "$unreviewed" ]; then
+        unreviewed_note="
+All the changes to review (paths that may reach the app or the build, in conflict or not):
+
+\`\`\`
+$unreviewed
+\`\`\`
+"
+    fi
     echo "::warning::Upstream merge conflict: $conflicts"
     summary "Upstream: conflict with $short, see issues"
     open_issue_once "Upstream sync: merge conflict" "Merging [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) conflicts on:
@@ -157,22 +186,15 @@ if [ -n "$conflicts" ]; then
 \`\`\`
 $conflicts
 \`\`\`
+$unreviewed_note
+Merge it by hand, keeping this fork's own files:
 
-Merge it by hand:
-
-\`\`\`sh
-git fetch https://github.com/$UPSTREAM_REPO.git master
-git merge FETCH_HEAD
-\`\`\`
+$manual_merge
 
 Jellyfin Web updates keep running in the meantime." "$upstream"
     exit 0
 fi
 
-# Upstream changes outside the owned (kept as in the fork) and allowed paths: not pushed, to be
-# reviewed (renames as a deletion and an addition, so that no path hides behind another)
-unreviewed_spec=(. "${OWNED[@]/#/:(exclude)}" "${ALLOWED[@]/#/:(exclude)}")
-unreviewed=$(git diff --no-renames --name-status "$base" "$upstream" -- "${unreviewed_spec[@]}")
 if [ -n "$unreviewed" ]; then
     git merge --abort
     stat=$(git diff --no-renames --stat=200 "$base" "$upstream" -- "${unreviewed_spec[@]}" | head -c 30000)
@@ -189,7 +211,7 @@ $tools
     fi
     echo "::warning::Upstream changes outside the reviewed paths, merge not pushed: $(cut -f2- <<< "$unreviewed" | tr '\n' ' ')"
     summary "Upstream: $short changes unreviewed paths, not merged, see issues"
-    open_issue_once "Upstream sync: review needed" "Upstream [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) changes paths that may reach the signed app or the build, outside the files this fork owns (\`OWNED\`) or merges without review (\`ALLOWED\`, in \`.github/scripts/sync-upstream.sh\`). It was not merged:
+    open_issue_once "Upstream sync: review needed" "Upstream [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) changes paths that may reach the app or the build, outside the files this fork owns (\`OWNED\`) or merges without review (\`ALLOWED\`, in \`.github/scripts/sync-upstream.sh\`). It was not merged:
 
 \`\`\`
 $unreviewed
@@ -204,12 +226,7 @@ $stat
 
 Review these changes, then merge it by hand, keeping this fork's own files:
 
-\`\`\`sh
-git fetch https://github.com/$UPSTREAM_REPO.git $upstream
-git merge --no-commit FETCH_HEAD
-git checkout HEAD -- ${OWNED[*]}
-git commit
-\`\`\`
+$manual_merge
 
 Jellyfin Web updates keep running in the meantime." "$upstream"
     exit 0
@@ -224,10 +241,7 @@ if ! git commit -q --no-edit -m "Merge upstream $UPSTREAM_REPO $short" \
     summary "Upstream: merge of $short failed, see issues"
     open_issue_once "Upstream sync: merge failed" "The merge commit of [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) could not be created, nothing was pushed. Merge it by hand:
 
-\`\`\`sh
-git fetch https://github.com/$UPSTREAM_REPO.git master
-git merge FETCH_HEAD
-\`\`\`
+$manual_merge
 
 Jellyfin Web updates keep running in the meantime." "$upstream"
     exit 0
@@ -265,6 +279,8 @@ else
     fi
     open_issue_once "Upstream sync: push refused" "The merge of [$UPSTREAM_REPO@$short](https://github.com/$UPSTREAM_REPO/commit/$upstream) could not be pushed to \`$PUSH_BRANCH\`. The Jellyfin Web update went on without it.
 
-$why Or merge it by hand." "$upstream"
+$why Or merge it by hand and push it:
+
+$manual_merge" "$upstream"
 fi
 exit 0
