@@ -98,23 +98,41 @@ function onPlaying(e: Event): void {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Resolves true when the player (this media, or another of its kind) loads another source
-// within the delay: not a theme song, not a reload of the same source
-function waitForNewSource(media: HTMLMediaElement, src: string, ms: number): Promise<boolean> {
+// What came of a restart command: the new source, the player stopped without a new source, or no sign
+// of it in the app
+type CommandOutcome = 'loaded' | 'stopped' | 'undelivered';
+
+// Waits for the player (this media, or another of its kind) to load another source: not a theme
+// song, not a reload of the same source. jellyfin-web stops its player (source removed: 'emptied')
+// before it asks the server for the new stream, which may take long to prepare: from then on the
+// command is known to be received, and only the wait is longer.
+function waitForNewSource(media: HTMLMediaElement, src: string): Promise<CommandOutcome> {
     return new Promise((resolve) => {
-        const done = (loaded: boolean): void => {
+        let timer = 0;
+        const done = (outcome: CommandOutcome): void => {
             clearTimeout(timer);
             document.removeEventListener('loadstart', onLoad, true);
-            resolve(loaded);
+            document.removeEventListener('emptied', onEmptied, true);
+            resolve(outcome);
+        };
+        const wait = (outcome: CommandOutcome, ms: number): void => {
+            clearTimeout(timer);
+            timer = setTimeout(() => done(outcome), ms);
         };
         const onLoad = (e: Event): void => {
             const target = e.target;
             if (!(target instanceof HTMLMediaElement)) return;
             if (target !== media && target.localName !== media.localName) return;
-            if (target.currentSrc !== src) done(true);
+            if (target.currentSrc !== src) done('loaded');
+            // Emptied by a reload of Tizen, not by the command
+            else wait('undelivered', RESTART_CHECK_DELAY);
         };
-        const timer = setTimeout(() => done(false), ms);
+        const onEmptied = (e: Event): void => {
+            if (e.target === media) wait('stopped', RESTART_LOAD_DELAY);
+        };
+        wait('undelivered', RESTART_CHECK_DELAY);
         document.addEventListener('loadstart', onLoad, true);
+        document.addEventListener('emptied', onEmptied, true);
     });
 }
 
@@ -123,6 +141,8 @@ function waitForNewSource(media: HTMLMediaElement, src: string, ms: number): Pro
 const RESTART_ATTEMPTS = 8;
 const RESTART_RETRY_DELAY = 2500;
 const RESTART_CHECK_DELAY = 8000;
+// Once the player stopped for the new playback, the time the server has to prepare its stream
+const RESTART_LOAD_DELAY = 60000;
 
 // Streams of the server session, when it still plays this item (or does not say which)
 function getSessionState(session: JellyfinSession, itemId: string): PlaybackReport {
@@ -145,10 +165,13 @@ function isFromServer(url: URL, server: string): boolean {
     return url.origin === base.origin && url.pathname.toLowerCase().startsWith(path);
 }
 
+// 'hidden': given up until the return, the app is hidden again; 'gone': given up for good, the player
+// is closed, stopped or plays something else
+type RestartOutcome = 'restarted' | 'hidden' | 'gone';
+
 // Plays the item again from a position, with the same media source and streams, through the
 // remote control API of the server (what "Resume" does)
-// Resolves false when given up: app hidden again, player gone or playing something else
-async function restartServerStream(media: HTMLMediaElement, position: number): Promise<boolean> {
+async function restartServerStream(media: HTMLMediaElement, position: number): Promise<RestartOutcome> {
     const src = media.currentSrc;
     const url = new URL(src);
     const itemId = /\/videos\/([^/]+)\/master\.m3u8/i.exec(url.pathname)?.[1];
@@ -181,11 +204,14 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
         return query;
     };
 
-    const abandoned = (): boolean => document.hidden || !media.isConnected || media.currentSrc !== src;
+    const abandoned = (): 'hidden' | 'gone' | undefined => {
+        if (!media.isConnected || media.currentSrc !== src) return 'gone';
+        return document.hidden ? 'hidden' : undefined;
+    };
 
     let lastError: unknown;
-    for (let attempt = 1; attempt <= RESTART_ATTEMPTS; attempt++) {
-        if (abandoned()) return false;
+    let givenUp = abandoned();
+    for (let attempt = 1; attempt <= RESTART_ATTEMPTS && !givenUp; attempt++) {
         try {
             const api = window.ApiClient;
             if (!api) throw new Error('No ApiClient');
@@ -197,19 +223,24 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
 
             const query = buildQuery(reported ?? getSessionState(session, itemId));
             console.log(`Restarting the playback at ${Math.round(position)} s (attempt ${attempt})`);
-            if (abandoned()) return false;
-            const loaded = waitForNewSource(media, src, RESTART_CHECK_DELAY);
+            givenUp = abandoned();
+            if (givenUp) break;
+            const answer = waitForNewSource(media, src);
             await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) });
             // The server accepts the command even when it cannot deliver it to the app yet
-            if (await loaded) return true;
+            const outcome = await answer;
+            if (outcome === 'loaded') return 'restarted';
+            if (outcome === 'stopped') return 'gone';
             console.warn('The restart command was not delivered');
         } catch (error) {
             lastError = error;
             console.warn('Cannot restart the playback yet', error);
             await sleep(RESTART_RETRY_DELAY);
         }
+        givenUp = abandoned();
     }
 
+    if (givenUp) return givenUp;
     throw new Error('Restart failed', { cause: lastError });
 }
 
@@ -231,6 +262,62 @@ function resumeMedia(media: HTMLMediaElement): void {
     }
 }
 
+// A server stream that did not survive a long background: its restart is still to do, unless the
+// media has another source since
+interface DueRestart {
+    src: string;
+    position: number;
+    // currentTime at the return: a later move is a seek of the user
+    returnedAt: number;
+    // false: paused by the user before the hide, restarted at the next play only
+    playing: boolean;
+}
+const dueRestarts = new WeakMap<HTMLMediaElement, DueRestart>();
+// Medias whose restart runs: one at a time each
+const restarting = new WeakSet<HTMLMediaElement>();
+
+function getDueRestart(media: HTMLMediaElement): DueRestart | undefined {
+    const due = dueRestarts.get(media);
+    return due?.src === media.currentSrc ? due : undefined;
+}
+
+// Given up because the app is hidden again, the restart stays due for the next return
+function restartDueStream(media: HTMLMediaElement, due: DueRestart): void {
+    // The server stopped the stream: Tizen reloads it from its beginning while the clock keeps the
+    // old position, so only a new playback at that position plays the right part
+    media.pause();
+    if (restarting.has(media)) return;
+    restarting.add(media);
+
+    restartServerStream(media, due.position).then((outcome) => {
+        if (outcome === 'hidden') {
+            console.log('Restart given up until the return: the app is hidden again');
+            return;
+        }
+        dueRestarts.delete(media);
+        if (outcome === 'restarted') showToast(restartMessage(due.position));
+        else console.log('Restart given up: the playback changed meanwhile');
+    }, (error: unknown) => {
+        dueRestarts.delete(media);
+        console.warn('Cannot restart the playback', error);
+        resumeMedia(media);
+    }).finally(() => restarting.delete(media));
+}
+
+// Play on a dead stream (Tizen plays the media just before the return: hidden, not the user)
+function onPlay(e: Event): void {
+    const media = e.target;
+    if (!(media instanceof HTMLMediaElement) || document.hidden) return;
+    const due = getDueRestart(media);
+    if (!due) return;
+
+    // Sought while paused; a clock near 0 is rather the stream reloaded by Tizen
+    const time = media.currentTime;
+    if (!due.playing && time > RESTART_TOLERANCE && Math.abs(time - due.returnedAt) > RESTART_TOLERANCE) due.position = time;
+    due.playing = true;
+    restartDueStream(media, due);
+}
+
 // Pause the media while the app is in the background (Home, multitasking), resume it after
 function onVisibilityChange(): void {
     const now = Date.now();
@@ -247,9 +334,10 @@ function onVisibilityChange(): void {
 
             if (!media.paused || pausedByTizen) {
                 media.dataset.tizenResume = '1';
-                media.dataset.tizenPosition = String(media.currentTime);
                 if (!media.paused) media.pause();
             }
+            // Paused by the user too: its stream may be stopped meanwhile
+            if (!media.ended) media.dataset.tizenPosition = String(media.currentTime);
         }
         return;
     }
@@ -257,25 +345,22 @@ function onVisibilityChange(): void {
     const longBackground = now - hiddenAt >= getRestartDelay();
 
     for (const media of medias) {
-        if (!media.dataset.tizenResume) continue;
-        const position = Number(media.dataset.tizenPosition);
+        const resume = !!media.dataset.tizenResume;
+        const position = Number(media.dataset.tizenPosition ?? 0);
         delete media.dataset.tizenResume;
         delete media.dataset.tizenPosition;
 
-        if (longBackground && position > 0 && SERVER_STREAM.test(media.currentSrc) && readSetting('restartAfterBackground')) {
-            // The server stopped the stream: Tizen reloads it from its beginning while the clock
-            // keeps the old position, so only a new playback at that position plays the right part
-            media.pause();
-            restartServerStream(media, position).then((restarted) => {
-                if (restarted) showToast(restartMessage(position));
-                else console.log('Restart given up: the playback changed meanwhile');
-            }, (error: unknown) => {
-                console.warn('Cannot restart the playback', error);
-                resumeMedia(media);
-            });
+        let due = getDueRestart(media);
+        if (!due && longBackground && position > 0 && SERVER_STREAM.test(media.currentSrc) && readSetting('restartAfterBackground')) {
+            due = { src: media.currentSrc, position, returnedAt: media.currentTime, playing: resume };
+            dueRestarts.set(media, due);
+        }
+        if (due) {
+            if (due.playing) restartDueStream(media, due);
             continue;
         }
 
+        if (!resume) continue;
         if (position > 0 && Math.abs(media.currentTime - position) > RESTART_TOLERANCE) {
             media.currentTime = position;
         }
@@ -320,6 +405,7 @@ function showToast(message: string): void {
 
 function installBackground(): void {
     document.addEventListener('pause', onPause, true);
+    document.addEventListener('play', onPlay, true);
     document.addEventListener('playing', onPlaying, true);
     document.addEventListener('ended', onPlaybackEnd, true);
     document.addEventListener('emptied', onPlaybackEnd, true);

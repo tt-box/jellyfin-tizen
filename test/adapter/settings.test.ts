@@ -614,15 +614,11 @@ test('restart delay: a change applies to the next background, without restart', 
     assert.deepEqual(requests, [RESTART]);
 });
 
-test('Back on the home screen keeps the app in the background: off, the app quits, on both sides of 1 s', async () => {
+test('Back on the home screen keeps the app in the background: off, the app quits', () => {
     const off = loadAdapter(TIZEN_10, { storage: { 'tizen.backHidesApp': 'false' } });
     off.press(KEY_BACK);
-    await off.advance(999);
     off.NativeShell.AppHost.exit();
     assert.deepEqual([off.calls.exit, off.calls.hide], [1, 0]);
-    await off.advance(1);
-    off.NativeShell.AppHost.exit();
-    assert.deepEqual([off.calls.exit, off.calls.hide], [2, 0]);
 
     // Turned off in the dialog, then on again
     const adapter = openDialog();
@@ -630,18 +626,13 @@ test('Back on the home screen keeps the app in the background: off, the app quit
     adapter.press(KEY_ENTER); // off
     adapter.press(KEY_BACK); // closes the dialog
     adapter.press(KEY_BACK); // Back of jellyfin-web
-    await adapter.advance(999);
     adapter.NativeShell.AppHost.exit();
     assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [1, 0]);
 
     adapter.store.set('tizen.backHidesApp', 'true');
     adapter.press(KEY_BACK);
-    await adapter.advance(999);
     adapter.NativeShell.AppHost.exit();
     assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [1, 1]);
-    await adapter.advance(1);
-    adapter.NativeShell.AppHost.exit();
-    assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [2, 1]);
 });
 
 test('screen saver not blocked: the adapter never sets it during a playback', async () => {

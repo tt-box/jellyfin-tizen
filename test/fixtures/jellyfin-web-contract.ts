@@ -64,6 +64,11 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'an open dialog has the class opened', files: MAIN, needle: 'classList.add("opened")' },
     { what: 'jellyfin-web finds the open dialog with the selector of the adapter', files: MAIN, needle: '".dialogContainer .dialog.opened"' },
 
+    // Exit asked by Back (src/keys.ts, src/shell.ts)
+    { what: 'Back without a previous page asks the exit', files: MAIN, needle: /back:function\(\)\{\w+\.appRouter\.canGoBack\(\)\?\w+\.appRouter\.back\(\):\w+\.\w+\.supports\(\w+\.\w+\.Exit\)&&\w+\.\w+\.exit\(\)\}/ },
+    { what: 'in the app, the exit is confirmed by an action sheet: only "yes" exits', files: MAIN, needle: /title:\w+\.\w+\.translate\("MessageConfirmAppExit"\),items:\[\{id:"yes",[^\]]*\{id:"no",[^\]]*\]\}\)\.then\(\(function\(\w\)\{"yes"===\w&&\w+\(\)\}\)\)/ },
+    { what: 'an action sheet button has the id of its item in data-id', files: ANY, needle: /actionSheetMenuItem"[\s\S]{0,900}?data-id="'\+\(null==/ },
+
     // Colour keys of the Tizen settings (src/keys.ts): the player buttons they click, in the video player chunk
     { what: 'the audio button is hidden with one audio track', files: VIDEO_PLAYER, needle: /audioTracks\(\w+\)\.length>1\?\w+\.querySelector\("\.btnAudio"\)\.classList\.remove\("hide"\)/ },
     { what: 'the chapter buttons are hidden without chapters (one or none)', files: VIDEO_PLAYER, needle: /btnPreviousChapter"\)\.classList\.remove\("hide"\)[\s\S]{0,120}?btnNextChapter"\)\.classList\.remove\("hide"\)/ },
@@ -94,6 +99,9 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'ApiClient.reportPlaybackStart', files: ANY, needle: 'key:"reportPlaybackStart"' },
     { what: 'ApiClient.reportPlaybackProgress', files: ANY, needle: 'key:"reportPlaybackProgress"' },
     { what: 'ApiClient.getSessions', files: ANY, needle: 'key:"getSessions"' },
+
+    { what: 'a new playback stops the current player before it asks the server for the stream', files: MAIN, needle: /_playNextAfterEnded=!1,[\s\S]{0,300}?\.stop\(!1\)[\s\S]{0,1500}?Promise\.all\(\[(\w),\w\.getDeviceProfile\(/ },
+    { what: 'a stopped video player removes its source (emptied)', files: ANY, needle: /\.src="",\w\.innerHTML="",\w\.removeAttribute\("src"\)/ },
 
     // Volume commands of the remote control apps (src/volume.ts)
     { what: 'jellyfin-apiclient opens its socket with new WebSocket on the socket endpoint of the server', files: ANY, needle: /this\.getUrl\("socket"\)[\s\S]{0,300}?new WebSocket\(/ },

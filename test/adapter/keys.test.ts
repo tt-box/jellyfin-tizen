@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Adapter, dispatchedCodes, loadAdapter, logged, type Page, receivedKeys, TIZEN_10 } from '../helpers/adapter.ts';
+import { type Adapter, dispatchedCodes, type DomElement, FakeEvent, loadAdapter, logged, type Page, receivedKeys, TIZEN_10 } from '../helpers/adapter.ts';
 
 // Media, channel, colour, Info, Caption, MTS, Search, Tools, digits
 const KEYS = ['MediaPlay', 'MediaPause', 'MediaPlayPause', 'MediaStop', 'MediaTrackPrevious', 'MediaTrackNext', 'MediaRewind', 'MediaFastForward',
@@ -202,19 +202,78 @@ test('Blue opens the search; Info without a video in the player goes to jellyfin
     assert.deepEqual(receivedKeys(adapter), [457, 457]);
 });
 
-test('Back hides the app when jellyfin-web exits less than 1 s after it, the Exit menu quits', async () => {
+/** The exit confirmation of jellyfin-web (action sheet), opened: its Yes and No buttons */
+function openExitDialog(adapter: Adapter): { yes: DomElement; no: DomElement; close(): void } {
+    adapter.document.body.insertAdjacentHTML('beforeend', '<div class="dialogContainer"><div class="dialog actionSheet opened">'
+        + '<button class="actionSheetMenuItem" data-id="yes"><div class="listItemBody"></div></button>'
+        + '<button class="actionSheetMenuItem" data-id="no"><div class="listItemBody"></div></button></div></div>');
+    const find = (selector: string): DomElement => adapter.document.querySelector(selector)!;
+    return { yes: find('[data-id="yes"] .listItemBody'), no: find('[data-id="no"] .listItemBody'), close: () => find('.dialogContainer').remove() };
+}
+const exits = (adapter: Adapter): number[] => [adapter.calls.exit, adapter.calls.hide];
+
+test('Back on the home screen, then Yes whatever the time taken: the app is hidden, once', async () => {
     const adapter = loadAdapter(TIZEN_10);
-    adapter.NativeShell.AppHost.exit();
-    assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [1, 0]);
-
     assert.ok(!adapter.press(10009).defaultPrevented); // jellyfin-web handles Back
-    await adapter.advance(999);
+    const dialog = openExitDialog(adapter);
+    await adapter.advance(60_000);
+    adapter.press(40); // Down, Up: No, Yes
+    adapter.press(38);
+    adapter.click(dialog.yes);
+    dialog.close();
+    await adapter.advance(500); // jellyfin-web goes back in the history before it exits
     adapter.NativeShell.AppHost.exit();
-    assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [1, 1]);
+    assert.deepEqual(exits(adapter), [0, 1]);
 
-    await adapter.advance(1);
     adapter.NativeShell.AppHost.exit();
-    assert.deepEqual([adapter.calls.exit, adapter.calls.hide], [2, 1]);
+    assert.deepEqual(exits(adapter), [1, 1]);
+});
+
+test('the Exit menu quits, also just after a Back or a confirmation answered No or Back', () => {
+    const answers: ((adapter: Adapter) => void)[] = [
+        () => undefined, // no Back at all
+        (adapter) => void adapter.press(10009),
+        (adapter) => {
+            adapter.press(10009);
+            const dialog = openExitDialog(adapter);
+            adapter.click(dialog.no);
+            dialog.close();
+        },
+        (adapter) => {
+            adapter.press(10009);
+            const dialog = openExitDialog(adapter);
+            adapter.press(10009);
+            dialog.close();
+        }
+    ];
+    for (const answer of answers) {
+        const adapter = loadAdapter(TIZEN_10, { html: '<button class="exit"></button>' });
+        answer(adapter);
+        adapter.click(adapter.document.querySelector('.exit')!);
+        const dialog = openExitDialog(adapter);
+        adapter.click(dialog.yes);
+        dialog.close();
+        adapter.NativeShell.AppHost.exit();
+        assert.deepEqual(exits(adapter), [1, 0]);
+    }
+});
+
+test('the exit asked by Back is forgotten at once: No, Back in the confirmation, another page', () => {
+    const forgets: ((adapter: Adapter) => void)[] = [
+        (adapter) => void adapter.click(openExitDialog(adapter).no),
+        (adapter) => {
+            openExitDialog(adapter);
+            adapter.press(10009);
+        },
+        (adapter) => void (adapter.window.dispatchEvent as (event: FakeEvent) => boolean)(new FakeEvent('hashchange'))
+    ];
+    for (const forget of forgets) {
+        const adapter = loadAdapter(TIZEN_10);
+        adapter.press(10009);
+        forget(adapter);
+        adapter.NativeShell.AppHost.exit();
+        assert.deepEqual(exits(adapter), [1, 0]);
+    }
 });
 
 test('without hide(), Back on the home screen quits', () => {
@@ -247,6 +306,22 @@ test('each colour key clicks the player button of its action', () => {
     assert.deepEqual(clicks.slice(4), ['btnVideoOsdSettings']);
     assert.deepEqual(receivedKeys(adapter), []);
     assert.deepEqual(dispatchedCodes(adapter), []);
+});
+
+test('a held key acts once: its repeats are kept from jellyfin-web, without action', () => {
+    const adapter = video({ html: CHAPTERS, storage: { 'tizen.keyRed': 'osd' } });
+    const clicks = recordClicks(adapter);
+    const hold = (keyCode: number): void => {
+        for (const repeat of [false, true, true]) assert.ok(adapter.press(keyCode, { repeat }).defaultPrevented, String(keyCode));
+    };
+    for (const keyCode of [404, 10221, 10195, 10135]) hold(keyCode); // Green, CC, MTS, Tools
+    assert.deepEqual(clicks, ['btnAudio', 'btnSubtitles', 'btnAudio', 'btnVideoOsdSettings']);
+    for (const keyCode of [403, 406, 10225]) hold(keyCode); // Red: the player controls, Blue and Search: the search
+    assert.deepEqual(dispatchedCodes(adapter), ['ArrowUp', 'Find', 'Find']);
+    // Channel + and the digits still repeat
+    adapter.press(427, { repeat: true });
+    assert.deepEqual(dispatchedCodes(adapter).slice(3), ['MediaTrackNext']);
+    assert.deepEqual(receivedKeys(adapter), []);
 });
 
 test('CC and MTS stay the subtitles and the audio track whatever the colour keys', () => {

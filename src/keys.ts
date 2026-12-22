@@ -1,9 +1,21 @@
 // Remote control
 
-// A Back key this recent made jellyfin-web exit from its home screen (see AppHost.exit and the
-// keydown handler below)
-const BACK_EXIT_WINDOW = 1000;
-let lastBackAt = 0;
+// The exit jellyfin-web asks next comes from a Back on its home screen, not from its Exit menu (see
+// AppHost.exit). jellyfin-web confirms it first (Yes / No, an action sheet), and only exits once the
+// sheet is closed: the state lives from Back to the answer, however long it takes.
+let exitAskedByBack = false;
+
+// Any click but Yes ends it: No, or on the way to the Exit menu
+function onExitClick(e: Event): void {
+    if (!(e.target instanceof Element && e.target.closest('.dialogContainer [data-id="yes"]'))) exitAskedByBack = false;
+}
+
+// True once per Back
+function takeExitAskedByBack(): boolean {
+    const asked = exitAskedByBack;
+    exitAskedByBack = false;
+    return asked;
+}
 
 // Keys delivered to the app instead of the TV
 const Keys = [
@@ -153,6 +165,9 @@ function isDialogOpen(): boolean {
     return !!document.querySelector('.dialogContainer .dialog.opened');
 }
 
+// The actions (Info, colour keys, CC, MTS, Search, Tools) run once per press: the repeats of a held
+// key are kept from jellyfin-web, without action. Also Green held in a segment, which it skips first
+// (src/segments.ts). Channel +/-, the digits and Pause repeat.
 function onKeyDown(e: KeyboardEvent): void {
     if (!e.isTrusted) return;
 
@@ -166,7 +181,8 @@ function onKeyDown(e: KeyboardEvent): void {
         return;
     }
 
-    if (e.keyCode === KEY_BACK) lastBackAt = Date.now();
+    // In a dialog, Back closes it: the exit confirmation is answered No
+    if (e.keyCode === KEY_BACK) exitAskedByBack = !isDialogOpen();
 
     // Info: the playback statistics (src/stats.ts), while the player plays a video; elsewhere the
     // key goes to jellyfin-web as it is
@@ -174,7 +190,7 @@ function onKeyDown(e: KeyboardEvent): void {
         if (isDialogOpen() || isTextInput(target) || !getPlayerVideo()) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        toggleStats();
+        if (!e.repeat) toggleStats();
         return;
     }
 
@@ -188,7 +204,7 @@ function onKeyDown(e: KeyboardEvent): void {
         if (element && !element.classList.contains('hide')) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            element.click();
+            if (!e.repeat) element.click();
         }
         return;
     }
@@ -210,6 +226,7 @@ function onKeyDown(e: KeyboardEvent): void {
 
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (action && e.repeat) return;
     sendKey(code, e.repeat);
 }
 
@@ -226,6 +243,9 @@ function sendKey(code: string, repeat: boolean): void {
 
 function installKeys(): void {
     window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('click', onExitClick, true);
+    // Back on another page went to the previous one (a dialog of jellyfin-web keeps the hash)
+    window.addEventListener('hashchange', () => { exitAskedByBack = false; });
 
     // Registered at once: keys pressed before 'load' must not go to the TV
     try {

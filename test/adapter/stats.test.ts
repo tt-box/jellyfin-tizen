@@ -76,6 +76,16 @@ async function open(adapter: Adapter): Promise<void> {
     await flush();
 }
 
+test('Info held toggles the statistics once', async () => {
+    const { adapter } = player();
+    await open(adapter);
+    for (let i = 0; i < 3; i++) {
+        assert.ok(adapter.press(KEY_INFO, { repeat: true }).defaultPrevented);
+        assert.ok(overlay(adapter));
+    }
+    assert.deepEqual(receivedKeys(adapter), []);
+});
+
 test('Info in the player shows the statistics of a direct play, in a manual popover; Info again hides it', async () => {
     const { adapter, queries } = player();
     const timers = adapter.clock.pending;
