@@ -171,6 +171,16 @@ export function checkWebVersion(bundle: string, expected: string): string {
     return version;
 }
 
+/**
+ * Throws when a main bundle is not built for the browser of the TV (jellyfin-web.build.json): without
+ * its BROWSERSLIST, jellyfin-web is transpiled for old browsers, without any arrow function
+ */
+export function checkWebTarget(bundle: string): void {
+    if (bundle.includes('=>')) return;
+    throw new UserError('jellyfin-web is built for old browsers (no arrow function in its main bundle), slower on the TV and not what the CI builds: '
+        + 'build it with the BROWSERSLIST of jellyfin-web.build.json (see the README), then npm run build');
+}
+
 /** The main bundle file name of an index.html (main.jellyfin.bundle.js) */
 function mainBundle(html: string): string {
     const src = parseHTML(html).document.querySelector('script[src^=main]')?.getAttribute('src');
@@ -293,7 +303,9 @@ export async function build(webDir: string, outDir: string, options: BuildOption
     if (options.expectedVersion !== undefined) {
         const bundle = path.join(webDir, mainBundle(html));
         if (!existsSync(bundle)) throw new UserError(`${bundle} not found: the jellyfin-web dist is incomplete`);
-        const version = checkWebVersion(await readFile(bundle, 'utf8'), options.expectedVersion);
+        const code = await readFile(bundle, 'utf8');
+        const version = checkWebVersion(code, options.expectedVersion);
+        checkWebTarget(code);
         console.info(`jellyfin-web ${version}`);
     }
 
@@ -318,6 +330,14 @@ export async function build(webDir: string, outDir: string, options: BuildOption
         await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
         throw error;
     }
+}
+
+/** Checks the jellyfin-web of a built app (www/) as the build does: one left by an older build is refused */
+export async function checkBuiltApp(outDir: string): Promise<void> {
+    const html = await readFile(path.join(outDir, 'index.html'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+        throw error.code === 'ENOENT' ? new UserError(`${path.basename(outDir)}/ is not built: run npm run build first`) : error;
+    });
+    checkWebTarget(await readFile(path.join(outDir, mainBundle(html)), 'utf8'));
 }
 
 /** Total size and file count of a directory */

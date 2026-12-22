@@ -14,6 +14,8 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['profile', applyProfileDefaults],
     ['bitrate', installEthernetBitrate],
     ['links', installLinks],
+    // Before keys: Back gives up a trailer that loads
+    ['youtube', installYouTube],
     // Before keys: Green in a segment skips it instead of its action
     ['segments', installSegments],
     // Before keys: the keys of its dialog go to it first
@@ -25,7 +27,6 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['blurhash', installBlurhash],
     ['captions', installCaptions],
     ['voice', installVoice],
-    ['youtube', installYouTube],
     // Before jellyfin-web opens its sockets to the server
     ['volume', installVolume]
 ];

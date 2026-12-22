@@ -34,7 +34,7 @@ interface Service {
 }
 
 /** service.js in a Node.js context of its own, its http module faked (or the one given) */
-function loadService(httpModule?: unknown): Service {
+function loadService(httpModule?: unknown, { timers = { setTimeout: (): number => 0, clearTimeout: (): void => {} }, tizen }: { timers?: object; tizen?: unknown } = {}): Service {
     const servers: FakeServer[] = [];
     const errors: unknown[] = [];
     const fakeHttp = {
@@ -62,7 +62,7 @@ function loadService(httpModule?: unknown): Service {
         if (name === 'crypto') return { randomBytes: (size: number) => Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(size))) };
         throw new Error('service.js requires ' + name);
     };
-    vm.runInNewContext(serviceCode, { module, require, console: { error: (...args: unknown[]) => void errors.push(args) } }, { filename: SERVICE_FILE });
+    vm.runInNewContext(serviceCode, { module, require, console: { error: (...args: unknown[]) => void errors.push(args) }, ...timers, tizen }, { filename: SERVICE_FILE });
     return { exports: module.exports, servers, errors };
 }
 
@@ -377,4 +377,42 @@ test('the page says unavailable when the iframe API does not load: an error, or 
     page.players[0]!.events.onReady!();
     page.scripts[0]!.onerror!();
     assert.deepEqual(port.sent.map((message) => message.type), ['hello', 'ready']);
+});
+
+test('without a request for 5 min, the service ends; a launch or a page asked puts it off', () => {
+    const timers = new Map<number, { callback: () => void; delay: number }>();
+    let next = 1;
+    let exits = 0;
+    const fakeTimers = {
+        setTimeout: (callback: () => void, delay: number): number => {
+            timers.set(next, { callback, delay });
+            return next++;
+        },
+        clearTimeout: (id: number) => void timers.delete(id)
+    };
+    const service = loadService(undefined, { timers: fakeTimers, tizen: { application: { getCurrentApplication: () => ({ exit: () => void exits++ }) } } });
+    const ids = (): number[] => [...timers.keys()];
+    assert.deepEqual([...timers.values()].map((timer) => timer.delay), [300000]);
+    const [first] = ids();
+    service.exports.onRequest();
+    request(service, 'GET', '/player.html');
+    assert.equal(timers.size, 1);
+    assert.notEqual(ids()[0], first);
+    [...timers.values()][0]!.callback();
+    assert.equal(service.servers[0]!.listening, false);
+    assert.equal(exits, 1);
+    // The process still there: a launch opens the server again
+    service.exports.onRequest();
+    assert.equal(service.servers[1]!.listening, true);
+    assert.equal(timers.size, 1);
+    service.exports.onStop();
+    assert.equal(timers.size, 0);
+});
+
+test('a service that cannot exit logs it, without its server', () => {
+    let end = (): void => {};
+    const service = loadService(undefined, { timers: { setTimeout: (callback: () => void) => { end = callback; return 1; }, clearTimeout: () => {} } });
+    end();
+    assert.equal(service.servers[0]!.listening, false);
+    assert.equal(service.errors.length, 1);
 });

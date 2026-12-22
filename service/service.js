@@ -129,6 +129,7 @@ function handle(request, response) {
         response.end('Not found\n');
         return;
     }
+    start();
     var nonce = crypto.randomBytes(16).toString('base64');
     response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
@@ -142,8 +143,25 @@ function handle(request, response) {
 }
 
 var server = null;
+var idleTimer = null;
+
+// Without a request for this long, the service ends (the page needs it only to load): the app launches
+// it again at the next trailer
+var IDLE_TIMEOUT = 300000;
+
+function idle() {
+    stop();
+    try {
+        tizen.application.getCurrentApplication().exit();
+    } catch (error) {
+        // The process stays, without its server: a launch opens it again
+        console.error('YouTube player service: ' + error.message);
+    }
+}
 
 function start() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(idle, IDLE_TIMEOUT);
     if (server) return;
     server = http.createServer(handle);
     server.on('error', function (error) {
@@ -155,6 +173,7 @@ function start() {
 }
 
 function stop() {
+    clearTimeout(idleTimer);
     if (!server) return;
     server.close();
     server = null;

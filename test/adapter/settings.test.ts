@@ -843,3 +843,35 @@ test('a localStorage that throws: the defaults, a change applies until the resta
     assert.ok(logged(adapter, 'warn').includes('Cannot write tizenDebug'));
     assert.deepEqual(adapter.calls.errors, []);
 });
+
+test('OK and Back held act once: the options, the entry and the page do not get their repeats', () => {
+    const adapter = openDialog();
+    const [first] = inputs(adapter);
+    // Still held since it opened the dialog
+    for (const key of [KEY_ENTER, 32]) assert.ok(adapter.press(key, { repeat: true }).defaultPrevented);
+    assert.equal(first!.checked, true);
+    assert.deepEqual(stored(adapter), []);
+    // An arrow held goes on
+    adapter.press(KEY_DOWN);
+    adapter.press(KEY_DOWN, { repeat: true });
+    assert.equal(focusedName(adapter), ORDER[2]);
+
+    adapter.press(KEY_BACK, { repeat: true });
+    assert.ok(dialog(adapter));
+    adapter.press(KEY_BACK);
+    assert.equal(dialog(adapter) === null, true);
+    assert.ok(adapter.press(KEY_BACK, { repeat: true }).defaultPrevented);
+    assert.deepEqual(receivedKeys(adapter), []);
+    // Another key held, then a new press of Back: for the page
+    adapter.press(KEY_DOWN, { repeat: true });
+    adapter.press(KEY_BACK, { repeat: true });
+    adapter.press(KEY_BACK);
+    assert.deepEqual(receivedKeys(adapter), [KEY_DOWN, KEY_BACK, KEY_BACK]);
+
+    // Enter on Close: the entry has the focus again, its repeats would open the dialog again
+    adapter.click(entries(adapter)[0]!);
+    focusOn(adapter, CLOSE);
+    adapter.press(KEY_ENTER);
+    assert.ok(adapter.press(KEY_ENTER, { repeat: true }).defaultPrevented);
+    assert.equal(receivedKeys(adapter).length, 3);
+});

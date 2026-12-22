@@ -139,6 +139,8 @@ function getKeyAction(keyCode: number): ColourKeyAction | undefined {
     return setting ? readChoice(setting) : undefined;
 }
 
+const isChannelKey = (keyCode: number): boolean => keyCode === KEY_CHANNEL_UP || keyCode === KEY_CHANNEL_DOWN;
+
 const isOsdAction = (action: ColourKeyAction): action is OsdAction => Object.hasOwn(OsdButtons, action);
 
 // Tizen key codes that jellyfin-web does not know: re-dispatched with the KeyboardEvent.code
@@ -167,7 +169,8 @@ function isDialogOpen(): boolean {
 
 // The actions (Info, colour keys, CC, MTS, Search, Tools) run once per press: the repeats of a held
 // key are kept from jellyfin-web, without action. Also Green held in a segment, which it skips first
-// (src/segments.ts). Channel +/-, the digits and Pause repeat.
+// (src/segments.ts). The digits and Pause repeat, Channel +/- in the pages and
+// on Live TV only.
 function onKeyDown(e: KeyboardEvent): void {
     if (!e.isTrusted) return;
 
@@ -210,24 +213,30 @@ function onKeyDown(e: KeyboardEvent): void {
     }
 
     const code = action ? ActionCodes[action] : KeyCodes[e.keyCode];
-    if (!code || e.code === code) return;
+    if (!code) return;
 
     // Digits, Channel +/- and the OSD action only drive the video player: elsewhere (dialogs,
     // other pages) they keep their default behavior; Pause and the search work on every page, and
     // text fields keep every key but Pause
     if (e.keyCode !== KEY_PAUSE && isTextInput(target)) return;
     // Channel +/- out of the player, Channel +/- and the digits of Live TV (src/channels.ts)
-    if (!isDialogOpen() && handleChannelKey(e, () => sendKey(code, e.repeat))) {
+    const sendPlayerKey = (): void => {
+        // Held: one item of the queue, not one per repeat
+        if (!e.repeat || !isChannelKey(e.keyCode)) sendKey(code, e.repeat);
+    };
+    if (!isDialogOpen() && handleChannelKey(e, sendPlayerKey)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         return;
     }
+    // jellyfin-web knows it as it is (a keyboard): after the channels, whose digits it would seek with
+    if (e.code === code) return;
     if (e.keyCode !== KEY_PAUSE && action !== 'search' && (!isVideoPage() || isDialogOpen())) return;
 
     e.preventDefault();
     e.stopImmediatePropagation();
     if (action && e.repeat) return;
-    sendKey(code, e.repeat);
+    sendPlayerKey();
 }
 
 // To the focused element, as jellyfin-web gets the keys

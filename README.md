@@ -37,7 +37,7 @@ The TV is a Jellyfin session: the Jellyfin phone apps, the *Remote control* of a
 
 ### ⏯️ Leave and come back without losing your place
 
-Press Home, check an input, come back: the playback paused when the app went to the background and resumes at the same position. After a long break (1 min by default), a stream the server was converting has been stopped server side: the app asks for it again, **from the same position, with the same audio and subtitle tracks**. → [Background](#background)
+Press Home, check an input, come back: the playback paused when the app went to the background and resumes at the same position. After a long break (1 min by default), a stream the server was converting has been stopped server side: the app asks for it again, **from the same position, with the same audio and subtitle tracks and the rest of the queue**. → [Background](#background)
 
 ### 🎬 Playback tuned for the panel
 
@@ -46,9 +46,7 @@ Press Home, check an input, come back: the playback paused when the app went to 
 - **PGS subtitles** rendered by the WebAssembly worker of Jellyfin Web again (its legacy fallback is left out).
 - **Panel detection** (Full HD, 4K UHD, 8K), with an optional **1080p cap** and an optional **HEVC off** switch for a slow server or network.
 - **Full quality on Ethernet**: on a wired TV, the local quality of Jellyfin Web defaults to 120 Mbps instead of its short bandwidth test, which often underestimates the network and transcodes 4K remuxes. Wi-Fi keeps the test, and a quality you chose is never touched.
-- **Screen saver off during the playback only**, never on the menus.
-- **YouTube trailers play again**: YouTube refuses its player in the `file://` page of the app (error 153), so a small web service of the app serves a player page on `127.0.0.1` and the trailer plays in it; when the service cannot start, the trailer falls back to the player of YouTube as before, and an error Jellyfin Web does not know (152, 153…) is said in plain words instead of its generic error. → [YouTube trailers](#youtube-trailers)
-- **YouTube trailers play again**: YouTube refuses its player in the `file://` page of the app (error 153), so a small web service of the app serves a player page on `127.0.0.1` and the trailer plays in it; when the service cannot start, the trailer falls back to the player of YouTube as before, and an error Jellyfin Web does not know (152, 153…) is said in plain words instead of its generic error. → [YouTube trailers](#youtube-trailers)
+- **Screen saver off during the playback only** (YouTube trailers too), never on the menus.
 - **YouTube trailers play again**: YouTube refuses its player in the `file://` page of the app (error 153), so a small web service of the app serves a player page on `127.0.0.1` and the trailer plays in it; when the service cannot start, the trailer falls back to the player of YouTube as before, and an error Jellyfin Web does not know (152, 153…) is said in plain words instead of its generic error. → [YouTube trailers](#youtube-trailers)
 
 ### 🎮 The whole remote works
@@ -57,7 +55,7 @@ Play/Pause/Stop/⏪⏩, ⏮⏭, **Channel +/−** to page through the rows and g
 
 ### 🎙️ Voice control
 
-Hold the microphone key of the remote and speak: **play, pause, stop, skip forward or back 30 seconds, go to 1 h 20, start over, next or previous episode, next chapter (« chapitre suivant », « page précédente » for the previous one), subtitles on or off**, in the player, **open a card on the screen** by its title or its position (« the second one ») and **search** anywhere (`webapis.voiceinteraction`). *Next* and *previous* work too (the TV sends them as media keys). It can be turned off in the *Tizen* settings.
+Hold the microphone key of the remote and speak: **play, pause, stop, skip forward or back 30 seconds, go to 1 h 20, start over, next or previous episode, next chapter (« chapitre suivant », « page précédente » for the previous one), subtitles on or off**, in the player, **open a card on the screen** by its title or its position (« the second one ») and **search** anywhere (`webapis.voiceinteraction`). A card also answers to its other texts (the series of an episode), and a YouTube trailer to the player commands. *Next* and *previous* work too (the TV sends them as media keys). It can be turned off in the *Tizen* settings.
 
 ### ⚙️ A *Tizen* page in the Jellyfin settings
 
@@ -72,7 +70,7 @@ Hold the microphone key of the remote and speak: **play, pause, stop, skip forwa
 
 ### 🧪 Built like a product
 
-A typed adapter with **300+ tests** on fake Tizen APIs (every limit tested on both sides), coverage gates, **mutation testing**, a **contract test** against the built Jellyfin Web (what the adapter relies on is still there), Jellyfin Web **followed daily** and **releases with build provenance**. → [Project layout](#project-layout)
+A typed adapter with **600+ tests** on fake Tizen APIs (every limit tested on both sides), coverage gates, **mutation testing**, a **contract test** against the built Jellyfin Web (what the adapter relies on is still there), Jellyfin Web **followed daily** and **releases with build provenance**. → [Project layout](#project-layout)
 
 ## Requirements
 
@@ -111,6 +109,8 @@ The colour keys are on the "123" on-screen keypad of the SolarCell remotes. Each
 
 On Live TV, the channel tuned (or the digits being typed) shows at the top right for a moment; the channels are those of the server (`LiveTv/Channels`), in the order of their number, and the channel is played through the remote control API of the server (`PlayNow`), as from a phone. Channel +/− shows the channel at once and tunes it 0.3 s after the last press. While a channel tuned loads (20 s at most), the keys go on from it; a tune the server refuses leaves the previous channel the current one. Otherwise, whether the video is a Live TV channel is asked to the server (the session of the TV) once per stream, and its answer kept once the app has reported the same item: until it answers, the first key of a new stream waits for it.
 
+A key held acts once (menus, skip, next or previous item, digits of a channel number); the seeks and the paging go on.
+
 Only the keys the remote of the TV has are registered (`tvinputdevice.getSupportedKeys`).
 
 ### Playback statistics
@@ -147,7 +147,7 @@ The volume commands of the Jellyfin remote control apps (the *Remote control* of
 
 ### Background
 
-The playback pauses while the app is in the background and resumes when it comes back. After a minute (the delay of the *Tizen* settings), a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks; the restart is put off until the next return when the app is hidden again, and given up when the player is closed or another item is played meanwhile. A stream you had paused before stays paused: it is played again from its position when you press Play. A restarted playback shows *Playback restarted at 25:38* (*Lecture relancée à 25:38*) for 4 s over the page (a manual popover, read by the screen reader). Back from a standby or a Wi-Fi loss, each attempt waits up to 30 s for the network (the gateway of `webapis.network`, else the `online` event of the browser) instead of failing at once.
+The playback pauses while the app is in the background and resumes when it comes back. After a minute (the delay of the *Tizen* settings), a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks and its queue (20 items before it and 80 after at most); the restart is put off until the next return when the app is hidden again, and given up when the player is closed or another item is played meanwhile. A stream you had paused before stays paused: it is played again from its position when you press Play. A restarted playback shows *Playback restarted at 25:38* (*Lecture relancée à 25:38*) for 4 s over the page (a manual popover, read by the screen reader). Back from a standby or a Wi-Fi loss, each attempt waits up to 30 s for the network (the gateway of `webapis.network`, else the `online` event of the browser) instead of failing at once, and a request the server does not answer in 10 s is sent again.
 
 ### YouTube trailers
 
@@ -162,7 +162,7 @@ The trailers of Jellyfin Web play in the iframe player of YouTube (its `youtubeP
 | The service or the page fails | the player of YouTube in the page of the app, as without the service (a warning in the diagnostic log) |
 | An error code the plugin does not know | a message of the adapter (152, 153: « YouTube does not let the app play this trailer (error 153) », others: « YouTube cannot play this trailer »), and the plugin gets 150 (*not allowed in embedded players*) for 152 and 153, 5 (*cannot be played*) for the others |
 
-The service (plain ES5 for the Node.js of the Tizen web service runtime) listens on `127.0.0.1:8128` only, answers `GET /player.html` with `Host: 127.0.0.1:8128` and nothing else (404), with a CSP whose nonce changes at each request (scripts of `www.youtube.com`, frames of YouTube only); it keeps no logs and sends no request of its own. The page takes one init, from its parent frame only, with one port and a valid video id, and only the commands of the plugin with valid values. The CSP of the app needs no change: frames fall back to its `default-src *`.
+The service (plain ES5 for the Node.js of the Tizen web service runtime) listens on `127.0.0.1:8128` only, answers `GET /player.html` with `Host: 127.0.0.1:8128` and nothing else (404), with a CSP whose nonce changes at each request (scripts of `www.youtube.com`, frames of YouTube only); it keeps no logs, sends no request of its own and ends after 5 minutes without a request (the next trailer starts it again). The app hidden pauses the trailer until the return, and Back while it loads gives it up (Jellyfin Web says that it cannot be played). The page takes one init, from its parent frame only, with one port and a valid video id, and only the commands of the plugin with valid values. The CSP of the app needs no change: frames fall back to its `default-src *`.
 
 > A Tizen TV web service is documented as partner level since Tizen 3.0: a WGT signed with a public-level Samsung distributor certificate may refuse it (install error, or a launch error and the fallback above). Sign with a partner-level distributor certificate (Certificate Manager, privilege level *Partner*) if the trailers still fail.
 
@@ -253,7 +253,7 @@ JELLYFIN_WEB_DIR=/path/to/jellyfin-web/dist npm run build  # from another place
 
 > You should get `jellyfin-tizen/www/` directory.
 
-> The `JELLYFIN_WEB_DIR` environment variable gives the location of the Jellyfin Web `dist/` (default: `../jellyfin-web/dist`; a relative path is from the repository root, wherever the command runs; it can also be set in a `.env` file, see `.env.example`). It must be a Jellyfin Web build, not a built app: the build refuses an `index.html` that already has the Tizen tags. It reads the Jellyfin Web version in the main bundle and refuses another major.minor than `.jellyfin-web-version` (`JELLYFIN_WEB_SKIP_VERSION_CHECK=1` builds it anyway, with a warning). It also checks and prints how Jellyfin Web must be built (`jellyfin-web.build.json`).
+> The `JELLYFIN_WEB_DIR` environment variable gives the location of the Jellyfin Web `dist/` (default: `../jellyfin-web/dist`; a relative path is from the repository root, wherever the command runs; it can also be set in a `.env` file, see `.env.example`). It must be a Jellyfin Web build, not a built app: the build refuses an `index.html` that already has the Tizen tags. It reads the Jellyfin Web version in the main bundle and refuses another major.minor than `.jellyfin-web-version` (`JELLYFIN_WEB_SKIP_VERSION_CHECK=1` builds it anyway, with a warning). It also checks and prints how Jellyfin Web must be built (`jellyfin-web.build.json`): a Jellyfin Web built for old browsers is refused, here and by `npm run deploy`.
 
 > The whole app, adapter included, is built into `www.tmp/`, which replaces `www/` only once the build succeeded (`www/` is renamed to `www.old/`, `www.tmp/` to `www/`, then `www.old/` is deleted; the previous `www/` is put back if the swap fails): a failed build leaves `www/` as it was. An expected failure (wrong input, version, a `www/` locked by another program on Windows: *close what uses www/*) prints one `Build failed: ...` line. A `www.old/` that could not be deleted is only a warning, deleted by the next build.
 
@@ -472,7 +472,7 @@ A failed run opens a *Maintain failed* issue naming the failed jobs and steps, c
 
 Maintain only creates **drafts**: nothing is published without a person.
 
-1. **Notes.** Write them in `docs/releases/<version>.md` (e.g. [`docs/releases/12.4.3.md`](docs/releases/12.4.3.md)) and commit it to master: the draft takes this file, read at the built commit, as its body. Without one, the body is the Jellyfin Web version, the merged upstream commit and a *Changements* list: the commits since the latest published release that changed the app files (merges and `Release x.y.z` commits left out; the last 50 commits for the first release), then the pull requests GitHub lists, if any (Dependabot updates left out, [`.github/release.yml`](.github/release.yml)). A *Vérification* section (SHA-256, provenance, how to sign and install) is always added.
+1. **Notes.** Write them in `docs/releases/<version>.md` (e.g. [`docs/releases/12.4.4.md`](docs/releases/12.4.4.md)) and commit it to master: the draft takes this file, read at the built commit, as its body. Without one, the body is the Jellyfin Web version, the merged upstream commit and a *Changements* list: the commits since the latest published release that changed the app files (merges and `Release x.y.z` commits left out; the last 50 commits for the first release), then the pull requests GitHub lists, if any (Dependabot updates left out, [`.github/release.yml`](.github/release.yml)). A *Vérification* section (SHA-256, provenance, how to sign and install) is always added.
 2. **Draft.** Maintain drafts `v<version>` with `Jellyfin.wgt` and replaces the previous drafts it made (draft releases with a `vX.Y.Z` tag; other drafts are left alone). The tag is only created with the draft: a failed run leaves no tag. To draft now, or to take notes written after the draft, run it by hand: *Actions → Maintain → Run workflow*, with *force* (`gh workflow run maintain.yml -f force=true`). A re-run of the same build only uploads the WGT again and updates its SHA-256: notes edited by hand in the draft are kept. A version already published is never changed: the run fails, bump the version or delete that release.
 3. **À valider sur TV.** For the first release, and when Jellyfin Web changes its major or minor version (`v12.4` → `v12.5`) since the latest published release, its notes start with a *⚠️ À valider sur TV* warning: install the draft's WGT on a TV (`npm run deploy -- --release=v<version>`) and check the playback before publishing it. A patch version needs no such check.
 4. **Publish.** On the draft, *Edit → Publish release* (remove the *À valider sur TV* warning from the notes once checked), or `gh release edit v<version> --draft=false --title "Jellyfin <version>"`. The next version then counts its patch after this one; the tag of a published release is never moved.

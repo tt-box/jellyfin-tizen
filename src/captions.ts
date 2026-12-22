@@ -108,9 +108,12 @@ function getOwnAppearance(userId: string, backup: CaptionsBackup | undefined): S
 function restoreCaptions(): void {
     if (readStorage(CAPTIONS_BACKUP_KEY) === null) return;
     const backups = readStoredObject<Record<string, CaptionsBackup>>(CAPTIONS_BACKUP_KEY);
+    let restored = true;
     for (const [userId, backup] of Object.entries(backups)) {
-        writeStorage(appearanceKey(userId), JSON.stringify(getOwnAppearance(userId, backup)));
+        if (!writeStorage(appearanceKey(userId), JSON.stringify(getOwnAppearance(userId, backup)))) restored = false;
     }
+    // Kept for the next playback: localStorage is full
+    if (!restored) return;
     removeStorage(CAPTIONS_BACKUP_KEY);
     debugLog('[tizen] captions of the TV taken back');
 }
@@ -135,7 +138,7 @@ function applyTvCaptions(): void {
             return [userId, { ...own, ...appearance }];
         });
         // First: a look is never written without what it replaced
-        writeStorage(CAPTIONS_BACKUP_KEY, JSON.stringify(backups));
+        if (!writeStorage(CAPTIONS_BACKUP_KEY, JSON.stringify(backups))) return;
         for (const [userId, look] of looks) writeStorage(appearanceKey(userId), JSON.stringify(look));
         debugLog('[tizen] captions of the TV applied', appearance);
     } catch (error) {

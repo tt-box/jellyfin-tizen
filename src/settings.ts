@@ -535,14 +535,21 @@ function closeSettingsDialog(): void {
     dialog.opener.focus();
 }
 
+// The key that closed the dialog, until another press: held, its repeats are not for the page
+let settingsCloseKey: number | undefined;
+
 // Every key while the dialog is open: Up and Down move the focus, Left and Right change a selector,
 // Enter toggles, changes or closes, Back and Escape close; none goes to jellyfin-web or to
 // src/keys.ts (Back would leave the page)
 function onSettingsKeyDown(e: KeyboardEvent): void {
     const dialog = settingsDialog;
-    if (!dialog) return;
+    const closing = e.repeat && e.keyCode === settingsCloseKey;
+    if (!closing) settingsCloseKey = undefined;
+    if (!dialog && !closing) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    // OK and Back act once per press: also OK held on the entry that opened the dialog
+    if (!dialog || (e.repeat && [KEY_ENTER, KEY_SPACE, KEY_BACK, KEY_ESCAPE].includes(e.keyCode))) return;
 
     const items = [...dialog.container.querySelectorAll<HTMLElement>('input, button')];
     const index = items.indexOf(document.activeElement as HTMLElement);
@@ -570,9 +577,11 @@ function onSettingsKeyDown(e: KeyboardEvent): void {
         } else if (focused?.classList.contains(SEND_LOG_CLASS)) {
             void sendLogFromDialog(dialog);
         } else if (focused) {
+            settingsCloseKey = key;
             closeSettingsDialog();
         }
     } else if (key === KEY_BACK || key === KEY_ESCAPE) {
+        settingsCloseKey = key;
         closeSettingsDialog();
     }
     // The other keys: nothing

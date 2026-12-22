@@ -20,10 +20,13 @@ function retryScreenSaver(): void {
     screenSaverRetryDelay = Math.min(screenSaverRetryDelay * 2, 60000);
 }
 
-function isPlaying(): boolean {
+function isMediaPlaying(): boolean {
     return [...document.querySelectorAll<HTMLMediaElement>('video, audio')]
         .some((media) => media.isConnected && !media.paused && !media.ended);
 }
+
+// A YouTube trailer too: its video is in an iframe (src/youtube.ts)
+const isPlaying = (): boolean => isMediaPlaying() || isTrailerPlaying();
 
 function setScreenSaver(enabled: boolean): void {
     const appcommon = typeof webapis === 'undefined' ? undefined : webapis?.appcommon;
@@ -35,7 +38,7 @@ function setScreenSaver(enabled: boolean): void {
 
     screenSaverPending = true;
 
-    // Only the first of the answers and the guard counts: a late answer is ignored
+    // Only the first of the answers and the guard counts
     let settled = false;
     const settle = (): boolean => {
         if (settled) return false;
@@ -53,7 +56,9 @@ function setScreenSaver(enabled: boolean): void {
 
     try {
         appcommon.setScreenSaver(state, () => {
-            if (!settle()) return;
+            // Also after the guard: the TV did it all the same, and a screen saver turned off is
+            // turned on again
+            settle();
             screenSaverEnabled = enabled;
             screenSaverRetryDelay = 5000;
             refreshScreenSaver();

@@ -101,7 +101,7 @@ declare const webapis: {
     };
     /** TV menu values: the caption (subtitle) settings of the TV */
     tvinfo?: {
-        TvInfoMenuKey: Record<string, number>;
+        TvInfoMenuKey?: Record<string, number>;
         getMenuValue(key: number): number;
         addCaptionChangeListener(key: number, listener: (key: number) => void): number;
     };
@@ -198,6 +198,17 @@ interface PlaybackReport {
     SubtitleStreamIndex?: number | null;
     VolumeLevel?: number;
     IsMuted?: boolean;
+    /** The entry of the queue that plays */
+    PlaylistItemId?: string | null;
+    /** The queue, in the order it plays: in some reports only (the start, a change of the queue) */
+    NowPlayingQueue?: QueueEntry[];
+}
+
+/** An entry of the queue of the player; ServerId: of an item of another server */
+interface QueueEntry {
+    Id?: string;
+    PlaylistItemId?: string;
+    ServerId?: string;
 }
 
 /** A stream of an item of the server (the fields the adapter reads) */
