@@ -64,7 +64,7 @@ const TEXTS_EN = {
         },
         backHidesApp: {
             label: 'Back on the home screen keeps the app in the background',
-            description: 'Quitting with Back (within a second) only hides the app, for an instant return. Off: the app quits. Exit in the menu always quits.'
+            description: 'Quitting with Back only hides the app, for an instant return. Off: the app quits. Exit in the menu always quits.'
         }
     } satisfies Record<ToggleName, Required<OptionText>>,
     choices: {
@@ -239,7 +239,7 @@ const TEXTS_FR: Texts = {
         },
         backHidesApp: {
             label: "Retour sur l'accueil garde l'application en arrière-plan",
-            description: "Quitter avec Retour (en moins d'une seconde) masque seulement l'application, pour un retour instantané. Désactivé : l'application se ferme. Quitter dans le menu la ferme toujours."
+            description: "Quitter avec Retour masque seulement l'application, pour un retour instantané. Désactivé : l'application se ferme. Quitter dans le menu la ferme toujours."
         }
     },
     choices: {

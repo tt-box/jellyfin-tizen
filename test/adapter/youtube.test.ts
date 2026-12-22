@@ -547,3 +547,144 @@ test('onYouTubeIframeAPIReady is the one of the plugin: undefined until it sets 
     adapter.window.onYouTubeIframeAPIReady = (): void => undefined;
     assert.deepEqual(adapter.calls.launches, [SERVICE, SERVICE]);
 });
+
+// --- Seeks, background, screen saver, Back and voice ---------------------------------------------
+
+const PLAYING = { type: 'state', data: 1, time: 10, duration: 120, state: 1 };
+const PAUSED = { type: 'state', data: 2, time: 10, duration: 120, state: 2 };
+const commands = (page: ServicePage): unknown[] => page.commands.splice(0).map((command) => (command as { command: string }).command);
+
+async function inState(state: object, page: Page = {}): Promise<Trailer & { page: ServicePage }> {
+    const played = await inPage(page);
+    played.page.send(state);
+    await flush();
+    played.page.commands.length = 0;
+    return played;
+}
+
+test('a seek gives its position at once, a status from before it does not take it back', async () => {
+    const { adapter, player, page } = await inState(PAUSED);
+    for (let i = 0; i < 4; i++) player.seekTo(player.getCurrentTime() + 10, true);
+    assert.equal(player.getCurrentTime(), 50);
+    page.send({ type: 'status', time: 10, state: 2 });
+    await flush();
+    assert.equal(player.getCurrentTime(), 50);
+    page.send({ type: 'status', time: 52, state: 2 });
+    await flush();
+    assert.equal(player.getCurrentTime(), 52);
+    // Settled: the page is right (a seek it did not do)
+    await adapter.advance(1500);
+    page.send({ type: 'status', time: 10, state: 2 });
+    await flush();
+    assert.equal(player.getCurrentTime(), 10);
+});
+
+test('the app hidden: the trailer is paused, and played again at the return only when it played', async () => {
+    const { adapter, page } = await inState(PLAYING);
+    adapter.setHidden(true);
+    await flush();
+    assert.deepEqual(commands(page), ['pauseVideo']);
+    adapter.setHidden(false);
+    await flush();
+    assert.deepEqual(commands(page), ['playVideo']);
+    adapter.setHidden(true);
+    page.send(PAUSED);
+    await flush();
+    adapter.setHidden(false);
+    page.send(PAUSED);
+    await flush();
+    commands(page);
+    // Paused by the user: Tizen plays it before the return
+    adapter.setHidden(true);
+    page.send(PLAYING);
+    await flush();
+    assert.deepEqual(commands(page), ['pauseVideo']);
+    adapter.setHidden(false);
+    await flush();
+    assert.deepEqual(commands(page), []);
+});
+
+test('a trailer that ends its loading while the app is hidden waits for the return', async () => {
+    const { adapter, page } = await inPage();
+    adapter.setHidden(true);
+    await flush();
+    commands(page);
+    page.send(PLAYING);
+    await flush();
+    assert.deepEqual(commands(page), ['pauseVideo']);
+    adapter.setHidden(false);
+    await flush();
+    assert.deepEqual(commands(page), ['playVideo']);
+});
+
+test('the screen saver is off while the trailer plays or buffers, on when it is paused or closed', async () => {
+    const { adapter, page, player } = await inState(PLAYING);
+    assert.deepEqual(adapter.calls.screenSaver, [0]);
+    page.send({ type: 'state', data: 3, state: 3 });
+    await flush();
+    assert.deepEqual(adapter.calls.screenSaver, [0]);
+    page.send(PAUSED);
+    await flush();
+    assert.deepEqual(adapter.calls.screenSaver, [0, 1]);
+    page.send(PLAYING);
+    await flush();
+    player.destroy();
+    await flush();
+    assert.deepEqual(adapter.calls.screenSaver, [0, 1, 0, 1]);
+});
+
+test('Back while the trailer loads gives it up: the plugin gets an error, the page does not get the key', async () => {
+    const played = await inPage();
+    const { adapter, page } = played;
+    assert.ok(adapter.press(10009).defaultPrevented);
+    assert.deepEqual(played.errors, [5]);
+    assert.equal(adapter.document.querySelector('iframe'), null);
+    page.send(PLAYING);
+    await flush();
+    assert.deepEqual(played.states, []);
+    // The next Back, and the one of a trailer that plays: for jellyfin-web, which can stop it
+    assert.ok(!adapter.press(10009).defaultPrevented);
+    const playing = await inState(PLAYING);
+    assert.ok(!playing.adapter.press(10009).defaultPrevented);
+    assert.ok(playing.adapter.document.querySelector('iframe'));
+});
+
+test('voice control drives a trailer that plays: its keys, its position', async () => {
+    const { adapter, player, page } = await inState(PLAYING, { voice: true, hash: '#/video' });
+    const keys = (): string[] => adapter.calls.keydowns.filter((key) => !key.trusted).map((key) => key.code);
+    assert.equal(adapter.voice('onupdatestate'), 'Player');
+    assert.equal(adapter.voice('onpause'), true);
+    assert.deepEqual(keys(), ['Pause']);
+    assert.equal(adapter.voice('onskipforward', 30), true);
+    assert.equal(player.getCurrentTime(), 40);
+    assert.equal(adapter.voice('onskipbackward', 50), true);
+    assert.equal(player.getCurrentTime(), 0);
+    assert.equal(adapter.voice('onsetplayposition', 500), true);
+    assert.equal(player.getCurrentTime(), 120);
+    page.send(PAUSED);
+    await flush();
+    assert.equal(adapter.voice('onrestart'), true);
+    assert.equal(player.getCurrentTime(), 0);
+    assert.deepEqual(keys(), ['Pause', 'MediaPlay']);
+
+    // Not started, or closed
+    const loading = await inPage({ voice: true, hash: '#/video' });
+    assert.equal(loading.adapter.voice('onupdatestate'), 'None');
+    player.destroy();
+    assert.equal(adapter.voice('onpause'), false);
+});
+
+test('the ports are closed: of a load without an answer, and of a trailer left', async () => {
+    const { adapter, player } = trailer();
+    await flush();
+    const page = servicePage(adapter);
+    page.load();
+    const first = page.port!;
+    await adapter.advance(1500);
+    page.load();
+    const second = page.port!;
+    page.send({ type: 'hello' });
+    await flush();
+    player.destroy();
+    assert.deepEqual([first.otherClosed, second.otherClosed], [true, true]);
+});

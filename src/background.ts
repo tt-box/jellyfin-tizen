@@ -16,6 +16,8 @@ const SERVER_STREAM = /\/videos\/[^/]+\/master\.m3u8/i;
 // Streams of the current playback, as jellyfin-web last reported them to the server (the
 // subtitle index is not in the stream URL when the TV renders the subtitles)
 let lastReport: PlaybackReport = {};
+// The queue of the player, as last reported (not in each report)
+let lastQueue: QueueEntry[] = [];
 const trackedClients = new WeakSet<JellyfinApiClient>();
 const normalizeId = (id: string): string => id.replaceAll('-', '').toLowerCase();
 
@@ -31,11 +33,13 @@ function interceptPlaybackReports(api: JellyfinApiClient): void {
             reportTvVolume(info);
             if (info?.ItemId) {
                 reportSeen = true;
+                if (info.NowPlayingQueue) lastQueue = info.NowPlayingQueue;
                 lastReport = {
                     ItemId: normalizeId(info.ItemId),
                     MediaSourceId: info.MediaSourceId,
                     AudioStreamIndex: info.AudioStreamIndex,
-                    SubtitleStreamIndex: info.SubtitleStreamIndex
+                    SubtitleStreamIndex: info.SubtitleStreamIndex,
+                    PlaylistItemId: info.PlaylistItemId
                 };
             }
             return report.call(this, info, ...rest);
@@ -63,7 +67,7 @@ function checkPlaybackReports(): void {
     reportCheck = setTimeout(() => {
         reportCheck = 0;
         // Paused or stopped meanwhile: the next 'playing' checks again
-        if (reportWarned || reportSeen || !isPlaying()) return;
+        if (reportWarned || reportSeen || !isMediaPlaying()) return;
         reportWarned = true;
         console.warn('No playback report captured after 30 s of playback: jellyfin-web may report through the SDK now, a restart after standby uses the server session instead');
     }, REPORT_WARN_DELAY);
@@ -90,6 +94,9 @@ function onPlaying(e: Event): void {
         if (src !== undefined && src !== media.currentSrc) resetPlaybackReports();
         playingSrc.set(media, media.currentSrc);
         eventPlaying.add(media);
+        // The next item, started once the app is hidden: it waits for the return. The source of the
+        // hide is played by Tizen just before the return, and left to it
+        if (document.hidden && hiddenSrc.get(media) !== media.currentSrc) hideMedia(media, true);
     }
     // window.ApiClient is created by jellyfin-web after this script
     trackPlaybackReports();
@@ -144,6 +151,36 @@ const RESTART_CHECK_DELAY = 8000;
 // Once the player stopped for the new playback, the time the server has to prepare its stream
 const RESTART_LOAD_DELAY = 60000;
 
+// A request without an answer (a connection dead since the standby) fails after this
+const RESTART_REQUEST_TIMEOUT = 10000;
+
+function answerInTime<T>(request: Promise<T>): Promise<T> {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('No answer of the server in ' + RESTART_REQUEST_TIMEOUT + ' ms')), RESTART_REQUEST_TIMEOUT);
+        void request.then(resolve, reject).finally(() => clearTimeout(timer));
+    });
+}
+
+// The items of the queue sent with the restarted one, before and after it: they are in the URL of the
+// command, whose length the server limits
+const RESTART_QUEUE_BEFORE = 20;
+const RESTART_QUEUE_AFTER = 80;
+
+// The queue around the item, and the index of the item in it: the item alone when it is not in the
+// last queue reported. Each item once, as jellyfin-web gets them from the server
+function getRestartQueue(itemId: string, report: PlaybackReport | undefined): { ids: string[]; index: number } {
+    const id = normalizeId(itemId);
+    const queue = lastQueue.filter((entry) => !!entry.Id && !entry.ServerId)
+        .map((entry) => ({ id: normalizeId(entry.Id!), entry: entry.PlaylistItemId }));
+    const played = queue.findIndex((item) => item.id === id && item.entry === report?.PlaylistItemId);
+    const current = played === -1 ? queue.findIndex((item) => item.id === id) : played;
+    if (current === -1) return { ids: [id], index: 0 };
+    const before = new Set(queue.slice(Math.max(0, current - RESTART_QUEUE_BEFORE), current).map((item) => item.id));
+    before.delete(id);
+    const after = queue.slice(current + 1, current + 1 + RESTART_QUEUE_AFTER).map((item) => item.id);
+    return { ids: [...new Set([...before, id, ...after])], index: before.size };
+}
+
 // Streams of the server session, when it still plays this item (or does not say which)
 function getSessionState(session: JellyfinSession, itemId: string): PlaybackReport {
     const playing = session.NowPlayingItem?.Id;
@@ -184,13 +221,16 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
     }
 
     const reported = lastReport.ItemId === normalizeId(itemId) ? lastReport : undefined;
+    const queue = getRestartQueue(itemId, reported);
     // Live TV: a new tune of the channel, its media source is gone
     // (a NaN duration is only not known yet)
     const live = url.searchParams.has('LiveStreamId') || media.duration === Infinity;
 
     // Streams: the last report, else the play state of the server session, else the stream URL
     const buildQuery = (state: PlaybackReport): Record<string, string | number> => {
-        const query: Record<string, string | number> = { playCommand: 'PlayNow', itemIds: normalizeId(itemId) };
+        const query: Record<string, string | number> = { playCommand: 'PlayNow', itemIds: queue.ids.join(',') };
+        // An item alone: jellyfin-web adds the next episodes itself, not with an index
+        if (queue.ids.length > 1) query.startIndex = queue.index;
 
         if (!live) {
             query.startPositionTicks = Math.round(position * 1e7);
@@ -218,7 +258,7 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
             // Back from a standby or a Wi-Fi loss: the network may come back a little later
             if (!await waitForNetwork()) throw new Error('Offline');
 
-            const [session] = await api.getSessions({ deviceId: api.deviceId() });
+            const [session] = await answerInTime(api.getSessions({ deviceId: api.deviceId() }));
             if (!session) throw new Error('No session for this device yet');
 
             const query = buildQuery(reported ?? getSessionState(session, itemId));
@@ -226,7 +266,7 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
             givenUp = abandoned();
             if (givenUp) break;
             const answer = waitForNewSource(media, src);
-            await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) });
+            await answerInTime(api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) }));
             // The server accepts the command even when it cannot deliver it to the app yet
             const outcome = await answer;
             if (outcome === 'loaded') return 'restarted';
@@ -245,6 +285,8 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
 }
 
 let hiddenAt = 0;
+// The source of each media at the hide: the position saved is the one of this source
+const hiddenSrc = new WeakMap<HTMLMediaElement, string>();
 const lastPause = new WeakMap<HTMLMediaElement, number>();
 // Medias whose last event was 'playing': one of them paused at the hide was paused so recently
 // that its 'pause' event (queued as a task) is not delivered yet, by Tizen just before the hide
@@ -318,6 +360,17 @@ function onPlay(e: Event): void {
     restartDueStream(media, due);
 }
 
+// Paused until the return, at its position; resume: it was playing
+function hideMedia(media: HTMLMediaElement, resume: boolean): void {
+    hiddenSrc.set(media, media.currentSrc);
+    if (resume) {
+        media.dataset.tizenResume = '1';
+        if (!media.paused) media.pause();
+    }
+    // Paused by the user too: its stream may be stopped meanwhile
+    if (!media.ended) media.dataset.tizenPosition = String(media.currentTime);
+}
+
 // Pause the media while the app is in the background (Home, multitasking), resume it after
 function onVisibilityChange(): void {
     const now = Date.now();
@@ -332,12 +385,7 @@ function onVisibilityChange(): void {
             const pausedByTizen = media.paused && !media.ended &&
                 (now - (lastPause.get(media) ?? 0) < PLATFORM_PAUSE_WINDOW || eventPlaying.has(media));
 
-            if (!media.paused || pausedByTizen) {
-                media.dataset.tizenResume = '1';
-                if (!media.paused) media.pause();
-            }
-            // Paused by the user too: its stream may be stopped meanwhile
-            if (!media.ended) media.dataset.tizenPosition = String(media.currentTime);
+            hideMedia(media, !media.paused || pausedByTizen);
         }
         return;
     }
@@ -346,7 +394,8 @@ function onVisibilityChange(): void {
 
     for (const media of medias) {
         const resume = !!media.dataset.tizenResume;
-        const position = Number(media.dataset.tizenPosition ?? 0);
+        // Another source since the hide (the next item, a restart that ended): not its position
+        const position = hiddenSrc.get(media) === media.currentSrc ? Number(media.dataset.tizenPosition ?? 0) : 0;
         delete media.dataset.tizenResume;
         delete media.dataset.tizenPosition;
 

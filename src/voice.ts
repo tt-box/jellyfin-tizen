@@ -30,11 +30,33 @@ function sendPlayerKey(key: string): boolean {
     return true;
 }
 
+// What the assistant drives: the video of the player, or a YouTube trailer (src/youtube.ts), whose
+// video is not in the page
+interface VoicePlayer {
+    time: number;
+    paused: boolean;
+    seek(seconds: number): boolean;
+}
+
+function getVoicePlayer(): VoicePlayer | undefined {
+    const video = getPlayerVideo();
+    if (video) return { time: video.currentTime, paused: video.paused, seek: (seconds) => seekTo(video, seconds) };
+    const trailer = isVideoPage() ? getStartedTrailer() : undefined;
+    return trailer && {
+        time: trailer.getCurrentTime(),
+        paused: trailer.getPlayerState() === YOUTUBE_PAUSED,
+        seek: (seconds) => {
+            trailer.seekTo(Math.min(Math.max(0, seconds), trailer.getDuration() || Infinity), true);
+            return true;
+        }
+    };
+}
+
 // A command of the player: only while a video plays, else the assistant answers itself
-function onPlayer(run: (video: HTMLVideoElement) => boolean): () => boolean {
+function onPlayer(run: (player: VoicePlayer) => boolean): () => boolean {
     return () => {
-        const video = getPlayerVideo();
-        return video ? run(video) : false;
+        const player = getVoicePlayer();
+        return player ? run(player) : false;
     };
 }
 
@@ -53,9 +75,9 @@ function seekTo(video: HTMLVideoElement, seconds: number): boolean {
 
 const seekBy = (sign: 1 | -1) => (offset: unknown): boolean => {
     const seconds = parseSeconds(offset);
-    const video = getPlayerVideo();
-    if (!video || seconds === undefined) return false;
-    return seekTo(video, video.currentTime + sign * seconds);
+    const player = getVoicePlayer();
+    if (!player || seconds === undefined) return false;
+    return player.seek(player.time + sign * seconds);
 };
 
 // A button of the player, when it shows it: false when hidden (nothing to choose) or missing
@@ -111,6 +133,21 @@ function getScreenRows(): HTMLElement[][] {
 
 const getCardTitle = (card: HTMLElement): string => (card.getAttribute('aria-label') ?? '').trim();
 
+// The other texts of a card: the series of an episode, whose title is the name of the episode
+const getCardAliases = (card: HTMLElement): string[] => [...new Set([...card.querySelectorAll('.cardText')].map((element) => element.textContent.trim()))]
+    .filter((text) => !!text && text !== getCardTitle(card));
+
+// The card of a title said: the same title, else the same other text, else a title then a text that
+// contains it; the row of the focused card first (a series may be in several rows)
+function findCard(title: string): HTMLElement | undefined {
+    const rows = getScreenRows();
+    const focused = rows.find((cards) => cards.includes(document.activeElement as HTMLElement)) ?? [];
+    const cards = [...new Set([...focused, ...rows.flat()])];
+    const titled = (match: (text: string) => boolean): HTMLElement | undefined => cards.find((card) => match(normalizeTitle(getCardTitle(card))))
+        ?? cards.find((card) => getCardAliases(card).some((text) => match(normalizeTitle(text))));
+    return titled((text) => text === title) ?? titled((text) => text.includes(title));
+}
+
 // Lower case, without accents and punctuation: as the assistant writes what it heard
 const normalizeTitle = (title: string): string => title.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -132,17 +169,17 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
         onfastforward: onPlayer(() => sendPlayerKey(VOICE_KEYS.fastForward)),
         onrewind: onPlayer(() => sendPlayerKey(VOICE_KEYS.rewind)),
         // From the start, played: "start over" on a paused video means to watch it
-        onrestart: onPlayer((video) => {
-            seekTo(video, 0);
-            if (video.paused) sendPlayerKey(VOICE_KEYS.play);
+        onrestart: onPlayer((player) => {
+            player.seek(0);
+            if (player.paused) sendPlayerKey(VOICE_KEYS.play);
             return true;
         }),
         onskipforward: seekBy(1),
         onskipbackward: seekBy(-1),
         onsetplayposition: (position: unknown) => {
             const seconds = parseSeconds(position);
-            const video = getPlayerVideo();
-            return !!video && seconds !== undefined && seekTo(video, seconds);
+            const player = getVoicePlayer();
+            return !!player && seconds !== undefined && player.seek(seconds);
         },
         // On (its first track) or off, chosen in the subtitle menu of the player
         onchangesubtitlemode: (mode: unknown) => (getPlayerVideo() ? chooseSubtitles(!/off/i.test(String(mode))) : false),
@@ -171,8 +208,7 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
         // A title on the screen
         ontitleselection: (title: unknown) => {
             const wanted = normalizeTitle(typeof title === 'string' ? title : '');
-            const cards = getScreenRows().flat();
-            return !!wanted && openCard(cards.find((card) => normalizeTitle(getCardTitle(card)) === wanted) ?? cards.find((card) => normalizeTitle(getCardTitle(card)).includes(wanted)));
+            return !!wanted && openCard(findCard(wanted));
         },
         // "Search Dune": the search page of jellyfin-web with the words
         onsearchterm: (_origin: unknown, term: unknown) => {
@@ -183,7 +219,7 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
     };
     const callbacks: Record<string, (...args: unknown[]) => unknown> = {
         // The state the assistant asks first: the player commands only make sense in the player
-        onupdatestate: () => (getPlayerVideo() ? 'Player' : 'None'),
+        onupdatestate: () => (getVoicePlayer() ? 'Player' : 'None'),
         // The cards on the screen, for a selection by voice (by title or position); without it the
         // TV lists every clickable element of the document, the hidden pages too. The TV expects the
         // JSON string of buildVoiceInteractionContentContextResponse
@@ -192,7 +228,7 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
                 positionX: column + 1,
                 positionY: row + 1,
                 title: getCardTitle(card),
-                alias: [],
+                alias: getCardAliases(card),
                 bFocused: card === document.activeElement
             })));
             // Called on its object: a method of the TV may need it

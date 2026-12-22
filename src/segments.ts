@@ -35,11 +35,18 @@ const segmentRetryDelays = new Map<string, number>();
 // The segment the message was shown for ('' outside a segment): shown again when entered again
 let announcedSegment = '';
 
-// The item of a stream of the server (/Videos/<id>/stream..., /videos/<id>/master.m3u8)
+// The id of an item: a version of a movie is one, the media source of a live stream is not
+const ITEM_ID = /^[\da-f]{32}$/;
+
+// The item of a stream of the server (/Videos/<id>/stream..., /videos/<id>/master.m3u8): the version
+// played (its media source, the parameter in either case) of a movie that has several, as jellyfin-web
 function getSegmentItemId(video: HTMLVideoElement): string | undefined {
     try {
-        const id = /\/videos\/([^/]+)\//i.exec(new URL(video.currentSrc).pathname)?.[1];
-        return id ? normalizeId(id) : undefined;
+        const url = new URL(video.currentSrc);
+        const id = /\/videos\/([^/]+)\//i.exec(url.pathname)?.[1];
+        if (!id) return undefined;
+        const source = normalizeId(url.searchParams.get('MediaSourceId') ?? url.searchParams.get('mediaSourceId') ?? '');
+        return ITEM_ID.test(source) ? source : normalizeId(id);
     } catch {
         return undefined;
     }

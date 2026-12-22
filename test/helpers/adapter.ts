@@ -699,6 +699,11 @@ export class FakeMessagePort {
         this.#errors = errors;
     }
 
+    /** The port at the other end is closed */
+    get otherClosed(): boolean {
+        return this.#other?.closed ?? true;
+    }
+
     /** Two entangled ports */
     static pair(errors: unknown[]): [FakeMessagePort, FakeMessagePort] {
         const first = new FakeMessagePort(errors);
@@ -886,7 +891,7 @@ export interface FakeMediaStream {
     Type?: string; Index?: number; IsDefault?: boolean; Codec?: string | null; Width?: number | null; Height?: number | null; BitRate?: number | null; VideoRangeType?: string | null;
 }
 
-export interface PlaybackReport { ItemId?: string; MediaSourceId?: string; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null; VolumeLevel?: number; IsMuted?: boolean; IsPaused?: boolean }
+export interface PlaybackReport { ItemId?: string; MediaSourceId?: string; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null; VolumeLevel?: number; IsMuted?: boolean; IsPaused?: boolean; PlaylistItemId?: string | undefined; NowPlayingQueue?: { Id: string; PlaylistItemId: string; ServerId?: string }[] }
 
 // --- The page and the TV --------------------------------------------------------------------------
 

@@ -2,7 +2,8 @@
 
 // Parts only declare: the startup runs in src/main.ts, one install function per part
 
-// localStorage can throw (storage disabled or full): a failed read is "not set", a failed write is lost
+// localStorage can throw (storage disabled or full): a failed read is "not set", a failed write is
+// lost (false)
 function readStorage(key: string): string | null {
     try {
         return localStorage.getItem(key);
@@ -12,11 +13,13 @@ function readStorage(key: string): string | null {
     }
 }
 
-function writeStorage(key: string, value: string): void {
+function writeStorage(key: string, value: string): boolean {
     try {
         localStorage.setItem(key, value);
+        return true;
     } catch (error) {
         console.warn(`Cannot write ${key}`, error);
+        return false;
     }
 }
 

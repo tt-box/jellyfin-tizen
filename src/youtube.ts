@@ -34,6 +34,16 @@ const YOUTUBE_EMBED_ERRORS = new Set([152, 153]);
 const YOUTUBE_DENIED = 150;
 const YOUTUBE_PLAYBACK_ERROR = 5;
 
+// YT.PlayerState
+const YOUTUBE_PLAYING = 1;
+const YOUTUBE_PAUSED = 2;
+const YOUTUBE_BUFFERING = 3;
+
+// After a seek, the status of the page may still have the position before it: for this long, only a
+// position this close to the one sought (in seconds) counts
+const YOUTUBE_SEEK_SETTLE = 1500;
+const YOUTUBE_SEEK_TOLERANCE = 3;
+
 // A message of the player page: its status comes with each one
 interface YouTubePageMessage {
     type?: unknown;
@@ -51,6 +61,17 @@ let youtubeFallbackPlayer: YouTubePlayerConstructor | undefined;
 let youtubeReady: (() => void) | undefined;
 // The launch of the service in progress, shared by the callback and the player
 let youtubeLaunch: Promise<boolean> | undefined;
+
+// The trailer of the plugin, from new YT.Player to its destroy()
+let youtubeTrailer: YouTubeBridge | undefined;
+
+function setTrailer(trailer: YouTubeBridge): void {
+    youtubeTrailer = trailer;
+}
+
+const isTrailerPlaying = (): boolean => [YOUTUBE_PLAYING, YOUTUBE_BUFFERING].includes(youtubeTrailer?.getPlayerState() ?? -1);
+
+const getStartedTrailer = (): YouTubePlayer | undefined => (youtubeTrailer?.started ? youtubeTrailer : undefined);
 
 // Starts the service of the player page (one already running is only asked again): true once Tizen
 // confirms it, false on an error or after YOUTUBE_LAUNCH_TIMEOUT
@@ -99,10 +120,18 @@ class YouTubeBridge implements YouTubePlayer {
     #state = -1;
     #volume = 100;
     #muted = false;
+    #sought = 0;
+    #soughtAt = 0;
+    // The background: paused by the user before it, to resume at the return
+    #userPaused = false;
+    #resume = false;
+    /** It played: the plugin only knows its player from then on, and can stop it */
+    started = false;
 
     constructor(element: string | HTMLElement, options: YouTubePlayerOptions = {}) {
         this.#options = options;
         this.#placeholder = typeof element === 'string' ? document.getElementById(element) : element;
+        setTrailer(this);
         void this.#connect();
     }
 
@@ -122,8 +151,15 @@ class YouTubeBridge implements YouTubePlayer {
     }
 
     seekTo(seconds: number, allowSeekAhead?: boolean): void {
-        if (this.#player) this.#player.seekTo(seconds, allowSeekAhead);
-        else this.#send('seekTo', seconds);
+        if (this.#player) {
+            this.#player.seekTo(seconds, allowSeekAhead);
+            return;
+        }
+        // At once: the plugin seeks again from it (a key held, or pressed several times)
+        this.#time = seconds;
+        this.#sought = seconds;
+        this.#soughtAt = Date.now();
+        this.#send('seekTo', seconds);
     }
 
     setVolume(volume: number): void {
@@ -186,6 +222,47 @@ class YouTubeBridge implements YouTubePlayer {
         this.#port = null;
         this.#player?.destroy();
         this.#restore();
+        if (youtubeTrailer === this) youtubeTrailer = undefined;
+        refreshScreenSaver();
+    }
+
+    /** Back while it loads: jellyfin-web has no player to stop yet, the plugin gets an error instead */
+    cancel(): void {
+        this.destroy();
+        this.#options.events?.onError?.({ target: this, data: YOUTUBE_PLAYBACK_ERROR });
+    }
+
+    /** The app hidden: paused until the return; one the user paused stays paused */
+    hide(): void {
+        const state = this.getPlayerState();
+        this.#userPaused = state === YOUTUBE_PAUSED;
+        this.#resume = false;
+        if (isTrailerPlaying()) this.#pauseHidden();
+    }
+
+    show(): void {
+        if (this.#resume) this.playVideo();
+        this.#resume = false;
+    }
+
+    #pauseHidden(): void {
+        this.#resume = !this.#userPaused;
+        this.pauseVideo();
+    }
+
+    // The state for the plugin, the screen saver and the background (a trailer that ends its loading,
+    // or that Tizen plays, while the app is hidden)
+    #stateChanged(state: number): void {
+        if (state === YOUTUBE_PLAYING) this.started = true;
+        this.#options.events?.onStateChange?.({ target: this, data: state });
+        if (this.#destroyed) return;
+        if (state === YOUTUBE_PLAYING && document.hidden) this.#pauseHidden();
+        refreshScreenSaver();
+    }
+
+    // Not the position before a seek that is not done yet
+    #isCurrentTime(time: number): boolean {
+        return Date.now() - this.#soughtAt >= YOUTUBE_SEEK_SETTLE || Math.abs(time - this.#sought) <= YOUTUBE_SEEK_TOLERANCE;
     }
 
     // The service, then its page in the iframe; the player of YouTube when either fails
@@ -253,7 +330,7 @@ class YouTubeBridge implements YouTubePlayer {
     #receive(data: unknown): void {
         if (this.#destroyed || !data || typeof data !== 'object') return;
         const message = data as YouTubePageMessage;
-        if (typeof message.time === 'number') this.#time = message.time;
+        if (typeof message.time === 'number' && this.#isCurrentTime(message.time)) this.#time = message.time;
         if (typeof message.duration === 'number') this.#duration = message.duration;
         if (typeof message.state === 'number') this.#state = message.state;
         if (typeof message.volume === 'number') this.#volume = message.volume;
@@ -265,7 +342,7 @@ class YouTubeBridge implements YouTubePlayer {
             clearTimeout(this.#readyTimer);
             events?.onReady?.({ target: this });
         } else if (message.type === 'state' && typeof message.data === 'number') {
-            events?.onStateChange?.({ target: this, data: message.data });
+            this.#stateChanged(message.data);
         } else if (message.type === 'error') {
             clearTimeout(this.#readyTimer);
             this.#error(message.data);
@@ -296,7 +373,7 @@ class YouTubeBridge implements YouTubePlayer {
                 ...this.#options,
                 events: {
                     onReady: () => events?.onReady?.({ target: this }),
-                    onStateChange: (event) => events?.onStateChange?.({ target: this, data: event.data }),
+                    onStateChange: (event) => this.#stateChanged(event.data ?? -1),
                     onError: (event) => this.#error(event.data)
                 }
             });
@@ -346,7 +423,23 @@ function onYouTubeReady(this: unknown): void {
     youtubeReady?.call(this);
 }
 
+// Back while a trailer loads: jellyfin-web would leave the page and the trailer start all the same
+function onTrailerKeyDown(e: KeyboardEvent): void {
+    if (!e.isTrusted || e.keyCode !== KEY_BACK || !youtubeTrailer || youtubeTrailer.started || isDialogOpen()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    debugLog('[tizen] YouTube trailer given up: Back');
+    youtubeTrailer.cancel();
+}
+
+function onTrailerVisibilityChange(): void {
+    if (document.hidden) youtubeTrailer?.hide();
+    else youtubeTrailer?.show();
+}
+
 function installYouTube(): void {
+    window.addEventListener('keydown', onTrailerKeyDown, true);
+    document.addEventListener('visibilitychange', onTrailerVisibilityChange);
     Object.defineProperty(window, 'onYouTubeIframeAPIReady', {
         configurable: true,
         enumerable: true,

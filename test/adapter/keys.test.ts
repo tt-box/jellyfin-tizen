@@ -107,11 +107,11 @@ test('only trusted events are remapped, once, with their repeat flag', () => {
     const adapter = video();
     assert.ok(!adapter.press(53, { trusted: false }).defaultPrevented);
     assert.ok(!adapter.press(19, { code: 'Pause' }).defaultPrevented); // already the right code
-    adapter.press(427, { repeat: true });
+    adapter.press(53, { repeat: true });
     assert.deepEqual(adapter.calls.keydowns.map((key) => [key.code, key.trusted, key.repeat]), [
         ['', false, false], // the untrusted one, as it was
         ['Pause', true, false],
-        ['MediaTrackNext', false, true]
+        ['Digit5', false, true]
     ]);
 });
 
@@ -318,9 +318,10 @@ test('a held key acts once: its repeats are kept from jellyfin-web, without acti
     assert.deepEqual(clicks, ['btnAudio', 'btnSubtitles', 'btnAudio', 'btnVideoOsdSettings']);
     for (const keyCode of [403, 406, 10225]) hold(keyCode); // Red: the player controls, Blue and Search: the search
     assert.deepEqual(dispatchedCodes(adapter), ['ArrowUp', 'Find', 'Find']);
-    // Channel + and the digits still repeat
-    adapter.press(427, { repeat: true });
-    assert.deepEqual(dispatchedCodes(adapter).slice(3), ['MediaTrackNext']);
+    // Channel +: one item, not one per repeat; the digits still repeat
+    hold(427);
+    hold(53);
+    assert.deepEqual(dispatchedCodes(adapter).slice(3), ['MediaTrackNext', 'Digit5', 'Digit5', 'Digit5']);
     assert.deepEqual(receivedKeys(adapter), []);
 });
 

@@ -783,3 +783,100 @@ test('media events as tasks: a pause of the user, its event delivered before the
     await flush();
     assert.equal(media!.paused, true);
 });
+
+// --- The queue of the restart ------------------------------------------------------------------------
+
+/** The itemIds and startIndex of the PlayNow command, after a long background with this queue */
+async function restartedQueue(ids: (string | { Id: string; ServerId: string })[], PlaylistItemId?: string): Promise<{ ids: string[]; index: string | null }> {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM });
+    adapter.ApiClient!.reportPlaybackStart!({ ItemId: ITEM, MediaSourceId: 'abc', PlaylistItemId,
+        NowPlayingQueue: ids.map((id, i) => ({ PlaylistItemId: 'p' + i, ...(typeof id === 'string' ? { Id: id } : id) })) });
+    // The progress reports have no queue
+    adapter.ApiClient!.reportPlaybackProgress!({ ItemId: ITEM, MediaSourceId: 'abc', PlaylistItemId });
+    await background(adapter, media, 600_000);
+    assert.equal(requests.length, 1);
+    const query = new URLSearchParams(requests[0]!.split('?')[1]);
+    return { ids: query.get('itemIds')!.split(','), index: query.get('startIndex') };
+}
+
+test('the restart keeps the queue, in its order, at the item played', async () => {
+    assert.deepEqual(await restartedQueue(['A-1', 'b', ITEM, 'c']), { ids: ['a1', 'b', ITEM, 'c'], index: '2' });
+    // Alone, or not in the queue: jellyfin-web adds the next episodes itself
+    assert.deepEqual(await restartedQueue([ITEM]), { ids: [ITEM], index: null });
+    assert.deepEqual(await restartedQueue(['a', 'b']), { ids: [ITEM], index: null });
+});
+
+test('the queue of the restart: each item once, the entry played, the items of the server only', async () => {
+    assert.deepEqual(await restartedQueue([ITEM, 'a', 'a', ITEM, 'b', 'a'], 'p3'), { ids: ['a', ITEM, 'b'], index: '1' });
+    assert.deepEqual(await restartedQueue([ITEM, 'a', 'b'], 'gone'), { ids: [ITEM, 'a', 'b'], index: '0' });
+    assert.deepEqual(await restartedQueue([{ Id: 'x', ServerId: 'other' }, 'a', ITEM]), { ids: ['a', ITEM], index: '1' });
+});
+
+test('a long queue: 20 items before and 80 after at most, for the URL of the command', async () => {
+    const before = Array.from({ length: 30 }, (_, i) => 'x' + i);
+    const after = Array.from({ length: 100 }, (_, i) => 'y' + i);
+    const { ids, index } = await restartedQueue([...before, ITEM, ...after]);
+    assert.deepEqual(ids, [...before.slice(10), ITEM, ...after.slice(0, 80)]);
+    assert.equal(index, '20');
+});
+
+// --- Another source, or no answer --------------------------------------------------------------------
+
+test('the item changed while the app hides: resumed, not at the position of the previous one', async () => {
+    for (const awayMs of [10_000, 600_000]) {
+        const { adapter, media, requests } = playback({ src: SERVER_STREAM });
+        adapter.setHidden(true);
+        await adapter.advance(100);
+        media.currentSrc = NEW_STREAM;
+        media.setTime(0);
+        media.resume(); // started once hidden: paused until the return
+        assert.equal(media.paused, true);
+        await adapter.advance(awayMs);
+        adapter.setHidden(false);
+        await flush();
+        assert.equal(media.paused, false);
+        assert.deepEqual(media.seeks, []);
+        assert.deepEqual(requests, []);
+    }
+});
+
+test('a source loaded while hidden, without playing: its own position is kept', async () => {
+    const { adapter, media } = playback({ src: SERVER_STREAM });
+    adapter.setHidden(true);
+    media.currentSrc = NEW_STREAM;
+    media.setTime(3);
+    await adapter.advance(600_000);
+    adapter.setHidden(false);
+    await flush();
+    assert.deepEqual(media.seeks, []);
+    assert.equal(media.paused, false);
+});
+
+test('a server that never answers: each request fails after 10 s, then the playback resumes', async () => {
+    const { adapter, media } = playback({ src: SERVER_STREAM });
+    let asked = 0;
+    adapter.ApiClient!.getSessions = () => {
+        asked++;
+        return new Promise(() => {});
+    };
+    await background(adapter, media, 600_000);
+    await adapter.advance(12_499);
+    assert.equal(asked, 1);
+    await adapter.advance(1);
+    assert.equal(asked, 2);
+    await adapter.advance(7 * 12_500);
+    assert.equal(asked, 8);
+    assert.equal(media.paused, false);
+    assert.equal(adapter.clock.pending <= 1, true);
+});
+
+test('a command that is never answered is sent again', async () => {
+    const { adapter, media } = playback({ src: SERVER_STREAM });
+    const { ajax } = adapter.ApiClient!;
+    let sent = 0;
+    adapter.ApiClient!.ajax = (request) => (++sent === 1 ? new Promise(() => {}) : ajax!(request));
+    await background(adapter, media, 600_000);
+    await adapter.advance(12_500);
+    assert.equal(sent, 2);
+    assert.equal(media.currentSrc, NEW_STREAM);
+});

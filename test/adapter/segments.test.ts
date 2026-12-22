@@ -277,3 +277,29 @@ test('the segments and the skips are in the debug logs', async () => {
     await playAt(failing.adapter, failing.media, 30);
     assert.ok(logged(failing.adapter, 'log').includes('[tizen] no segments for ' + ITEM));
 });
+
+test('a version of a movie has its own segments: the media source of the stream, as jellyfin-web', async () => {
+    const version = 'aaaabbbbccccddddeeeeffff00001111';
+    for (const name of ['MediaSourceId', 'mediaSourceId']) {
+        const { adapter, media, requests } = player();
+        media.currentSrc = STREAM + '&' + name + '=' + version;
+        await startAt(adapter, media, 30);
+        assert.deepEqual(requests.map((request) => request.url), ['http://thor/jellyfin/MediaSegments/' + version]);
+        assert.equal(messages(adapter).length, 1);
+    }
+});
+
+test('the next episode, in a segment that starts at the same time: its message too', async () => {
+    const { adapter, media } = player();
+    await startAt(adapter, media, 30);
+    assert.equal(messages(adapter).length, 1);
+    // Its segments already known: no position outside a segment between both
+    media.currentSrc = STREAM.replace(ITEM, 'b'.repeat(32));
+    await playAt(adapter, media, 5);
+    media.currentSrc = STREAM;
+    await playAt(adapter, media, 30);
+    assert.equal(messages(adapter).length, 2);
+    media.currentSrc = STREAM.replace(ITEM, 'b'.repeat(32));
+    await playAt(adapter, media, 30);
+    assert.equal(messages(adapter).length, 3);
+});

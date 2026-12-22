@@ -352,3 +352,27 @@ test('turned off in the Tizen settings, without the API or its privileges: no vo
     assert.deepEqual(logged(refused, 'warn'), ['Voice control not available']);
     assert.deepEqual(refused.calls.errors, []);
 });
+
+/** The texts of a card under its image */
+function addTexts(card: Card, ...texts: string[]): void {
+    (card as unknown as { innerHTML: string }).innerHTML = texts.map((text) => `<div class="cardText">${text}</div>`).join('');
+}
+
+test('a card is found by its other texts: the series of an episode, in the row of the focused card first', () => {
+    const { adapter } = player({ hash: '#/home' });
+    const list = cards(adapter, [['Good News About Hell', 100, 100], ['Half Loop', 100, 500], ['Severance', 400, 500], ['Heat', 700, 500]]);
+    addTexts(list[0]!, 'Severance', 'Good News About Hell', ' ');
+    addTexts(list[1]!, 'Severance', 'Severance');
+    const items = JSON.parse(adapter.voice('onrequestcontentcontext') as string) as VoiceContentItem[];
+    assert.deepEqual(items.map((item) => item.alias), [['Severance'], ['Severance'], [], []]);
+
+    const titles = clicked(list);
+    assert.equal(adapter.voice('ontitleselection', 'severance'), true); // the title first
+    list[2]!.setAttribute('aria-label', 'Alien');
+    list[0]!.focus();
+    assert.equal(adapter.voice('ontitleselection', 'severance'), true);
+    list[3]!.focus();
+    assert.equal(adapter.voice('ontitleselection', 'severance'), true); // the row of Heat
+    assert.equal(adapter.voice('ontitleselection', 'sever'), true);
+    assert.deepEqual(titles, ['Severance', 'Good News About Hell', 'Half Loop', 'Half Loop']);
+});

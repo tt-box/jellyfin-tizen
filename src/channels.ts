@@ -58,6 +58,8 @@ interface PlayerItem {
     src?: string;
     // When a channel was tuned
     tunedAt?: number;
+    // The player loaded a source since the tune
+    loaded?: boolean;
 }
 let playerItem: PlayerItem | undefined;
 
@@ -66,13 +68,32 @@ let playerItem: PlayerItem | undefined;
 let reportAtLoad: PlaybackReport | undefined;
 const getReportedId = (): string | undefined => lastReport === reportAtLoad ? undefined : lastReport.ItemId;
 
-const isChannelLoading = (): boolean => !!playerItem?.tunedAt && Date.now() - playerItem.tunedAt < CHANNEL_LOAD_TIMEOUT;
+// The app plays another item than the channel tuned, which never started (no tuner left): told by the
+// report of a source loaded since. Not when it is a channel: the one of a zap just before
+function isAnotherItemPlayed(tuned: PlayerItem): boolean {
+    const reported = tuned.loaded ? getReportedId() : undefined;
+    return reported !== undefined && reported !== tuned.id && !channelList?.channels.some((channel) => normalizeId(channel.Id) === reported);
+}
+
+const isChannelLoading = (): boolean => !!playerItem?.tunedAt && Date.now() - playerItem.tunedAt < CHANNEL_LOAD_TIMEOUT && !isAnotherItemPlayed(playerItem);
 
 function onPlayerLoad(e: Event): void {
     if (!(e.target instanceof HTMLVideoElement)) return;
     // The channel tuned was playing: this source is another item
     if (playerItem?.tunedAt && getReportedId() === playerItem.id) playerItem = undefined;
+    if (playerItem) playerItem.loaded = true;
     reportAtLoad = lastReport;
+}
+
+// Out of the player this long, the channel tuned is given up: jellyfin-web also leaves it for a
+// moment between two items
+const CHANNEL_LEFT_DELAY = 3000;
+let channelLeftTimer = 0;
+
+function onChannelPageChange(): void {
+    clearTimeout(channelLeftTimer);
+    if (isVideoPage() || !playerItem?.tunedAt) return;
+    channelLeftTimer = setTimeout(() => { playerItem = undefined; }, CHANNEL_LEFT_DELAY);
 }
 
 // The item of a source ('' without one), when it is known without the server
@@ -245,13 +266,14 @@ function typeChannelDigit(api: JellyfinApiClient, item: PlayerItem, digit: strin
 // the server first
 let channelKeys: Promise<void> = Promise.resolve();
 
-function queueLiveKey(src: string, step: number, digit: string | undefined, sendPlayerKey: () => void): void {
+function queueLiveKey(src: string, step: number, digit: string | undefined, repeat: boolean, sendPlayerKey: () => void): void {
     channelKeys = channelKeys.then(async () => {
         const live = await getLiveItem(src);
         // Another video: the key of the player, as before
         if (!live) sendPlayerKey();
         else if (digit === undefined) await zapChannel(live.api, live.item, step);
-        else typeChannelDigit(live.api, live.item, digit);
+        // A digit held is typed once
+        else if (!repeat) typeChannelDigit(live.api, live.item, digit);
     }).catch((error: unknown) => console.warn('Cannot change the channel', error));
 }
 
@@ -268,11 +290,12 @@ function handleChannelKey(e: KeyboardEvent, sendPlayerKey: () => void): boolean 
     const known = getKnownItem(src);
     // No video (unless a channel tuned loads), or known to be another one: at once, as before
     if (known ? !known.live : !src) return false;
-    queueLiveKey(src, step, digit, sendPlayerKey);
+    queueLiveKey(src, step, digit, e.repeat, sendPlayerKey);
     return true;
 }
 
 function installChannels(): void {
     // Media events do not bubble: caught in the capture phase
     document.addEventListener('loadstart', onPlayerLoad, true);
+    window.addEventListener('hashchange', onChannelPageChange);
 }

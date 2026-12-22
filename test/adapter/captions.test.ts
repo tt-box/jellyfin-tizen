@@ -140,3 +140,47 @@ test('turned off with an unreadable backup or appearance: nothing breaks', () =>
     }
     assert.deepEqual(adapter.calls.errors, []);
 });
+
+/** localStorage refuses to write these keys (full) */
+function refuseWrites(adapter: Adapter, refused: (key: string) => boolean): () => void {
+    const storage = adapter.window.localStorage as { setItem(key: string, value: string): void };
+    const { setItem } = storage;
+    storage.setItem = (key, value) => {
+        if (refused(key)) throw new Error('QuotaExceededError');
+        setItem.call(storage, key, value);
+    };
+    return () => { storage.setItem = setItem; };
+}
+
+test('a full localStorage: no look without the backup of what it replaces, no backup dropped before all is given back', () => {
+    const own = { textSize: 'small' };
+    const { adapter, read, play } = styled(own);
+    play(false);
+    assert.deepEqual(read('u1'), own);
+    let accept = refuseWrites(adapter, (key) => key === BACKUP);
+    play(true);
+    assert.deepEqual(read('u1'), own);
+    accept();
+    play(true);
+    const look = read('u1');
+    assert.notDeepEqual(look, own);
+
+    accept = refuseWrites(adapter, (key) => key === APPEARANCE('u1'));
+    play(false);
+    assert.deepEqual(read('u1'), look);
+    assert.ok(adapter.store.get(BACKUP));
+    accept();
+    play(false);
+    assert.deepEqual(read('u1'), own);
+    assert.equal(adapter.store.get(BACKUP), undefined);
+});
+
+test('the numbers of the caption settings are the ones of the TV when it gives them', () => {
+    const { adapter, captions, read, play } = styled({});
+    for (const key of Object.keys(captions)) delete captions[Number(key)];
+    Object.assign(captions, { 102: 3, 104: 3, 106: 5, 107: 2, 108: 1 });
+    (adapter.window.webapis as { tvinfo: object }).tvinfo = { ...(adapter.window.webapis as { tvinfo: object }).tvinfo,
+        TvInfoMenuKey: { CAPTION_FONT_SIZE_KEY: 102, CAPTION_FG_COLOR_KEY: 104, CAPTION_BG_COLOR_KEY: 106, CAPTION_BG_OPACITY_KEY: 107, CAPTION_EDGE_TYPE_KEY: 108 } };
+    play(true);
+    assert.deepEqual(read('u1'), { textSize: 'large', textColor: '#ff0000', textBackground: 'rgba(0,0,255,0.5)', dropShadow: 'raised' });
+});

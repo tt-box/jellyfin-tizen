@@ -142,7 +142,7 @@
     },
     {
       // The remote keys of Tizen are only identified by their keyCode
-      "files": ["src/keys.ts", "src/settings.ts", "src/channels.ts", "src/segments.ts"],
+      "files": ["src/keys.ts", "src/settings.ts", "src/channels.ts", "src/segments.ts", "src/youtube.ts"],
       "rules": { "typescript/no-deprecated": "off" }
     },
     {

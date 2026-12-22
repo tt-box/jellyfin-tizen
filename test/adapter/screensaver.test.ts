@@ -261,7 +261,7 @@ test('a call without answer is given up after 10 s, not before, then retried', a
     assert.deepEqual(silent.calls, [OFF, OFF]);
 });
 
-test('a late answer, after the 10 s, changes nothing', async () => {
+test('a late answer, after the 10 s, does not end the wait of the next call', async () => {
     const adapter = loadAdapter(TIZEN_10, { medias: 1 });
     const silent = silentScreenSaver(adapter);
     const [media] = adapter.medias;
@@ -280,5 +280,21 @@ test('a late answer, after the 10 s, changes nothing', async () => {
     silent.answers[2]!();
     await adapter.advance(60_000); // the guards of the answered calls are gone
     assert.deepEqual(logged(adapter, 'warn'), ['setScreenSaver did not answer']);
+    assert.equal(adapter.clock.pending, 0);
+});
+
+test('a late OFF, the playback ended meanwhile: the screen saver is turned on again', async () => {
+    const adapter = loadAdapter(TIZEN_10, { medias: 1 });
+    const silent = silentScreenSaver(adapter);
+    const [media] = adapter.medias;
+    media!.play();
+    await adapter.advance(10_000); // given up
+    media!.pause();
+    assert.deepEqual(silent.calls, [OFF]);
+    silent.answers[0]!(); // the TV did turn it off
+    assert.deepEqual(silent.calls, [OFF, ON]);
+    silent.answers[1]!();
+    await adapter.advance(60_000);
+    assert.deepEqual(silent.calls, [OFF, ON]);
     assert.equal(adapter.clock.pending, 0);
 });

@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Adapter, type AjaxRequest, dispatchedCodes, type FakeChannel, type FakeCustomEvent, type FakeMedia, isPopoverOpen, loadAdapter, logged, type Page, receivedKeys, TIZEN_10 } from '../helpers/adapter.ts';
+import { type Adapter, type AjaxRequest, dispatchedCodes, type FakeChannel, type FakeCustomEvent, FakeEvent, type FakeMedia, isPopoverOpen, loadAdapter, logged, type Page, receivedKeys, TIZEN_10 } from '../helpers/adapter.ts';
 
 const CH_UP = 427;
 const CH_DOWN = 428;
@@ -414,7 +414,8 @@ test('another video keeps next, previous and the seek of the digits, at once onc
     await adapter.advance(0);
     assert.ok(adapter.press(53).defaultPrevented);
     assert.ok(adapter.press(CH_DOWN, { repeat: true }).defaultPrevented);
-    assert.deepEqual(dispatchedCodes(adapter), ['MediaTrackNext', 'Digit5', 'MediaTrackPrevious']);
+    assert.deepEqual(dispatchedCodes(adapter), ['MediaTrackNext', 'Digit5']); // Channel - held: one item only
+    assert.ok(adapter.press(53, { repeat: true }).defaultPrevented);
     assert.deepEqual(adapter.calls.keydowns.filter((key) => !key.trusted).map((key) => key.repeat), [false, false, true]);
     assert.equal(sessions.count, 1);
     assert.deepEqual(tuned(), []);
@@ -479,4 +480,79 @@ test('Live TV: in an open dialog or a text field, the keys are left to them', as
     assert.ok(!adapter.press(53).defaultPrevented);
     await adapter.advance(0);
     assert.equal(sessions.count, 0);
+});
+
+test('a channel that never started: the movie played instead has its keys once reported', async () => {
+    const { adapter, media, tuned, report } = tv();
+    await zap(adapter, CH_UP);
+    // The tuner is taken: no report of the channel; a movie is played within the 20 s
+    loadSource(media, 'http://thor/movie.mkv');
+    report({ Id: 'm1', Type: 'Movie' });
+    adapter.press(CH_UP);
+    adapter.press(50);
+    await adapter.advance(1500);
+    assert.deepEqual(dispatchedCodes(adapter), ['MediaTrackNext', 'Digit2']);
+    assert.deepEqual(tuned(), ['c51']);
+});
+
+test('Live TV: the report of the channel of the zap before is not another item', async () => {
+    const { adapter, media, tuned, report } = tv();
+    await zap(adapter, CH_UP);
+    await zap(adapter, CH_UP);
+    assert.deepEqual(tuned(), ['c51', 'c7']);
+    loadSource(media, 'http://thor/live/2.ts');
+    report(channel('c51')); // loaded late, the last channel comes next
+    await zap(adapter, CH_UP);
+    assert.deepEqual(tuned(), ['c51', 'c7', 'c10']);
+});
+
+test('a channel tuned is given up 3 s after the player is left, not when it comes back before', async () => {
+    for (const [away, expected] of [[2999, []], [3000, ['MediaTrackNext']]] as const) {
+        const { adapter, media, sessions } = tv();
+        await zap(adapter, CH_UP);
+        sessions.item = { Id: 'm1', Type: 'Movie' };
+        adapter.location.hash = '#/home';
+        (adapter.window.dispatchEvent as (event: FakeEvent) => boolean)(new FakeEvent('hashchange'));
+        await adapter.advance(away);
+        adapter.location.hash = '#/video';
+        (adapter.window.dispatchEvent as (event: FakeEvent) => boolean)(new FakeEvent('hashchange'));
+        // Before the report of the movie
+        loadSource(media, 'http://thor/movie.mkv');
+        adapter.press(CH_UP);
+        await adapter.advance(3000);
+        assert.deepEqual(dispatchedCodes(adapter), expected, String(away));
+    }
+});
+
+test('Live TV: a digit held is typed once, before and after the item is known', async () => {
+    const { adapter, tuned } = tv();
+    for (const repeat of [false, true, true]) assert.ok(adapter.press(55, { repeat }).defaultPrevented);
+    await adapter.advance(0);
+    assert.equal(overlay(adapter), '7');
+    assert.ok(adapter.press(55, { repeat: true }).defaultPrevented);
+    await adapter.advance(1500);
+    assert.deepEqual(tuned(), ['c7']);
+    assert.deepEqual(dispatchedCodes(adapter), []);
+});
+
+test('Live TV: a keyboard whose digits already have their code types the channel too', async () => {
+    const { adapter, tuned } = tv();
+    assert.ok(adapter.press(55, { code: 'Digit7' }).defaultPrevented);
+    await adapter.advance(1500);
+    assert.deepEqual(tuned(), ['c7']);
+    // On another video, jellyfin-web gets it as it is
+    const movie = tv({ Id: 'm1', Type: 'Movie' });
+    movie.adapter.press(53);
+    await movie.adapter.advance(0);
+    assert.ok(!movie.adapter.press(53, { code: 'Digit5' }).defaultPrevented);
+});
+
+test('Live TV: another server has its own channels', async () => {
+    const { adapter, tuned, queries } = tv();
+    await zap(adapter, CH_UP);
+    assert.equal(queries.length, 1);
+    adapter.ApiClient = { ...adapter.ApiClient! };
+    await zap(adapter, CH_UP);
+    assert.equal(queries.length, 2);
+    assert.deepEqual(tuned(), ['c51', 'c7']);
 });
