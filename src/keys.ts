@@ -1,9 +1,21 @@
 // Remote control
 
-// A Back key this recent made jellyfin-web exit from its home screen (see AppHost.exit and the
-// keydown handler below)
-const BACK_EXIT_WINDOW = 1000;
-let lastBackAt = 0;
+// The exit jellyfin-web asks next comes from a Back on its home screen, not from its Exit menu (see
+// AppHost.exit). jellyfin-web confirms it first (Yes / No, an action sheet), and only exits once the
+// sheet is closed: the state lives from Back to the answer, however long it takes.
+let exitAskedByBack = false;
+
+// Any click but Yes ends it: No, or on the way to the Exit menu
+function onExitClick(e: Event): void {
+    if (!(e.target instanceof Element && e.target.closest('.dialogContainer [data-id="yes"]'))) exitAskedByBack = false;
+}
+
+// True once per Back
+function takeExitAskedByBack(): boolean {
+    const asked = exitAskedByBack;
+    exitAskedByBack = false;
+    return asked;
+}
 
 // Keys delivered to the app instead of the TV
 const Keys = [
@@ -166,7 +178,8 @@ function onKeyDown(e: KeyboardEvent): void {
         return;
     }
 
-    if (e.keyCode === KEY_BACK) lastBackAt = Date.now();
+    // In a dialog, Back closes it: the exit confirmation is answered No
+    if (e.keyCode === KEY_BACK) exitAskedByBack = !isDialogOpen();
 
     // Info: the playback statistics (src/stats.ts), while the player plays a video; elsewhere the
     // key goes to jellyfin-web as it is
@@ -226,6 +239,9 @@ function sendKey(code: string, repeat: boolean): void {
 
 function installKeys(): void {
     window.addEventListener('keydown', onKeyDown, true);
+    document.addEventListener('click', onExitClick, true);
+    // Back on another page went to the previous one (a dialog of jellyfin-web keeps the hash)
+    window.addEventListener('hashchange', () => { exitAskedByBack = false; });
 
     // Registered at once: keys pressed before 'load' must not go to the TV
     try {

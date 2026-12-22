@@ -58,6 +58,11 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'an open dialog has the class opened', files: MAIN, needle: 'classList.add("opened")' },
     { what: 'jellyfin-web finds the open dialog with the selector of the adapter', files: MAIN, needle: '".dialogContainer .dialog.opened"' },
 
+    // Exit asked by Back (src/keys.ts, src/shell.ts)
+    { what: 'Back without a previous page asks the exit', files: MAIN, needle: /back:function\(\)\{\w+\.appRouter\.canGoBack\(\)\?\w+\.appRouter\.back\(\):\w+\.\w+\.supports\(\w+\.\w+\.Exit\)&&\w+\.\w+\.exit\(\)\}/ },
+    { what: 'in the app, the exit is confirmed by an action sheet: only "yes" exits', files: MAIN, needle: /title:\w+\.\w+\.translate\("MessageConfirmAppExit"\),items:\[\{id:"yes",[^\]]*\{id:"no",[^\]]*\]\}\)\.then\(\(function\(\w\)\{"yes"===\w&&\w+\(\)\}\)\)/ },
+    { what: 'an action sheet button has the id of its item in data-id', files: ANY, needle: /actionSheetMenuItem"[\s\S]{0,900}?data-id="'\+\(null==/ },
+
     // Colour keys of the Tizen settings (src/keys.ts): the player buttons they click, in the video player chunk
     { what: 'the audio button is hidden with one audio track', files: VIDEO_PLAYER, needle: /audioTracks\(\w+\)\.length>1\?\w+\.querySelector\("\.btnAudio"\)\.classList\.remove\("hide"\)/ },
     { what: 'the chapter buttons are hidden without chapters (one or none)', files: VIDEO_PLAYER, needle: /btnPreviousChapter"\)\.classList\.remove\("hide"\)[\s\S]{0,120}?btnNextChapter"\)\.classList\.remove\("hide"\)/ },

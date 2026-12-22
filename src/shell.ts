@@ -46,7 +46,7 @@ const Shell: NativeShell = {
 
             // Back on the home screen: keep the app in memory for an instant return, like the
             // Samsung apps (unless turned off in the Tizen settings). The Exit entry of the menu quits.
-            if (readSetting('backHidesApp') && Date.now() - lastBackAt < BACK_EXIT_WINDOW && app.hide) {
+            if (takeExitAskedByBack() && readSetting('backHidesApp') && app.hide) {
                 app.hide();
             } else {
                 app.exit();

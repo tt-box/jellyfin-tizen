@@ -322,6 +322,11 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'channels', find: "e.keyCode === KEY_CHANNEL_DOWN ? -1 : 0", replace: "e.keyCode === KEY_CHANNEL_DOWN ? 1 : 0", why: 'Channel - zaps to the previous channel' },
     { part: 'channels', find: "overlay.setAttribute('role', 'status');", replace: "", why: 'the channel overlay is read by the screen reader' },
     { part: 'channels', find: "const CHANNEL_OVERLAY_DURATION = 2500;", replace: "const CHANNEL_OVERLAY_DURATION = 5000;", why: 'the channel overlay goes after 2.5 s' },
+    { part: 'keys', find: 'exitAskedByBack = !isDialogOpen();', replace: 'exitAskedByBack = true;', why: 'Back in the exit confirmation answers No' },
+    { part: 'keys', find: "    document.addEventListener('click', onExitClick, true);\n", replace: '', why: 'the Exit menu quits after a Back' },
+    { part: 'keys', find: '[data-id="yes"]', replace: '[data-id]', why: 'No forgets the exit asked by Back' },
+    { part: 'keys', find: "    window.addEventListener('hashchange', () => { exitAskedByBack = false; });\n", replace: '', why: 'another page forgets the exit asked by Back' },
+    { part: 'keys', find: '    const asked = exitAskedByBack;\n    exitAskedByBack = false;\n', replace: '    const asked = exitAskedByBack;\n', why: 'a Back hides the app once' },
     { part: 'keys', find: "if (!isDialogOpen() && handleChannelKey(", replace: "if (handleChannelKey(", why: 'the keys of an open dialog are not paged nor zapped' },
 
     // Texts of the adapter (src/i18n.ts): language detection and fallback
