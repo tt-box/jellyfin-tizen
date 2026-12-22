@@ -250,7 +250,7 @@ test('Left and Right on a checkbox or on Close change nothing', () => {
 
 test('the focus outside the dialog: Up and Down go to its first option, Enter does nothing', () => {
     const adapter = openDialog();
-    adapter.document.body.focus();
+    adapter.document.activeElement!.blur();
     adapter.press(KEY_ENTER);
     adapter.press(KEY_LEFT);
     assert.ok(dialog(adapter));
@@ -259,7 +259,7 @@ test('the focus outside the dialog: Up and Down go to its first option, Enter do
     assert.equal(focusedName(adapter), 'restartAfterBackground');
 
     adapter.press(KEY_DOWN);
-    adapter.document.body.focus();
+    adapter.document.activeElement!.blur();
     adapter.press(KEY_UP);
     assert.equal(focusedName(adapter), 'restartAfterBackground');
 });
@@ -784,6 +784,54 @@ test('external links ignored: nothing opens, a link still does not navigate the 
     adapter.store.set('tizen.externalLinks', 'browser');
     adapter.NativeShell.openUrl('https://jellyfin.org/');
     assert.deepEqual(adapter.calls.appControls, [{ operation: 'http://tizen.org/appcontrol/operation/view', uri: 'https://jellyfin.org/' }]);
+});
+
+test('a full localStorage: a change applies until the restart, over the value it still has', async () => {
+    const adapter = openDialog({ storageError: 'write', storage: { 'tizen.externalLinks': 'browser', 'tizen.disableHevc': 'true', tizenDebug: 'false' } });
+    focusOn(adapter, 'disableHevc');
+    adapter.press(KEY_ENTER);
+    focusOn(adapter, 'externalLinks');
+    adapter.press(KEY_RIGHT);
+    assert.equal(choice(adapter, 'externalLinks'), '‹ Ignore ›');
+    assert.equal(adapter.store.get('tizen.externalLinks'), 'browser');
+    adapter.NativeShell.openUrl('https://jellyfin.org/');
+    assert.deepEqual(adapter.calls.appControls, []);
+    // The dialog opened again shows the values of the session
+    adapter.press(KEY_BACK);
+    adapter.click(entries(adapter)[0]!);
+    assert.equal(choice(adapter, 'externalLinks'), '‹ Ignore ›');
+    assert.equal(inputs(adapter).find((input) => input.getAttribute('data-setting') === 'disableHevc')!.checked, false);
+    assert.ok(logged(adapter, 'warn').includes('Cannot write tizen.externalLinks'));
+
+    // Stored by other means since (the inspector): that value is the last one
+    adapter.store.set('tizen.externalLinks', 'other');
+    adapter.NativeShell.openUrl('https://jellyfin.org/');
+    assert.equal(adapter.calls.appControls.length, 1);
+    adapter.store.set('tizen.externalLinks', 'browser');
+    adapter.NativeShell.openUrl('https://jellyfin.org/');
+    assert.equal(adapter.calls.appControls.length, 2);
+});
+
+test('a change written after a refused one: localStorage has the last word again', () => {
+    const full: Page = { html: MENU, storageError: 'write', storage: { 'tizen.externalLinks': 'browser' } };
+    const adapter = loadAdapter(TIZEN_10, full);
+    show(adapter);
+    adapter.click(entries(adapter)[0]!);
+    focusOn(adapter, 'externalLinks');
+    adapter.press(KEY_RIGHT); // refused: ignore
+    full.storageError = false; // room again
+    adapter.press(KEY_RIGHT);
+    adapter.press(KEY_RIGHT);
+    assert.equal(adapter.store.get('tizen.externalLinks'), 'ignore');
+    adapter.press(KEY_RIGHT);
+    assert.equal(adapter.store.get('tizen.externalLinks'), 'browser');
+    assert.equal(choice(adapter, 'externalLinks'), '‹ Open in the TV browser ›');
+    // The value of the refused write does not come back
+    adapter.store.set('tizen.externalLinks', 'ignore');
+    adapter.NativeShell.openUrl('https://jellyfin.org/');
+    adapter.store.set('tizen.externalLinks', 'browser');
+    adapter.NativeShell.openUrl('https://jellyfin.org/');
+    assert.equal(adapter.calls.appControls.length, 1);
 });
 
 test('a localStorage that throws: the defaults, a change applies until the restart', () => {
