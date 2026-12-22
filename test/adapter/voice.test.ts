@@ -23,7 +23,7 @@ test('the adapter listens to the voice assistant, the player state in the player
     const { adapter, media } = player();
     assert.equal(adapter.voiceListening, true);
     assert.equal(adapter.voice('onupdatestate'), 'Player');
-    assert.equal(JSON.stringify(adapter.voice('onrequestcontentcontext')), '[]');
+    assert.equal(adapter.voice('onrequestcontentcontext'), '[]');
     adapter.location.hash = '#/home';
     assert.equal(adapter.voice('onupdatestate'), 'None');
     adapter.location.hash = '#/video';
@@ -178,6 +178,102 @@ test('next and previous chapter: the chapter buttons of the player, when it show
     adapter.location.hash = '#/home';
     assert.equal(adapter.voice('onnavigation', 'NAV_PREVIOUS'), false);
     assert.deepEqual(clicks, ['btnNextChapter', 'btnPreviousChapter']);
+});
+
+/** A card of jellyfin-web as the tests use it */
+interface Card {
+    className: string;
+    focus(): void;
+    setAttribute(name: string, value: string): void;
+    getAttribute(name: string): string | null;
+    addEventListener(type: string, listener: () => void): void;
+    getBoundingClientRect: () => Rect;
+}
+interface Rect { left: number; top: number; right: number; bottom: number; width: number; height: number }
+/** An item of the content context the TV gets */
+interface VoiceContentItem { positionX: number; positionY: number; title: string; alias: string[]; bFocused: boolean }
+
+/** Cards of jellyfin-web laid out on a 1920 x 1080 screen: [title, left, top] (linkedom has no layout) */
+function cards(adapter: Adapter, layout: readonly (readonly [string, number, number])[]): Card[] {
+    adapter.window.innerWidth = 1920;
+    adapter.window.innerHeight = 1080;
+    return layout.map(([title, left, top]) => {
+        const card = adapter.document.createElement('button') as unknown as Card;
+        card.className = 'card';
+        if (title) card.setAttribute('aria-label', title);
+        card.getBoundingClientRect = () => ({ left, top, right: left + 200, bottom: top + 300, width: 200, height: 300 });
+        (adapter.document.body as unknown as { appendChild(node: unknown): void }).appendChild(card);
+        return card;
+    });
+}
+
+const clicked = (cardList: readonly Card[]): string[] => {
+    const titles: string[] = [];
+    for (const card of cardList) card.addEventListener('click', () => titles.push(card.getAttribute('aria-label') ?? ''));
+    return titles;
+};
+
+test('the cards on the screen for the assistant: in rows from the top, left to right, the focused one', () => {
+    const { adapter } = player({ hash: '#/home' });
+    const list = cards(adapter, [['Dune', 400, 100], ['Alien', 100, 100], ['Heat', 100, 500], ['', 700, 100], ['Below', 100, 1200], ['Left', -300, 100]]);
+    list[2]!.focus();
+    const items = JSON.parse(adapter.voice('onrequestcontentcontext') as string) as VoiceContentItem[];
+    assert.deepEqual(items, [
+        { positionX: 1, positionY: 1, title: 'Alien', alias: [], bFocused: false },
+        { positionX: 2, positionY: 1, title: 'Dune', alias: [], bFocused: false },
+        { positionX: 1, positionY: 2, title: 'Heat', alias: [], bFocused: true }
+    ]);
+});
+
+test('the content context is built by the API of the TV when it has it', () => {
+    const { adapter } = player({ hash: '#/home' });
+    cards(adapter, [['Dune', 100, 100]]);
+    const voice = (adapter.window.webapis as { voiceinteraction: Record<string, unknown> }).voiceinteraction;
+    const built: unknown[] = [];
+    voice.buildVoiceInteractionContentContextResponse = (items: unknown) => (built.push(items), 'built');
+    assert.equal(adapter.voice('onrequestcontentcontext'), 'built');
+    assert.equal((built[0] as VoiceContentItem[])[0]!.title, 'Dune');
+});
+
+test('"the second one": in the row of the focused card, else the first row; -1 the last', () => {
+    const { adapter } = player({ hash: '#/home' });
+    const list = cards(adapter, [['A1', 100, 100], ['A2', 400, 100], ['A3', 700, 100], ['B1', 100, 500], ['B2', 400, 500]]);
+    const titles = clicked(list);
+    assert.equal(adapter.voice('onselection', 2), true);
+    assert.equal(adapter.voice('onselection', -1), true);
+    list[3]!.focus();
+    assert.equal(adapter.voice('onselection', '2'), true);
+    for (const position of [0, 3, -3, 1.5, 'x', undefined]) assert.equal(adapter.voice('onselection', position), false, String(position));
+    assert.deepEqual(titles, ['A2', 'A3', 'B2']);
+});
+
+test('a title on the screen: same words without accents or case, else the first that contains them', () => {
+    const { adapter } = player({ hash: '#/home' });
+    const titles = clicked(cards(adapter, [['Amélie', 100, 100], ['Dune: Part Two', 400, 100], ['Dune', 700, 100]]));
+    assert.equal(adapter.voice('ontitleselection', 'amelie'), true);
+    assert.equal(adapter.voice('ontitleselection', 'DUNE'), true);
+    assert.equal(adapter.voice('ontitleselection', 'part two'), true);
+    for (const title of ['Heat', '', ' : ', undefined]) assert.equal(adapter.voice('ontitleselection', title), false, String(title));
+    assert.deepEqual(titles, ['Amélie', 'Dune', 'Dune: Part Two']);
+});
+
+test('nothing on the screen: no item, no selection', () => {
+    const { adapter } = player({ hash: '#/home' });
+    assert.equal(adapter.voice('onrequestcontentcontext'), '[]');
+    assert.equal(adapter.voice('onselection', 1), false);
+    assert.equal(adapter.voice('ontitleselection', 'Dune'), false);
+});
+
+test('next and previous episode: the track buttons of the player, in the player only', () => {
+    const { adapter } = player({ html: '<button class="btnPreviousTrack"></button><button class="btnNextTrack"></button>' });
+    const clicks: string[] = [];
+    for (const name of ['btnPreviousTrack', 'btnNextTrack']) adapter.document.querySelector('.' + name)!.addEventListener('click', () => clicks.push(name));
+    assert.equal(adapter.voice('onchangenexttrack'), true);
+    assert.equal(adapter.voice('onchangeprevioustrack'), true);
+    adapter.location.hash = '#/home';
+    assert.equal(adapter.voice('onchangenexttrack'), false);
+    assert.equal(adapter.voice('onchangeprevioustrack'), false);
+    assert.deepEqual(clicks, ['btnNextTrack', 'btnPreviousTrack']);
 });
 
 test('search: the search page of jellyfin-web with the words, anywhere', () => {

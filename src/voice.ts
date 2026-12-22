@@ -95,6 +95,32 @@ function chooseSubtitles(on: boolean): boolean {
     return true;
 }
 
+// The cards of jellyfin-web on the screen (the hidden pages are not displayed), in rows from the top
+function getScreenRows(): HTMLElement[][] {
+    const rows = new Map<number, HTMLElement[]>();
+    for (const card of document.querySelectorAll<HTMLElement>('.card')) {
+        const rect = card.getBoundingClientRect();
+        const shown = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
+        if (!shown || !getCardTitle(card)) continue;
+        const top = Math.round(rect.top);
+        rows.set(top, [...(rows.get(top) ?? []), card]);
+    }
+    return [...rows.entries()].sort(([a], [b]) => a - b).map(([, cards]) => cards.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left));
+}
+
+const getCardTitle = (card: HTMLElement): string => (card.getAttribute('aria-label') ?? '').trim();
+
+// Lower case, without accents and punctuation: as the assistant writes what it heard
+const normalizeTitle = (title: string): string => title.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+// A card opened as with the OK key of the remote
+function openCard(card: HTMLElement | undefined): boolean {
+    if (!card) return false;
+    card.focus();
+    card.click();
+    return true;
+}
+
 // The callbacks of the assistant: true when the app handled the command
 function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
     const commands: Record<string, (...args: unknown[]) => boolean> = {
@@ -125,6 +151,23 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
             const button = direction === 'NAV_NEXT' ? '.btnNextChapter' : direction === 'NAV_PREVIOUS' ? '.btnPreviousChapter' : undefined;
             return !!button && !!getPlayerVideo() && clickPlayerButton(button);
         },
+        // "Next episode" (the next item of the queue): the buttons of the player
+        onchangenexttrack: () => !!getPlayerVideo() && clickPlayerButton('.btnNextTrack'),
+        onchangeprevioustrack: () => !!getPlayerVideo() && clickPlayerButton('.btnPreviousTrack'),
+        // "The second one" (1 the first, -1 the last): in the row of the focused card, else the first row on the screen
+        onselection: (position: unknown) => {
+            const rows = getScreenRows();
+            const row = rows.find((cards) => cards.includes(document.activeElement as HTMLElement)) ?? rows[0];
+            const index = Number(position);
+            if (!row || !Number.isInteger(index) || index === 0) return false;
+            return openCard(index > 0 ? row[index - 1] : row[row.length + index]);
+        },
+        // A title on the screen
+        ontitleselection: (title: unknown) => {
+            const wanted = normalizeTitle(String(title ?? ''));
+            const cards = getScreenRows().flat();
+            return !!wanted && openCard(cards.find((card) => normalizeTitle(getCardTitle(card)) === wanted) ?? cards.find((card) => normalizeTitle(getCardTitle(card)).includes(wanted)));
+        },
         // "Search Dune": the search page of jellyfin-web with the words
         onsearchterm: (_origin: unknown, term: unknown) => {
             if (typeof term !== 'string' || !term.trim()) return false;
@@ -135,8 +178,20 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
     const callbacks: Record<string, (...args: unknown[]) => unknown> = {
         // The state the assistant asks first: the player commands only make sense in the player
         onupdatestate: () => (getPlayerVideo() ? 'Player' : 'None'),
-        // Nothing listed for a selection by voice (a later step)
-        onrequestcontentcontext: () => []
+        // The cards on the screen, for a selection by voice (by title or position); without it the
+        // TV lists every clickable element of the document, the hidden pages too. The TV expects the
+        // JSON string of buildVoiceInteractionContentContextResponse
+        onrequestcontentcontext: () => {
+            const items = getScreenRows().flatMap((cards, row) => cards.map((card, column) => ({
+                positionX: column + 1,
+                positionY: row + 1,
+                title: getCardTitle(card),
+                alias: [],
+                bFocused: card === document.activeElement
+            })));
+            const build = getVoiceInteraction()?.buildVoiceInteractionContentContextResponse;
+            return build ? build(items) : JSON.stringify(items);
+        }
     };
     for (const [name, command] of Object.entries(commands)) {
         callbacks[name] = (...args: unknown[]) => {

@@ -1,6 +1,15 @@
 // Minimal typings for the Tizen / Samsung web APIs used by the adapter (src/),
 // and for the jellyfin-web NativeShell contract it implements
 
+/** An item on the screen for the voice assistant: its title said to select it, its position */
+interface VoiceContentItem {
+    positionX: number;
+    positionY: number;
+    title: string;
+    alias: string[];
+    bFocused: boolean;
+}
+
 interface TizenDisplayInfo {
     resolutionWidth: number;
     resolutionHeight: number;
@@ -85,6 +94,8 @@ declare const webapis: {
         setCallback(callbacks: Record<string, (...args: unknown[]) => unknown>): void;
         listen(): void;
         getVersion?(): string;
+        /** The answer of onrequestcontentcontext: the JSON string of the items on the screen */
+        buildVoiceInteractionContentContextResponse?(items: readonly VoiceContentItem[]): string;
     };
     /** TV menu values: the caption (subtitle) settings of the TV */
     tvinfo?: {
