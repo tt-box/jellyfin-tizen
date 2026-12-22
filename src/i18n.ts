@@ -176,7 +176,13 @@ const TEXTS_EN = {
         // The share of dropped frames, in the number format of the language
         percent: (value: number): string => `${value.toFixed(2)}%`,
         methods: { DirectPlay: 'Direct play', DirectStream: 'Direct stream (remux)', Transcode: 'Transcode' }
-    } satisfies Record<StatsRow, string> & Record<string, unknown>
+    } satisfies Record<StatsRow, string> & Record<string, unknown>,
+    youtube: {
+        // The errors of YouTube jellyfin-web does not know: 152 and 153 refuse the embedded player
+        // (153: the app is not identified), any other one is a failure
+        refused: (code: number): string => `YouTube does not let the app play this trailer (error ${code}).`,
+        failed: (code: string): string => `YouTube cannot play this trailer (error ${code}).`
+    }
 };
 
 // The shape of every catalog: a missing or extra text is a type error
@@ -330,6 +336,10 @@ const TEXTS_FR: Texts = {
         copy: 'copié',
         percent: (value) => `${value.toFixed(2).replace('.', ',')} %`,
         methods: { DirectPlay: 'Lecture directe', DirectStream: 'Flux direct (remux)', Transcode: 'Transcodage' }
+    },
+    youtube: {
+        refused: (code) => `YouTube ne laisse pas l'application lire cette bande-annonce (erreur ${code}).`,
+        failed: (code) => `YouTube ne peut pas lire cette bande-annonce (erreur ${code}).`
     }
 };
 

@@ -29,10 +29,12 @@ declare const tizen: {
     ApplicationControl: new (operation: string, uri?: string | null, mime?: string | null) => TizenApplicationControl;
     application: {
         getCurrentApplication(): {
-            appInfo: { version: string };
+            appInfo: { version: string; id?: string; packageId?: string };
             exit(): void;
             hide?(): void;
         };
+        /** Launches an application or a web service of the package by its id (privilege application.launch) */
+        launch(id: string, onSuccess?: () => void, onError?: (error: Error) => void): void;
         launchAppControl(
             appControl: TizenApplicationControl,
             id?: string | null,
@@ -265,7 +267,51 @@ interface JellyfinApiClient {
     reportPlaybackProgress(info: PlaybackReport, ...rest: unknown[]): Promise<unknown>;
 }
 
+// --- YouTube iframe API (the youtubePlayer plugin of jellyfin-web) ----------------------------
+
+/** An event of a YouTube player: the player, and the state or the error code */
+interface YouTubePlayerEvent {
+    target: unknown;
+    data?: number;
+}
+
+interface YouTubePlayerOptions {
+    width?: number | string;
+    height?: number | string;
+    videoId?: string;
+    events?: {
+        onReady?(event: YouTubePlayerEvent): void;
+        onStateChange?(event: YouTubePlayerEvent): void;
+        onError?(event: YouTubePlayerEvent): void;
+    };
+    playerVars?: Record<string, unknown>;
+}
+
+/** The methods of YT.Player the plugin calls */
+interface YouTubePlayer {
+    playVideo(): void;
+    pauseVideo(): void;
+    stopVideo(): void;
+    seekTo(seconds: number, allowSeekAhead?: boolean): void;
+    getCurrentTime(): number;
+    getDuration(): number;
+    getPlayerState(): number;
+    setVolume(volume: number): void;
+    getVolume(): number;
+    mute(): void;
+    unMute(): void;
+    isMuted(): boolean;
+    setSize(width: number | string, height: number | string): void;
+    destroy(): void;
+}
+
+type YouTubePlayerConstructor = new (element: string | HTMLElement, options?: YouTubePlayerOptions) => YouTubePlayer;
+
 interface Window {
     NativeShell: NativeShell;
     ApiClient?: JellyfinApiClient;
+    /** The iframe API of YouTube, once loaded */
+    YT?: { Player: YouTubePlayerConstructor };
+    /** Called by the iframe API of YouTube once loaded (and by the plugin when it is already there) */
+    onYouTubeIframeAPIReady?: () => void;
 }

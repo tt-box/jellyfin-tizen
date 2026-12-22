@@ -650,6 +650,70 @@ for (const [name, value] of Object.entries({ CONNECTING, OPEN, CLOSING, CLOSED }
     Object.defineProperty(FakeWebSocket.prototype, name, { value, enumerable: true });
 }
 
+// --- MessageChannel -------------------------------------------------------------------------------
+
+/**
+ * A MessagePort of the browsers: a message is a copy (structured clone) delivered as a task to
+ * onmessage of the other port, kept until onmessage is set; none after close() of either port.
+ * An exception of onmessage goes to the errors of the page.
+ */
+export class FakeMessagePort {
+    #other: FakeMessagePort | null = null;
+    #handler: ((event: { data: unknown }) => void) | null = null;
+    readonly #queue: unknown[] = [];
+    readonly #errors: unknown[];
+    closed = false;
+
+    constructor(errors: unknown[]) {
+        this.#errors = errors;
+    }
+
+    /** Two entangled ports */
+    static pair(errors: unknown[]): [FakeMessagePort, FakeMessagePort] {
+        const first = new FakeMessagePort(errors);
+        const second = new FakeMessagePort(errors);
+        first.#other = second;
+        second.#other = first;
+        return [first, second];
+    }
+
+    get onmessage(): ((event: { data: unknown }) => void) | null {
+        return this.#handler;
+    }
+
+    set onmessage(handler: ((event: { data: unknown }) => void) | null) {
+        this.#handler = handler;
+        this.#drain();
+    }
+
+    postMessage(data: unknown): void {
+        const other = this.#other;
+        if (this.closed || !other) return;
+        const copy = structuredClone(data);
+        setImmediate(() => {
+            if (other.closed || this.closed) return;
+            other.#queue.push(copy);
+            other.#drain();
+        });
+    }
+
+    close(): void {
+        this.closed = true;
+        this.#queue.length = 0;
+    }
+
+    #drain(): void {
+        while (this.#handler && this.#queue.length && !this.closed) {
+            const data = this.#queue.shift();
+            try {
+                this.#handler.call(this, { data });
+            } catch (error) {
+                this.#errors.push(error);
+            }
+        }
+    }
+}
+
 // --- Timers and clock -----------------------------------------------------------------------------
 
 /** Start of the clock: a fixed date, the same at every run */
@@ -825,6 +889,7 @@ export interface Page {
     screenSaverFailure?: 'error' | 'throw'; // how they fail (default 'error')
     hide?: boolean; // application hide() available (default true)
     launch?: Outcome; // launchAppControl
+    service?: Outcome | 'never'; // tizen.application.launch of a web service of the package (default 'ok'), or no answer
     asyncEvents?: boolean; // media events are queued as tasks (the browsers), not dispatched within the call
     tvaudiocontrol?: boolean | 'throw'; // tizen.tvaudiocontrol available (default true), or each call throws
     volume?: number; // TV volume at the start (default 20)
@@ -863,6 +928,7 @@ export interface Calls {
     productinfo: string[]; // webapis.productinfo methods called
     scrolled: DomElement[]; // elements the adapter scrolled into view
     audio: string[]; // calls of tizen.tvaudiocontrol that change the volume: 'setVolume 40', 'setVolumeUp', 'setMute true'...
+    launches: string[]; // ids given to tizen.application.launch (the web services of the package)
 }
 
 /** Volume and mute of the TV, as tizen.tvaudiocontrol changes them */
@@ -971,7 +1037,7 @@ const NODE_LIST = `(() => {
 /** Loads the adapter in a new page of a TV */
 export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     const chromium = chromiumVersion(userAgent);
-    const calls: Calls = { appControls: [], exit: 0, hide: 0, keys: [], batches: 0, screenSaver: [], screenSaverAttempts: 0, display: [], logs: [], keydowns: [], errors: [], productinfo: [], scrolled: [], audio: [] };
+    const calls: Calls = { appControls: [], exit: 0, hide: 0, keys: [], batches: 0, screenSaver: [], screenSaverAttempts: 0, display: [], logs: [], keydowns: [], errors: [], productinfo: [], scrolled: [], audio: [], launches: [] };
     const store = new Map<string, string>(Object.entries(page.storage ?? {}));
     const clock = new FakeClock(calls.errors);
     // Tizen answers its asynchronous calls later, never within the call
@@ -1241,6 +1307,13 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         HTMLVideoElement: FakeVideo,
         HTMLAudioElement: FakeAudio,
         WebSocket: TvWebSocket,
+        MessageChannel: class MessageChannel {
+            readonly port1: FakeMessagePort;
+            readonly port2: FakeMessagePort;
+            constructor() {
+                [this.port1, this.port2] = FakeMessagePort.pair(calls.errors);
+            }
+        },
         // linkedom's, on this document (its records come in a microtask, as in the browsers)
         MutationObserver: page.mutationObserver === false ? undefined : (document as unknown as { defaultView: { MutationObserver: unknown } }).defaultView.MutationObserver,
         tizen: {
@@ -1256,10 +1329,16 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
                 getCurrentApplication: () => {
                     if (page.appInfo === 'throw') throw new Error('getCurrentApplication');
                     return {
-                    appInfo: { version: '12.4.3' },
+                    appInfo: { version: '12.4.3', id: 'AprZAARz4r.Jellyfin', packageId: 'AprZAARz4r' },
                     exit: () => void calls.exit++,
                     hide: page.hide === false ? undefined : () => void calls.hide++
                     };
+                },
+                launch: (id: string, onSuccess?: () => void, onError?: (error: Error) => void): void => {
+                    if (page.service === 'throw') throw new Error('launch');
+                    calls.launches.push(id);
+                    if (page.service === 'error') later(() => onError?.(new Error('NotFoundError')));
+                    else if (page.service !== 'never') later(() => onSuccess?.());
                 },
                 launchAppControl: (control: { operation: string; uri: string | null }, _id?: string | null, onSuccess?: () => void, onError?: (error: Error) => void): void => {
                     if (page.launch === 'throw') throw new Error('launchAppControl');

@@ -18,5 +18,9 @@
     <tizen:privilege name="http://tizen.org/privilege/tv.audio"/>
     <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
     <tizen:profile name="tv"/>
+    <tizen:service id="AprZAARz4r.youtube" type="service">
+        <tizen:content src="service/service.js"/>
+        <tizen:name>youtube</tizen:name>
+    </tizen:service>
     <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
 </widget>

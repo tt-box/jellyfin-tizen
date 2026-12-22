@@ -16,6 +16,12 @@ const MAIN = 'main.*.bundle.js';
 const ANY = '*.js';
 // The video player (its template and its controller)
 const VIDEO_PLAYER = 'playback-video*.js';
+// The YouTube player of the trailers (src/youtube.ts)
+const YOUTUBE = 'youtubePlayer-plugin*.js';
+
+/** The methods of YT.Player the YouTube plugin calls: the bridge of src/youtube.ts has each one (test/adapter/youtube.test.ts) */
+export const YOUTUBE_PLAYER_METHODS = ['playVideo', 'pauseVideo', 'stopVideo', 'seekTo', 'getCurrentTime', 'getDuration', 'getPlayerState',
+    'setVolume', 'getVolume', 'mute', 'unMute', 'isMuted', 'setSize', 'destroy'] as const;
 
 export const CONTRACT: readonly ContractEntry[] = [
     // NativeShell: the calls of jellyfin-web to the entry points (src/shell.ts), not their bare names
@@ -114,6 +120,17 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'the focus manager moves to links (A)', files: MAIN, needle: '"TEXTAREA","SELECT","BUTTON","A"]' },
     { what: 'emby-checkbox markup: .checkboxLabel then .checkboxOutline with the checked and unchecked icons', files: MAIN, needle: '\'<span class="material-icons checkboxIcon checkboxIcon-checked \'' },
     { what: 'the keyboard navigation listens to keydown on the window (bubble phase), the dialog keys are stopped before', files: MAIN, needle: /window\.addEventListener\("keydown",/ },
+
+    // YouTube trailers (src/youtube.ts): the plugin calls window.onYouTubeIframeAPIReady, whose YT.Player becomes the bridge
+    { what: 'the YouTube plugin sets window.onYouTubeIframeAPIReady, and calls it itself when YT is already there', files: YOUTUBE, needle: /window\.onYouTubeIframeAPIReady=function\(\)\{[^]*?window\.YT\W{0,3}window\.onYouTubeIframeAPIReady\(\)/ },
+    { what: 'otherwise the YouTube plugin loads the iframe API of YouTube, which calls it', files: YOUTUBE, needle: '"https://www.youtube.com/iframe_api"' },
+    { what: 'the YouTube plugin creates new YT.Player("player") with a video id and the onReady, onStateChange and onError events', files: YOUTUBE, needle: /new YT\.Player\("player",\{[^]{0,200}?videoId:[^]{0,200}?events:\{onReady:[^]{0,300}?onStateChange:[^]{0,400}?onError:/ },
+    { what: 'its onReady plays the video of the target of the event (the bridge)', files: YOUTUBE, needle: /\.target\.playVideo\(\)/ },
+    { what: 'its onError knows 2, 5, 100, 101 and 150 only, any other code is ErrorDefault', files: YOUTUBE, needle: /\{2:"YoutubeBadRequest",5:"YoutubePlaybackError",100:"YoutubeNotFound",101:"YoutubeDenied",150:"YoutubeDenied"\}[^]*?\[\w+\.data\]\|\|"ErrorDefault"/ },
+    { what: 'its onStateChange compares the data with YT.PlayerState PLAYING, ENDED and PAUSED', files: YOUTUBE, needle: /YT\.PlayerState\.PLAYING[^]{0,100}?YT\.PlayerState\.ENDED[^]{0,100}?YT\.PlayerState\.PAUSED/ },
+    { what: 'paused() is getPlayerState() 2', files: YOUTUBE, needle: /2===\w\.getPlayerState\(\)/ },
+    { what: 'currentTime(ms) seeks to seconds', files: YOUTUBE, needle: /\.seekTo\(\w\/1e3,!0\)/ },
+    ...YOUTUBE_PLAYER_METHODS.map((name) => ({ what: 'the YouTube plugin calls ' + name + ' of its player', files: YOUTUBE, needle: '.' + name + '(' })),
 
     // Known jellyfin-web limit: no audio track switch on Tizen 8+, so any audio but the first is remuxed
     { what: 'secondary audio limit (IsSecondaryAudio): check the audio support on Tizen 8+ when it goes', files: MAIN, needle: 'IsSecondaryAudio' }

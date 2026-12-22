@@ -21,7 +21,7 @@ env:
   # What ends up in the app or how it is built: tests, other tooling, workflows and docs do not make
   # a release (the update job compares them with the last release, the release job lists their commits)
   APP_FILES: >-
-    src tsconfig.json config.xml icon.png index.html scripts/build.ts scripts/adapter.ts scripts/stage.ts
+    src service tsconfig.json config.xml icon.png index.html scripts/build.ts scripts/adapter.ts scripts/stage.ts
     scripts/errors.ts
     .jellyfin-web-version jellyfin-web.build.json .node-version
   # Context of the commit status written on a commit built by this workflow (see the publish job and build.yml)

@@ -16,6 +16,8 @@ function makeRoot({ built = true } = {}): string {
         mkdirSync(path.join(root, dir));
         writeFileSync(path.join(root, dir, 'kept'), dir);
     }
+    mkdirSync(path.join(root, 'service'));
+    writeFileSync(path.join(root, 'service', 'service.js'), 'service');
     mkdirSync(path.join(root, 'www', 'assets'), { recursive: true });
     writeFileSync(path.join(root, 'www', 'index.html'), 'app');
     writeFileSync(path.join(root, 'www', 'assets', 'a.js'), 'a');

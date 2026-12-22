@@ -24,6 +24,7 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['blurhash', installBlurhash],
     ['captions', installCaptions],
     ['voice', installVoice],
+    ['youtube', installYouTube],
     // Before jellyfin-web opens its sockets to the server
     ['volume', installVolume]
 ];

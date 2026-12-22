@@ -18,8 +18,8 @@ import { cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runMain, UserError } from './errors.ts';
 
-/** The files of the WGT, relative to the repository root */
-export const STAGED_FILES = ['config.xml', 'icon.png', 'index.html', 'www'];
+/** The files of the WGT, relative to the repository root (service/: the player page of the YouTube trailers) */
+export const STAGED_FILES = ['config.xml', 'icon.png', 'index.html', 'service', 'www'];
 
 /** The file written in a staging directory: only a directory holding it is replaced */
 export const STAGE_MARKER = '.staged';
