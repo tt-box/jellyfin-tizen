@@ -13,12 +13,20 @@ let diagnosticDropped = 0;
 // no endless recursion
 let diagnosticRecording = false;
 
-// No private data in the log: the query of a URL (api_key, tokens of the streams), and the token of
-// an authorization header or of a "token=..." text
+// The name of a secret, its quote (JSON, escaped when the JSON is in a string) and its = or :
+const SECRET_NAME = String.raw`\b(?:\w*(?:token|password|pw|secret)|api_?key)(?:\\*["'])?\s*[=:]\s*`;
+// A quoted value goes to its closing quote (same escapes), or to the end of the text
+const QUOTED_SECRET = new RegExp(String.raw`(${SECRET_NAME})(\\*["'])[^]*?(?:(?<!\\)\2|$)`, 'gi');
+const BARE_SECRET = new RegExp(String.raw`(${SECRET_NAME})[^\s"',;&\\]+`, 'gi');
+
+// No private data in the log: the query of a URL (api_key, tokens of the streams), the tokens and
+// passwords of a JSON text, an authorization header or a "token=..." text
 function redactDiagnostic(text: string): string {
     return text
         .replace(/(\b[a-z][\w+.-]*:\/\/[^\s?#"'<>]*)\?[^\s#"'<>]*/gi, '$1?…')
-        .replace(/\b(api_?key|access_?token|token)(\s*[=:]\s*(?:\\?")?)[^\s"',;&\\]+/gi, '$1$2…');
+        .replace(/\b(bearer|authorization\W+basic)\s+[^\s"',;\\]+/gi, '$1 …')
+        .replace(QUOTED_SECRET, '$1$2…$2')
+        .replace(BARE_SECRET, '$1…');
 }
 
 // Not only instanceof: an error of another realm (an iframe) is an error too
