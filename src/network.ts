@@ -51,6 +51,7 @@ function waitForNetwork(timeout = NETWORK_WAIT): Promise<boolean> {
 }
 
 // webapis.network.getActiveConnectionType(): 0 none, 1 Wi-Fi, 3 Ethernet
+const CONNECTION_NONE = 0;
 const CONNECTION_WIFI = 1;
 const CONNECTION_ETHERNET = 3;
 
@@ -60,7 +61,7 @@ function getConnectionInfo(): string | undefined {
     if (!network) return undefined;
     const type = network.getActiveConnectionType();
     if (type === CONNECTION_ETHERNET) return 'Ethernet';
-    if (type !== CONNECTION_WIFI) return type === 0 ? '—' : undefined;
+    if (type !== CONNECTION_WIFI) return type === CONNECTION_NONE ? '—' : undefined;
     const frequency = network.getWiFiFrequency?.();
     const band = frequency ? (frequency >= 5900 ? '6 GHz' : frequency >= 5000 ? '5 GHz' : '2.4 GHz') : '';
     const level = network.getWiFiSignalStrengthLevel?.();
@@ -80,12 +81,12 @@ const ETHERNET_MAX_BITRATE = '120000000';
 // Set when the adapter wrote the default above (not the user): only then is it taken back
 const ETHERNET_BITRATE_MARK = 'tizen.ethernetBitrateDefault';
 
-function isEthernet(): boolean {
+function getConnectionType(): number | undefined {
     try {
-        return getNetwork()?.getActiveConnectionType() === CONNECTION_ETHERNET;
+        return getNetwork()?.getActiveConnectionType();
     } catch (error) {
         debugLog('[tizen] network: getActiveConnectionType failed', error);
-        return false;
+        return undefined;
     }
 }
 
@@ -98,6 +99,7 @@ function hasEthernetBitrate(): boolean {
  * bandwidth test, as a default: only when the user has not chosen a local quality yet. On Wi-Fi or
  * with the setting off, a default of the adapter is taken back (the test of jellyfin-web again).
  * A quality the user chose since (playback settings, player menu) is theirs: never touched.
+ * Not connected (yet): nothing changes, evaluated again when the network changes.
  */
 function applyEthernetBitrate(): void {
     const marked = readStorage(ETHERNET_BITRATE_MARK) === 'true';
@@ -106,7 +108,13 @@ function applyEthernetBitrate(): void {
         debugLog('[tizen] bitrate: the local quality was changed by the user, kept');
         return;
     }
-    const wanted = isEthernet() && readSetting('ethernetBitrate');
+    const enabled = readSetting('ethernetBitrate');
+    const connection = getConnectionType();
+    if (enabled && connection === CONNECTION_NONE) {
+        debugLog('[tizen] bitrate: no connection yet, local quality left as it is');
+        return;
+    }
+    const wanted = enabled && connection === CONNECTION_ETHERNET;
     if (wanted && !marked && readStorage(LOCAL_AUTO_BITRATE_KEY) === null) {
         writeStorage(LOCAL_AUTO_BITRATE_KEY, 'false');
         writeStorage(LOCAL_MAX_BITRATE_KEY, ETHERNET_MAX_BITRATE);
@@ -119,6 +127,17 @@ function applyEthernetBitrate(): void {
         debugLog('[tizen] bitrate: back to the bandwidth test of jellyfin-web');
     } else {
         debugLog(`[tizen] bitrate: local quality left as it is (${wanted ? 'Ethernet' : 'no Ethernet or setting off'})`);
+    }
+}
+
+// At the start, then at each change of the network (a cold start is often before the connection)
+function installEthernetBitrate(): void {
+    applyEthernetBitrate();
+    window.addEventListener('online', applyEthernetBitrate);
+    try {
+        getNetwork()?.addNetworkStateChangeListener(applyEthernetBitrate);
+    } catch (error) {
+        debugLog('[tizen] network: addNetworkStateChangeListener failed', error);
     }
 }
 

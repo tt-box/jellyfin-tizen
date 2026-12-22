@@ -913,6 +913,8 @@ export interface Adapter {
     changeTvVolume(volume: number): void;
     /** The gateway of the network comes or goes: the network state listeners are called */
     setGateway(connected: boolean): void;
+    /** The connection of the TV changes (0 none, 1 Wi-Fi, 3 Ethernet): the network state listeners are called */
+    setConnection(type: number): void;
     /** Network state listeners of webapis.network */
     readonly networkListeners: number;
     /** A command of the voice assistant: the callback the adapter gave, undefined without one */
@@ -1422,6 +1424,10 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         setGateway(connected) {
             networkState.gateway = connected;
             for (const listener of [...networkListeners.values()]) listener(connected ? 4 : 5);
+        },
+        setConnection(type) {
+            networkState.type = type;
+            for (const listener of [...networkListeners.values()]) listener(type ? 4 : 5);
         },
         get networkListeners() { return networkListeners.size; },
         voice: (name, ...args) => voiceCallbacks?.[name]?.(...args),
