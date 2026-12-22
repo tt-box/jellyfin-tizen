@@ -12,13 +12,14 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['responsiveness', installResponsiveness],
     ['device', installAppInfo],
     ['profile', applyProfileDefaults],
-    ['bitrate', applyEthernetBitrate],
+    ['bitrate', installEthernetBitrate],
     ['links', installLinks],
     // Before keys: Green in a segment skips it instead of its action
     ['segments', installSegments],
     // Before keys: the keys of its dialog go to it first
     ['settings', installSettings],
     ['keys', installKeys],
+    ['channels', installChannels],
     ['screensaver', installScreensaver],
     ['background', installBackground],
     ['blurhash', installBlurhash],

@@ -165,6 +165,38 @@ test('no private data: the queries of the URLs and the tokens are left out', asy
     assert.equal(kept[2], 'warn ws token=…; access_token: …');
 });
 
+test('no private data: the tokens and passwords of a JSON text, escaped or not, and of the headers', async () => {
+    const adapter = load();
+    const server = signIn(adapter);
+    const credentials = { Servers: [{ Name: 'thor', AccessToken: TOKEN, UserId: 'u1' }] };
+    const secrets = { 'X-Emby-Token': TOKEN, api_key: TOKEN, ApiKey: TOKEN, Pw: `a "${TOKEN}", b\\`, CurrentPassword: 'x ' + TOKEN, Name: 'thor' };
+    const texts = [
+        'Stored JSON credentials: ' + JSON.stringify(credentials),
+        JSON.stringify(secrets),
+        JSON.stringify({ body: JSON.stringify(secrets) }),
+        JSON.stringify({ body: JSON.stringify({ body: JSON.stringify(secrets) }) }),
+        `Authorization: Bearer ${TOKEN}, next`,
+        JSON.stringify({ Authorization: 'Bearer ' + TOKEN, Name: 'thor' }),
+        `X-Emby-Token: Bearer ${TOKEN}`,
+        `Authorization: Basic ${TOKEN}`,
+        `{ 'token': '${TOKEN}' }`,
+        // Cut before its end
+        `{"Pw":"a b ${TOKEN}`
+    ];
+    adapter.evaluate(texts.map((value) => `console.warn(${JSON.stringify(value)});`).join('') + `console.error('object', ${JSON.stringify(credentials)})`);
+    const document = await send(adapter, server);
+    assert.ok(!document.includes(TOKEN), document);
+    const kept = lines(document).map((line) => line.slice(25));
+    assert.equal(kept[0], 'warn Stored JSON credentials: {"Servers":[{"Name":"thor","AccessToken":"…","UserId":"u1"}]}');
+    // A password that ends with a backslash hides a little more, never less
+    assert.equal(kept[1], 'warn {"X-Emby-Token":"…","api_key":"…","ApiKey":"…","Pw":"…"CurrentPassword":"…","Name":"thor"}');
+    assert.equal(kept[4], 'warn Authorization: Bearer …, next');
+    assert.equal(kept[5], 'warn {"Authorization":"Bearer …","Name":"thor"}');
+    assert.equal(kept[7], 'warn Authorization: Basic …');
+    assert.equal(kept[8], "warn { 'token': '…' }");
+    assert.equal(kept[10], 'error object {"Servers":[{"Name":"thor","AccessToken":"…","UserId":"u1"}]}');
+});
+
 test('a console call made while a line is kept is shown, not kept: no endless loop; an object that cannot be read is named', async () => {
     const adapter = load();
     const server = signIn(adapter);

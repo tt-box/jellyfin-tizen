@@ -7,17 +7,18 @@ import { test } from 'node:test';
 import { background, loadAdapter, logged, playback, RESTART, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
 import type { Adapter, DomElement, NetworkPage } from '../helpers/adapter.ts';
 
+// The adapter always listens for the bitrate on Ethernet: one more listener while a restart waits
 test('the restart waits for the gateway of the network, then stops listening to it', async () => {
     const { adapter, media, requests } = playback({ src: SERVER_STREAM, page: { network: { gateway: false } } });
     await background(adapter, media, 600_000);
     await adapter.advance(10_000);
     assert.deepEqual(requests, []);
-    assert.equal(adapter.networkListeners, 1);
+    assert.equal(adapter.networkListeners, 2);
 
     adapter.setGateway(true);
     await adapter.advance(0);
     assert.deepEqual(requests, [RESTART]);
-    assert.equal(adapter.networkListeners, 0);
+    assert.equal(adapter.networkListeners, 1);
 });
 
 test('a network state that is still down keeps waiting', async () => {
@@ -26,7 +27,7 @@ test('a network state that is still down keeps waiting', async () => {
     adapter.setGateway(false);
     await adapter.advance(0);
     assert.deepEqual(requests, []);
-    assert.equal(adapter.networkListeners, 1);
+    assert.equal(adapter.networkListeners, 2);
 });
 
 test('the network does not come back: the attempt fails after 30 s, the next one waits again 2.5 s later', async () => {
@@ -37,9 +38,9 @@ test('the network does not come back: the attempt fails after 30 s, the next one
     assert.equal(failures(), 0);
     await adapter.advance(1_000);
     assert.equal(failures(), 1);
-    assert.equal(adapter.networkListeners, 0);
-    await adapter.advance(2_500);
     assert.equal(adapter.networkListeners, 1);
+    await adapter.advance(2_500);
+    assert.equal(adapter.networkListeners, 2);
     assert.deepEqual(requests, []);
 });
 
@@ -155,6 +156,35 @@ test('Wi-Fi: the bandwidth test of jellyfin-web, a default of the adapter is tak
     const back = bitrateAdapter({ type: 1 }, { [AUTO]: 'false', [MAX]: '120000000', [MARK]: 'true' });
     assert.deepEqual(bitrateKeys(back), [undefined, undefined, undefined]);
     assert.ok(logged(back, 'log').includes('[tizen] bitrate: back to the bandwidth test of jellyfin-web'));
+});
+
+test('no connection yet (cold start): nothing changes, evaluated again when the network comes or changes', () => {
+    const kept = bitrateAdapter({ type: 0 }, { [AUTO]: 'false', [MAX]: '120000000', [MARK]: 'true' });
+    assert.deepEqual(bitrateKeys(kept), ['false', '120000000', 'true']);
+    assert.ok(logged(kept, 'log').includes('[tizen] bitrate: no connection yet, local quality left as it is'));
+    kept.setConnection(1);
+    assert.deepEqual(bitrateKeys(kept), [undefined, undefined, undefined]);
+
+    const adapter = bitrateAdapter({ type: 0 });
+    assert.deepEqual(bitrateKeys(adapter), [undefined, undefined, undefined]);
+    adapter.setConnection(3);
+    assert.deepEqual(bitrateKeys(adapter), ['false', '120000000', 'true']);
+    adapter.setConnection(0);
+    assert.deepEqual(bitrateKeys(adapter), ['false', '120000000', 'true']);
+
+    // The setting off takes the default back, connected or not
+    openSettings(adapter);
+    setToggle(adapter, false);
+    assert.deepEqual(bitrateKeys(adapter), [undefined, undefined, undefined]);
+});
+
+test('the online event of the browser evaluates the connection again too', () => {
+    const adapter = bitrateAdapter({ type: 0 });
+    // The type is known, no state listener called
+    const state = (adapter.window as unknown as { webapis: { network: { getActiveConnectionType: () => number } } }).webapis.network;
+    state.getActiveConnectionType = () => 3;
+    (adapter.window.dispatchEvent as (event: unknown) => boolean)(new (adapter.window.Event as typeof Event)('online'));
+    assert.deepEqual(bitrateKeys(adapter), ['false', '120000000', 'true']);
 });
 
 test('no network API or one that throws: the bandwidth test of jellyfin-web, no error', () => {
