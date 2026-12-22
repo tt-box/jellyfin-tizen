@@ -327,6 +327,168 @@ test('the app hidden again during the retries: no more commands, no resume', asy
     assert.deepEqual(logged(adapter, 'log').filter((message) => message.startsWith('Restart given up')).length, 1);
 });
 
+test('the app back after a restart given up: restarted then, from the same position', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, deliver: false });
+    await background(adapter, media, 600_000);
+    adapter.setHidden(true);
+    await adapter.advance(120_000);
+    // Tizen plays the media again just before the return, from its beginning
+    media.setTime(0);
+    void media.play();
+    adapter.setHidden(false);
+    await flush();
+    assert.deepEqual(requests, [RESTART, RESTART]);
+    assert.equal(media.paused, true);
+});
+
+test('hidden and back during the wait of a restart: it goes on, no second one beside it', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, deliver: false });
+    await background(adapter, media, 600_000);
+    await adapter.advance(1_000);
+    await background(adapter, media, 1_000);
+    void media.play(); // Play pressed meanwhile: the old stream is dead
+    await flush();
+    assert.equal(media.paused, true);
+    await adapter.advance(5_999);
+    assert.equal(requests.length, 1);
+    await adapter.advance(1);
+    assert.equal(requests.length, 2);
+});
+
+test('hidden during the last attempt: nothing plays in the background, restarted on the return', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, deliver: false });
+    await background(adapter, media, 600_000);
+    await adapter.advance(7 * 8_000);
+    assert.equal(requests.length, 8);
+    adapter.setHidden(true);
+    await adapter.advance(120_000);
+    assert.equal(media.paused, true);
+    adapter.setHidden(false);
+    await flush();
+    assert.equal(requests.length, 9);
+});
+
+test('another source loaded before the return: the restart due is dropped', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, deliver: false });
+    await background(adapter, media, 600_000);
+    adapter.setHidden(true);
+    await adapter.advance(120_000);
+    media.currentSrc = DIRECT_STREAM;
+    adapter.setHidden(false);
+    void media.play();
+    assert.equal(media.paused, false); // at once: not held for a restart
+    await flush();
+    assert.equal(requests.length, 1);
+    assert.equal(media.paused, false);
+});
+
+// --- Paused by the user before the background -----------------------------------------------------
+
+test('a server stream paused by the user before a long background is restarted when played, not on the return', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM });
+    await background(adapter, media, 600_000, { pausedBeforeHideMs: 2_000 });
+    await adapter.advance(60_000);
+    assert.deepEqual(requests, []);
+    assert.equal(media.plays, 1);
+
+    media.setTime(0); // reloaded by Tizen: not a seek of the user
+    void media.play();
+    assert.equal(media.paused, true); // the old stream is dead
+    await flush();
+    assert.deepEqual(requests, [RESTART]);
+    void media.play(); // the new source
+    await flush();
+    assert.equal(media.paused, false);
+    assert.deepEqual(requests, [RESTART]);
+});
+
+test('paused by the user, then a short background, a direct play or the restart turned off: Play only plays', async () => {
+    for (const [src, away, storage] of [[SERVER_STREAM, 59_999, {}], [DIRECT_STREAM, 600_000, {}], [SERVER_STREAM, 600_000, { 'tizen.restartAfterBackground': 'false' }]] as const) {
+        const { adapter, media, requests } = playback({ src, page: { storage } });
+        await background(adapter, media, away, { pausedBeforeHideMs: 2_000 });
+        assert.equal(media.paused, true);
+        void media.play();
+        await flush();
+        assert.equal(media.paused, false);
+        assert.deepEqual(requests, []);
+    }
+});
+
+test('a server stream ended before a long background is only played again', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM });
+    media.finish();
+    adapter.setHidden(true);
+    await adapter.advance(600_000);
+    adapter.setHidden(false);
+    void media.play();
+    await flush();
+    assert.deepEqual(requests, []);
+    assert.equal(media.paused, false);
+});
+
+test('paused by the user, then sought after the return: restarted from there', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM });
+    await background(adapter, media, 600_000, { pausedBeforeHideMs: 2_000 });
+    media.setTime(2_000);
+    void media.play();
+    await flush();
+    assert.deepEqual(requests, [RESTART.replace('15380000000', '20000000000')]);
+});
+
+test('played by the user, then hidden before the restart: restarted on the return', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, sessions: [[]] });
+    await background(adapter, media, 600_000, { pausedBeforeHideMs: 2_000 });
+    void media.play();
+    await flush();
+    await background(adapter, media, 10_000);
+    assert.deepEqual(requests, [RESTART]);
+});
+
+// --- Command received, new source slow to load ----------------------------------------------------
+
+test('the player stopped by the command: a source that takes 59 s to load gets no second command', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, onCommand: ({ media: player }) => player.empty() });
+    await background(adapter, media, 600_000);
+    await adapter.advance(59_000);
+    assert.deepEqual(requests, [RESTART]);
+    media.currentSrc = NEW_STREAM;
+    media.fire('loadstart');
+    await flush();
+    assert.ok(adapter.document.querySelector('.tizenToast'));
+    await adapter.advance(60_000);
+    assert.deepEqual(requests, [RESTART]);
+});
+
+test('the player stopped and nothing loaded in 60 s: given up, without command nor resume', async () => {
+    // As Chromium: currentSrc stays the one of the source removed
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, onCommand: ({ media: player }) => player.fire('emptied') });
+    await background(adapter, media, 600_000);
+    await adapter.advance(59_999);
+    assert.deepEqual(logged(adapter, 'log').filter((message) => message.startsWith('Restart given up')), []);
+    await adapter.advance(1);
+    assert.equal(logged(adapter, 'log').filter((message) => message.startsWith('Restart given up')).length, 1);
+    await adapter.advance(60_000);
+    assert.deepEqual(requests, [RESTART]);
+    assert.equal(media.plays, 1);
+});
+
+test('the same source reloaded by Tizen, or another media emptied, is not a command received: sent again after 8 s', async () => {
+    for (const onCommand of [
+        ({ media }: Playback): void => {
+            media.fire('emptied');
+            media.fire('loadstart');
+        },
+        ({ adapter }: Playback): void => adapter.addMedia('audio').fire('emptied')
+    ]) {
+        const { adapter, media, requests } = playback({ src: SERVER_STREAM, onCommand });
+        await background(adapter, media, 600_000);
+        await adapter.advance(7_999);
+        assert.equal(requests.length, 1);
+        await adapter.advance(1);
+        assert.equal(requests.length, 2);
+    }
+});
+
 test('the player removed during the retries (Back): no more commands, no resume', async () => {
     const { adapter, media, requests } = playback({ src: SERVER_STREAM, deliver: false });
     await background(adapter, media, 600_000);
@@ -499,14 +661,15 @@ test('the wait for the new source removes its listener, whether it came or not',
     for (const deliver of [true, false]) {
         const { adapter, media } = playback({ src: SERVER_STREAM, deliver });
         // The captions listen to every loadstart of the page (document, capture)
-        const initial = adapter.listenerCount(adapter.document, 'loadstart');
-        const loadstartListeners = (): number => adapter.listenerCount(adapter.document, 'loadstart') - initial;
+        const listeners = (): number => adapter.listenerCount(adapter.document, 'loadstart') + adapter.listenerCount(adapter.document, 'emptied');
+        const initial = listeners();
+        const waitListeners = (): number => listeners() - initial;
         await background(adapter, media, 600_000);
         if (!deliver) {
-            assert.equal(loadstartListeners(), 1, 'waiting');
+            assert.equal(waitListeners(), 2, 'waiting');
             await adapter.advance(8 * 8_000); // the 8 commands, not delivered
         }
-        assert.equal(loadstartListeners(), 0, String(deliver));
+        assert.equal(waitListeners(), 0, String(deliver));
     }
 });
 

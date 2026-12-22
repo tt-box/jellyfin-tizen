@@ -89,6 +89,9 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'ApiClient.reportPlaybackProgress', files: ANY, needle: 'key:"reportPlaybackProgress"' },
     { what: 'ApiClient.getSessions', files: ANY, needle: 'key:"getSessions"' },
 
+    { what: 'a new playback stops the current player before it asks the server for the stream', files: MAIN, needle: /_playNextAfterEnded=!1,[\s\S]{0,300}?\.stop\(!1\)[\s\S]{0,1500}?Promise\.all\(\[(\w),\w\.getDeviceProfile\(/ },
+    { what: 'a stopped video player removes its source (emptied)', files: ANY, needle: /\.src="",\w\.innerHTML="",\w\.removeAttribute\("src"\)/ },
+
     // Volume commands of the remote control apps (src/volume.ts)
     { what: 'jellyfin-apiclient opens its socket with new WebSocket on the socket endpoint of the server', files: ANY, needle: /this\.getUrl\("socket"\)[\s\S]{0,300}?new WebSocket\(/ },
     { what: 'the SDK socket is on the socket endpoint of the server', files: ANY, needle: /this\.webSocket=new \w+\.\w+\(this\.accessToken\?this\.getUri\(\w+\.MD,/ },
