@@ -346,5 +346,8 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'i18n', find: "announce: (label, value) => label + ': ' + value", replace: "announce: (label, value) => label + ' : ' + value", why: 'English puts no space before a colon' },
     { part: 'i18n', find: "blurhash canvas${canvases === 1 ? '' : 'es'}", replace: "blurhash canvases", why: 'one blurhash canvas is singular in English' },
     { part: 'i18n', find: "retiré${removed > 1 ? 's' : ''}", replace: "retirés", why: 'one removed canvas is singular in French' },
+    { part: 'i18n', find: "String(value).replace('.', ',')", replace: "String(value)", why: 'the local quality has a decimal comma in French' },
+    { part: 'i18n', find: "value.toFixed(1).replace('.', ',')} Mbit/s", replace: "value.toFixed(1)} Mbit/s", why: 'the bitrate has a decimal comma in French' },
+    { part: 'i18n', find: "value.toFixed(1).replace('.', ',')} s", replace: "value.toFixed(1)} s", why: 'the buffer has a decimal comma in French' },
     { part: 'i18n', find: "`${value.toFixed(2)}%`", replace: "`${value.toFixed(2)} %`", why: 'English percentages have no space' },
 ];

@@ -247,6 +247,9 @@ test('in French', async () => {
     assert.deepEqual(labels(adapter), ['Méthode de lecture', 'Source', 'Flux', 'Débit', 'Décodé', 'Images perdues', 'Tampon']);
     assert.equal(stats(adapter).method, 'Flux direct (remux)');
     assert.equal(stats(adapter).stream, 'copié · AAC');
+    assert.equal(stats(adapter).bitrate, '45,2 Mbit/s');
+    assert.equal(stats(adapter).frames, '24 / 48000 (0,05 %)');
+    assert.equal(stats(adapter).buffer, '30,5 s');
 });
 
 test('a popover that cannot show: no overlay, a warning, the player goes on', async () => {

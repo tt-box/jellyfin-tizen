@@ -229,7 +229,7 @@ function aboutRows(text: Texts['about']): [label: string, value: string][] {
         [text.localQuality, aboutValue(() => {
             const bitrate = getLocalBitrate();
             if (!bitrate) return text.automatic;
-            return [`${bitrate.mbps} Mbps`, bitrate.ethernetDefault ? text.ethernetDefault : ''].filter(Boolean).join(', ');
+            return [text.megabits(bitrate.mbps), bitrate.ethernetDefault ? text.ethernetDefault : ''].filter(Boolean).join(', ');
         })],
         [text.codecs, aboutValue(getCodecSupport)],
         // The DOM of jellyfin-web (views kept in memory included) and the blurhash canvases
