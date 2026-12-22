@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadAdapter, logged, TIZEN_10 } from '../helpers/adapter.ts';
-import type { Page } from '../helpers/adapter.ts';
+import type { Adapter, Page } from '../helpers/adapter.ts';
 
 const CREDENTIALS = JSON.stringify({ Servers: [{ UserId: 'u1' }, { UserId: 'u2' }, { UserId: 'u1' }, {}] });
 const APPEARANCE = (user: string): string => user + '-localplayersubtitleappearance3';
@@ -69,4 +69,75 @@ test('unreadable credentials or appearance, no tvinfo, or a tvinfo that throws: 
     assert.equal(failing.store.get(APPEARANCE('u1')), undefined);
     assert.deepEqual(logged(failing, 'warn'), ['Cannot read the caption settings of the TV']);
     assert.deepEqual(failing.calls.errors, []);
+});
+
+// --- The option turned off ------------------------------------------------------------------------
+
+const BACKUP = 'tizen.tvCaptionsBackup';
+const LOOK: Record<number, number> = { [SIZE]: 4, [FG]: 6, [OPACITY]: 3, [EDGE]: 3 };
+
+/** A TV with the option on, u1 with its own appearance, u2 without any */
+function styled(own: object, captions: Record<number, number> = { ...LOOK }): { adapter: Adapter; captions: Record<number, number>; read: (user: string) => unknown; play: (on: boolean) => void } {
+    const adapter = loadAdapter(TIZEN_10, { captions, storage: { 'tizen.tvCaptions': 'true', jellyfin_credentials: CREDENTIALS, [APPEARANCE('u1')]: JSON.stringify(own) } });
+    const media = adapter.addMedia();
+    return {
+        adapter,
+        captions,
+        read: (user) => JSON.parse(adapter.store.get(APPEARANCE(user))!),
+        play: (on) => {
+            adapter.store.set('tizen.tvCaptions', String(on));
+            media.fire('loadstart');
+        }
+    };
+}
+
+test('turned off: the next playback has the subtitle settings of Jellyfin again, for each user', () => {
+    const own = { textSize: 'small', textColor: '#ff0000', font: 'serif', verticalPosition: -3 };
+    const { adapter, read, play } = styled(own);
+    play(true); // applied again: what it replaced is still the one of the user
+    assert.deepEqual(read('u1'), { font: 'serif', verticalPosition: -3, textSize: 'extralarge', textColor: '#ffff00', textBackground: 'transparent', dropShadow: 'uniform' });
+    // Signed out since: theirs too
+    adapter.store.set('jellyfin_credentials', '{}');
+    play(false);
+    assert.deepEqual(read('u1'), own);
+    assert.deepEqual(read('u2'), {});
+    assert.equal(adapter.store.get(BACKUP), undefined);
+    // Once: a change made since is not touched
+    adapter.store.set(APPEARANCE('u1'), JSON.stringify({ textSize: 'extralarge' }));
+    play(false);
+    assert.deepEqual(read('u1'), { textSize: 'extralarge' });
+});
+
+test('turned off: what the user changed in Jellyfin meanwhile is kept, changed before a playback or after', () => {
+    const { adapter, read, play } = styled({ textSize: 'small', textColor: '#ff0000' });
+    adapter.store.set(APPEARANCE('u1'), JSON.stringify({ ...read('u1') as object, textSize: 'large', font: 'casual' }));
+    play(true);
+    adapter.store.set(APPEARANCE('u1'), JSON.stringify({ ...read('u1') as object, textColor: '#0000ff' }));
+    play(false);
+    assert.deepEqual(read('u1'), { textSize: 'large', textColor: '#0000ff', font: 'casual' });
+});
+
+test('a caption setting of the TV back to its default gives back the one of Jellyfin', () => {
+    const { captions, read, play } = styled({ textSize: 'small' });
+    captions[SIZE] = 0;
+    captions[FG] = 0;
+    play(true);
+    assert.deepEqual(read('u1'), { textSize: 'small', textBackground: 'transparent', dropShadow: 'uniform' });
+    play(false);
+    assert.deepEqual(read('u1'), { textSize: 'small' });
+});
+
+test('turned off with an unreadable backup or appearance: nothing breaks', () => {
+    const { adapter, read, play } = styled({ textSize: 'small' });
+    adapter.store.set(APPEARANCE('u1'), 'null');
+    play(false);
+    assert.deepEqual(read('u1'), {});
+    for (const backup of ['{', 'null', '{"u1":{}}']) {
+        adapter.store.set(APPEARANCE('u1'), '{"textSize":"large"}');
+        adapter.store.set(BACKUP, backup);
+        play(false);
+        assert.deepEqual(read('u1'), { textSize: 'large' });
+        assert.equal(adapter.store.get(BACKUP), undefined);
+    }
+    assert.deepEqual(adapter.calls.errors, []);
 });

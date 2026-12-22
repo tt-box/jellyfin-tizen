@@ -74,24 +74,69 @@ function getStoredUserIds(): string[] {
     }
 }
 
+// The object of a key of localStorage, empty when missing or unreadable
+function readStoredObject<T extends object>(key: string): Partial<T> {
+    try {
+        return (JSON.parse(readStorage(key) ?? '{}') ?? {}) as Partial<T>;
+    } catch {
+        return {};
+    }
+}
+
+// What the TV look replaced in the appearance of each user: given back when the option is off
+const CAPTIONS_BACKUP_KEY = 'tizen.tvCaptionsBackup';
+interface CaptionsBackup {
+    applied: SubtitleAppearance;
+    // A field that was not set is missing
+    replaced: SubtitleAppearance;
+}
+
+const appearanceKey = (userId: string): string => userId + '-' + APPEARANCE_KEY;
+
+// The appearance of a user without the TV look: a field changed in Jellyfin since is kept
+function getOwnAppearance(userId: string, backup: CaptionsBackup | undefined): SubtitleAppearance {
+    const own = readStoredObject<SubtitleAppearance>(appearanceKey(userId));
+    for (const field of Object.keys(backup?.applied ?? {}) as (keyof SubtitleAppearance)[]) {
+        if (own[field] !== backup?.applied[field]) continue;
+        const replaced = backup?.replaced?.[field];
+        if (replaced === undefined) delete own[field];
+        else own[field] = replaced;
+    }
+    return own;
+}
+
+function restoreCaptions(): void {
+    if (readStorage(CAPTIONS_BACKUP_KEY) === null) return;
+    const backups = readStoredObject<Record<string, CaptionsBackup>>(CAPTIONS_BACKUP_KEY);
+    for (const [userId, backup] of Object.entries(backups)) {
+        writeStorage(appearanceKey(userId), JSON.stringify(getOwnAppearance(userId, backup)));
+    }
+    removeStorage(CAPTIONS_BACKUP_KEY);
+    debugLog('[tizen] captions of the TV taken back');
+}
+
 // Writes the look of the TV captions into the subtitle appearance of each user, the other settings
-// (position, font, weight) kept
+// (position, font, weight) kept; the option off, gives back what it replaced
 function applyTvCaptions(): void {
-    if (!readSetting('tvCaptions')) return;
+    if (!readSetting('tvCaptions')) {
+        restoreCaptions();
+        return;
+    }
     const tvinfo = getTvInfo();
     if (!tvinfo) return;
     try {
         const appearance = getTvSubtitleAppearance(tvinfo);
-        for (const userId of getStoredUserIds()) {
-            const key = userId + '-' + APPEARANCE_KEY;
-            let current: Record<string, unknown> = {};
-            try {
-                current = JSON.parse(readStorage(key) ?? '{}') as Record<string, unknown>;
-            } catch {
-                // Unreadable: replaced
-            }
-            writeStorage(key, JSON.stringify({ ...current, ...appearance }));
-        }
+        const fields = Object.keys(appearance) as (keyof SubtitleAppearance)[];
+        const backups = readStoredObject<Record<string, CaptionsBackup>>(CAPTIONS_BACKUP_KEY);
+        const looks = getStoredUserIds().map((userId): [string, SubtitleAppearance] => {
+            const own = getOwnAppearance(userId, backups[userId]);
+            // JSON leaves out the fields that were not set
+            backups[userId] = { applied: appearance, replaced: Object.fromEntries(fields.map((field) => [field, own[field]])) };
+            return [userId, { ...own, ...appearance }];
+        });
+        // First: a look is never written without what it replaced
+        writeStorage(CAPTIONS_BACKUP_KEY, JSON.stringify(backups));
+        for (const [userId, look] of looks) writeStorage(appearanceKey(userId), JSON.stringify(look));
         debugLog('[tizen] captions of the TV applied', appearance);
     } catch (error) {
         console.warn('Cannot read the caption settings of the TV', error);
@@ -101,6 +146,6 @@ function applyTvCaptions(): void {
 function installCaptions(): void {
     applyTvCaptions();
     // Each playback reads the appearance: a user logged in since the start, or a change of the TV
-    // settings, applies from the next one
+    // settings or of the option, applies from the next one
     document.addEventListener('loadstart', applyTvCaptions, true);
 }
