@@ -56,7 +56,7 @@ const TEXTS_EN = {
         },
         voiceControl: {
             label: 'Voice control',
-            description: 'The voice assistant of the TV (microphone key) drives the player: play, pause, stop, skip forward or back, go to a position, subtitles, and search. From the next start.'
+            description: 'The voice assistant of the TV (microphone key) drives the player: play, pause, stop, skip forward or back, go to a position, next or previous episode or chapter, subtitles. It also opens a card on the screen, by its title or its position, and searches. From the next start.'
         },
         tvCaptions: {
             label: 'Subtitles with the look of the TV captions',
@@ -134,6 +134,8 @@ const TEXTS_EN = {
         jsMemory: 'JS memory',
         // The local quality chosen by the bandwidth test of jellyfin-web, or the one of the adapter
         automatic: 'Auto (bandwidth test)',
+        // The maximum of the local quality, in the number format of the language
+        megabits: (value: number): string => `${value} Mbps`,
         ethernetDefault: 'Ethernet default',
         keys: (count: number): string => (count === 1 ? '1 key' : `${count} keys`),
         megabytes: 'MB',
@@ -173,8 +175,10 @@ const TEXTS_EN = {
         buffer: 'Buffer ahead',
         // A stream the server keeps as it is when it converts the other one
         copy: 'copied',
-        // The share of dropped frames, in the number format of the language
+        // The share of dropped frames, the bitrate and the buffer, in the number format of the language
         percent: (value: number): string => `${value.toFixed(2)}%`,
+        megabits: (value: number): string => `${value.toFixed(1)} Mb/s`,
+        seconds: (value: number): string => `${value.toFixed(1)} s`,
         methods: { DirectPlay: 'Direct play', DirectStream: 'Direct stream (remux)', Transcode: 'Transcode' }
     } satisfies Record<StatsRow, string> & Record<string, unknown>,
     youtube: {
@@ -227,7 +231,7 @@ const TEXTS_FR: Texts = {
         },
         voiceControl: {
             label: 'Commande vocale',
-            description: "L'assistant vocal de la TV (touche micro) pilote le lecteur : lecture, pause, stop, avance ou recul, aller à une position, sous-titres, et recherche. Au prochain démarrage."
+            description: "L'assistant vocal de la TV (touche micro) pilote le lecteur : lecture, pause, stop, avance ou recul, aller à une position, épisode ou chapitre suivant ou précédent, sous-titres. Il ouvre aussi une carte à l'écran, par son titre ou sa position, et lance une recherche. Au prochain démarrage."
         },
         tvCaptions: {
             label: "Sous-titres avec l'apparence de ceux de la TV",
@@ -301,6 +305,7 @@ const TEXTS_FR: Texts = {
         longFrames: "Images d'animation longues",
         jsMemory: 'Mémoire JS',
         automatic: 'Auto (test de débit)',
+        megabits: (value) => `${String(value).replace('.', ',')} Mbit/s`,
         ethernetDefault: 'défaut Ethernet',
         // Singular for 0 and 1 in French
         keys: (count) => (count > 1 ? `${count} touches` : `${count} touche`),
@@ -335,6 +340,8 @@ const TEXTS_FR: Texts = {
         buffer: 'Tampon',
         copy: 'copié',
         percent: (value) => `${value.toFixed(2).replace('.', ',')} %`,
+        megabits: (value) => `${value.toFixed(1).replace('.', ',')} Mbit/s`,
+        seconds: (value) => `${value.toFixed(1).replace('.', ',')} s`,
         methods: { DirectPlay: 'Lecture directe', DirectStream: 'Flux direct (remux)', Transcode: 'Transcodage' }
     },
     youtube: {

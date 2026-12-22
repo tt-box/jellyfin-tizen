@@ -212,12 +212,12 @@ test('About: the local quality, the fallback of jellyfin-web without a value, in
     const adapter = bitrateAdapter({ type: 1 }, { [AUTO]: 'false' });
     (adapter.document as unknown as { documentElement: DomElement }).documentElement.setAttribute('lang', 'fr');
     openSettings(adapter);
-    assert.equal(aboutRow(adapter, 'Qualité locale'), '1.5 Mbps');
+    assert.equal(aboutRow(adapter, 'Qualité locale'), '1,5 Mbit/s');
 
     const ethernet = bitrateAdapter({ type: 3 });
     (ethernet.document as unknown as { documentElement: DomElement }).documentElement.setAttribute('lang', 'fr');
     openSettings(ethernet);
-    assert.equal(aboutRow(ethernet, 'Qualité locale'), '120 Mbps, défaut Ethernet');
+    assert.equal(aboutRow(ethernet, 'Qualité locale'), '120 Mbit/s, défaut Ethernet');
 
     const auto = bitrateAdapter({ type: 1 });
     (auto.document as unknown as { documentElement: DomElement }).documentElement.setAttribute('lang', 'fr');

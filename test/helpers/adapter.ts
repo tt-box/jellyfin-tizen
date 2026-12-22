@@ -257,7 +257,14 @@ eventTarget.dispatchEvent = function (this: LinkedomTarget, event: DispatchedEve
 // Focus: linkedom only fires the events, document.activeElement follows them here
 const focused = new WeakMap<object, object>();
 const htmlElement = HTMLElement.prototype as unknown as Record<string, unknown>;
+// What a browser gives the focus to: a focusable element that is in the document, enabled and shown
+// (.hide is the display:none of jellyfin-web, a closed <dialog> is not displayed)
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex], [contenteditable]';
+const NOT_SHOWN = '.hide, [hidden], dialog:not([open])';
+const isFocusable = (element: DomElement): boolean => element.isConnected && element.closest(FOCUSABLE) === element
+    && !element.hasAttribute('disabled') && !element.closest(NOT_SHOWN) && !(element.localName === 'input' && element.getAttribute('type') === 'hidden');
 htmlElement.focus = function (this: DomElement): void {
+    if (!isFocusable(this) || focused.get(this.ownerDocument) === this) return;
     focused.set(this.ownerDocument, this);
     this.dispatchEvent(new FakeEvent('focus'));
 };
@@ -280,10 +287,11 @@ htmlElement.close = function (this: DomElement): void {
     this.removeAttribute('open');
     this.dispatchEvent(new FakeEvent('close'));
 };
-// Popover API (manual popovers): open state kept here, as :popover-open; throws as in Chromium
+// Popover API (manual popovers): open state kept here, as :popover-open; as in Chromium, it throws
+// without the attribute or out of the document, and an open popover shown again stays as it is
 const openPopovers = new WeakSet<object>();
 htmlElement.showPopover = function (this: DomElement & { isConnected: boolean }): void {
-    if (!this.hasAttribute('popover') || !this.isConnected || openPopovers.has(this)) throw new Error('InvalidStateError: showPopover');
+    if (!this.hasAttribute('popover') || !this.isConnected) throw new Error('InvalidStateError: showPopover');
     openPopovers.add(this);
 };
 htmlElement.hidePopover = function (this: DomElement): void {
@@ -426,10 +434,11 @@ const asyncEventPages = new WeakSet<object>();
  * other member of the media API throws, so that a new use of it gets a test.
  */
 export class FakeMedia extends HTMLElement {
+    static readonly NETWORK_EMPTY = 0;
+    static readonly NETWORK_IDLE = 1;
     paused = true;
     ended = false;
     duration = NaN;
-    currentSrc = '';
     /** HAVE_NOTHING until a play(), HAVE_ENOUGH_DATA after */
     readyState = 0;
     error: { code: number; message: string } | null = null;
@@ -446,6 +455,8 @@ export class FakeMedia extends HTMLElement {
     /** Frames of the decoder (getVideoPlaybackQuality); null: the TV has no such method */
     frames: { dropped: number; total: number } | null = null;
     #time = 0;
+    #currentSrc = '';
+    #empty = true;
 
     constructor(ownerDocument: unknown, localName = 'video') {
         super(ownerDocument, localName);
@@ -458,6 +469,21 @@ export class FakeMedia extends HTMLElement {
     set currentTime(time: number) {
         this.seeks.push(time);
         this.#time = time;
+    }
+
+    /** The source chosen by the last load: kept when the source is removed (empty) */
+    get currentSrc(): string {
+        return this.#currentSrc;
+    }
+
+    /** The player loads a source ('' : as a new element, without one) */
+    set currentSrc(src: string) {
+        this.#currentSrc = src;
+        this.#empty = !src;
+    }
+
+    get networkState(): number {
+        return this.#empty ? FakeMedia.NETWORK_EMPTY : FakeMedia.NETWORK_IDLE;
     }
 
     /** Moves the position as the player does (not a seek of the adapter) */
@@ -489,14 +515,18 @@ export class FakeMedia extends HTMLElement {
     play(): Promise<void> {
         this.plays++;
         if (this.failPlay) return Promise.reject(new Error('NotAllowedError'));
-        if (this.paused) {
-            this.paused = false;
-            this.ended = false;
-            this.readyState = 4;
-            this.fire('play');
-            this.fire('playing');
-        }
+        this.resume();
         return Promise.resolve();
+    }
+
+    /** Played by the platform (Tizen, back from the background): not a call of play() */
+    resume(): void {
+        if (this.failPlay || !this.paused) return;
+        this.paused = false;
+        this.ended = false;
+        this.readyState = 4;
+        this.fire('play');
+        this.fire('playing');
     }
 
     pause(): void {
@@ -513,11 +543,12 @@ export class FakeMedia extends HTMLElement {
     }
 
     /**
-     * The source removed (the player stops, or loads another one): the load algorithm of the
-     * browsers, paused without a 'pause' event, then 'emptied'
+     * The source removed (removeAttribute('src') and load(), the player stops): the load algorithm of
+     * the browsers, paused without a 'pause' event, then 'emptied'. As in Chromium, currentSrc keeps
+     * the last source: only networkState tells there is none
      */
     empty(): void {
-        this.currentSrc = '';
+        this.#empty = true;
         this.paused = true;
         this.ended = false;
         this.error = null;
@@ -551,7 +582,7 @@ export class FakeAudio extends FakeMedia {
 }
 
 /** Members of HTMLMediaElement the fake does not have */
-const UNFAKED_MEDIA = ['load', 'fastSeek', 'seekable', 'played', 'seeking', 'networkState',
+const UNFAKED_MEDIA = ['load', 'fastSeek', 'seekable', 'played', 'seeking',
     'src', 'srcObject', 'preload', 'autoplay', 'loop', 'controls', 'crossOrigin', 'volume', 'muted', 'defaultMuted',
     'playbackRate', 'defaultPlaybackRate', 'textTracks', 'audioTracks', 'videoTracks', 'addTextTrack', 'mediaKeys',
     'setMediaKeys', 'captureStream', 'sinkId', 'setSinkId', 'getStartDate', 'poster'];
@@ -868,7 +899,7 @@ export interface Page {
     html?: string; // content of the body
     medias?: number; // video elements in the page (Adapter.medias)
     storage?: Record<string, string>; // localStorage
-    storageError?: boolean; // every localStorage call throws (storage disabled or full)
+    storageError?: boolean | 'write'; // every localStorage call throws (storage disabled), or setItem only (storage full)
     hash?: string; // location.hash
     uhd?: boolean; // UHD panel (default true)
     is8K?: boolean; // 8K panel
@@ -1102,11 +1133,15 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         } } })
     };
     const checkStorage = (): void => {
-        if (page.storageError) throw new Error('SecurityError: localStorage');
+        if (page.storageError === true) throw new Error('SecurityError: localStorage');
+    };
+    const checkQuota = (): void => {
+        checkStorage();
+        if (page.storageError) throw new Error('QuotaExceededError: localStorage');
     };
     const localStorage = {
         getItem: (key: string): string | null => (checkStorage(), store.get(String(key)) ?? null),
-        setItem: (key: string, value: unknown): void => (checkStorage(), void store.set(String(key), String(value))),
+        setItem: (key: string, value: unknown): void => (checkQuota(), void store.set(String(key), String(value))),
         removeItem: (key: string): void => (checkStorage(), void store.delete(String(key))),
         clear: (): void => (checkStorage(), store.clear()),
         key: (index: number): string | null => (checkStorage(), [...store.keys()][index] ?? null),
@@ -1627,14 +1662,16 @@ export function playback(options: PlaybackOptions = {}): Playback {
 /**
  * Home and back after awayMs: Tizen pauses the media just before hiding the app (pausedBeforeHideMs
  * before), and reloads it at reloadedAt (a server stream keeps its clock, a direct play restarts at 0)
+ * then plays it again just before the app is visible (resumedByTizen: what it paused, not the user)
  */
-export async function background(adapter: Adapter, media: FakeMedia, awayMs: number, { pausedBeforeHideMs = 0, reloadedAt }: { pausedBeforeHideMs?: number; reloadedAt?: number } = {}): Promise<void> {
+export async function background(adapter: Adapter, media: FakeMedia, awayMs: number, { pausedBeforeHideMs = 0, reloadedAt, resumedByTizen = !media.paused && pausedBeforeHideMs === 0 }: { pausedBeforeHideMs?: number; reloadedAt?: number; resumedByTizen?: boolean } = {}): Promise<void> {
     media.pause();
     await adapter.advance(pausedBeforeHideMs);
     adapter.setHidden(true);
 
     await adapter.advance(awayMs);
     media.setTime(reloadedAt ?? (media.currentSrc.includes('master.m3u8') ? media.currentTime : 0));
+    if (resumedByTizen) media.resume();
     adapter.setHidden(false);
     await flush();
 }

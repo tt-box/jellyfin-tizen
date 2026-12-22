@@ -88,16 +88,24 @@ const SETTINGS_SECTIONS: readonly { name: keyof Texts['sections']; names: readon
 
 const isToggle = (name: SettingName): name is ToggleName => Object.hasOwn(TOGGLES, name);
 
-// The values written this session: a localStorage that cannot write keeps them until the restart
-const settingValues = new Map<string, string>();
+// The values localStorage could not write (full, disabled), with what it has instead: they apply
+// until the restart, or until it has another value (a later write, or a change by other means)
+const unwrittenValues = new Map<string, { value: string; stored: string | null }>();
 
 function readValue(key: string): string | null {
-    return readStorage(key) ?? settingValues.get(key) ?? null;
+    const stored = readStorage(key);
+    const unwritten = unwrittenValues.get(key);
+    if (!unwritten) return stored;
+    if (stored === unwritten.stored) return unwritten.value;
+    unwrittenValues.delete(key);
+    return stored;
 }
 
 function writeValue(key: string, value: string): void {
-    settingValues.set(key, value);
     writeStorage(key, value);
+    const stored = readStorage(key);
+    if (stored === value) unwrittenValues.delete(key);
+    else unwrittenValues.set(key, { value, stored });
 }
 
 // Read where they are used: a change applies at once, unless its description says otherwise
@@ -221,7 +229,7 @@ function aboutRows(text: Texts['about']): [label: string, value: string][] {
         [text.localQuality, aboutValue(() => {
             const bitrate = getLocalBitrate();
             if (!bitrate) return text.automatic;
-            return [`${bitrate.mbps} Mbps`, bitrate.ethernetDefault ? text.ethernetDefault : ''].filter(Boolean).join(', ');
+            return [text.megabits(bitrate.mbps), bitrate.ethernetDefault ? text.ethernetDefault : ''].filter(Boolean).join(', ');
         })],
         [text.codecs, aboutValue(getCodecSupport)],
         // The DOM of jellyfin-web (views kept in memory included) and the blurhash canvases

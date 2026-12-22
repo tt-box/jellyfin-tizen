@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { FakeEvent, FakeMedia, flush, loadAdapter, staleAdapter, TIZEN_10 } from '../helpers/adapter.ts';
+import { background, FakeEvent, FakeMedia, flush, isPopoverOpen, loadAdapter, playback, staleAdapter, TIZEN_10 } from '../helpers/adapter.ts';
 
 test('takeErrors returns the exceptions of listeners and timers, and clears them', async () => {
     const adapter = loadAdapter(TIZEN_10);
@@ -67,10 +67,59 @@ test('the fake media: ready state, errors, and a source emptied without a pause 
     assert.equal(media!.paused, false); // the browsers do not pause on an error
 
     media!.currentSrc = 'http://thor/stream.mkv';
+    assert.equal(media!.networkState, FakeMedia.NETWORK_IDLE);
     media!.empty();
-    assert.deepEqual([media!.paused, media!.currentSrc, media!.currentTime, media!.readyState, media!.error], [true, '', 0, 0, null]);
+    // As in Chromium, currentSrc keeps the last source: networkState tells there is none
+    assert.deepEqual([media!.paused, media!.currentSrc, media!.networkState, media!.currentTime, media!.readyState, media!.error], [true, 'http://thor/stream.mkv', FakeMedia.NETWORK_EMPTY, 0, 0, null]);
     assert.deepEqual(events, ['error', 'emptied']);
-    assert.throws(() => (media as unknown as { networkState: number }).networkState, /HTMLMediaElement.networkState is not faked/);
+    media!.currentSrc = 'http://thor/stream.mkv'; // loaded again
+    assert.equal(media!.networkState, FakeMedia.NETWORK_IDLE);
+    assert.throws(() => (media as unknown as { seekable: unknown }).seekable, /HTMLMediaElement.seekable is not faked/);
+});
+
+test('focus() only takes a focusable element that is enabled and shown; body.focus() changes nothing', () => {
+    const { document } = loadAdapter(TIZEN_10, { html: '<button id="a"></button><a id="link" href="#"></a><div id="tab" tabindex="-1"></div>'
+        + '<div id="div"></div><a id="anchor"></a><button id="off" disabled></button><input id="secret" type="hidden">'
+        + '<div class="hide"><button id="b"></button></div><div hidden><button id="c"></button></div><dialog><button id="d"></button></dialog>' });
+    const element = (id: string) => document.querySelector('#' + id)!;
+    for (const id of ['link', 'tab', 'a']) {
+        element(id).focus();
+        assert.equal(document.activeElement, element(id), id);
+    }
+    let focuses = 0;
+    element('a').addEventListener('focus', () => focuses++);
+    for (const id of ['a', 'div', 'anchor', 'off', 'secret', 'b', 'c', 'd']) {
+        element(id).focus();
+        assert.equal(document.activeElement, element('a'), id);
+    }
+    document.body.focus();
+    (document.createElement('button')).focus(); // not in the document
+    assert.equal(document.activeElement, element('a'));
+    assert.equal(focuses, 0); // it had the focus already
+});
+
+test('showPopover: an open popover stays open without an error, another element or a removed one throws', () => {
+    const { document } = loadAdapter(TIZEN_10, { html: '<div id="popover" popover="manual"></div><div id="div"></div>' });
+    const popover = document.querySelector('#popover') as unknown as { showPopover(): void; remove(): void };
+    popover.showPopover();
+    assert.doesNotThrow(() => popover.showPopover());
+    assert.equal(isPopoverOpen(popover), true);
+    assert.throws(() => (document.querySelector('#div') as unknown as { showPopover(): void }).showPopover(), /InvalidStateError/);
+    popover.remove();
+    assert.throws(() => popover.showPopover(), /InvalidStateError/);
+});
+
+test('background(): Tizen plays the media it paused again before the app is visible, not one of the user', async () => {
+    const seen: [boolean, boolean][] = [];
+    const watch = async (pausedBeforeHideMs?: number): Promise<FakeMedia> => {
+        const { adapter, media } = playback();
+        adapter.document.addEventListener('visibilitychange', () => seen.push([adapter.document.hidden, media.paused]), true);
+        await background(adapter, media, 1000, { pausedBeforeHideMs });
+        return media;
+    };
+    assert.equal((await watch()).plays, 1); // the one of the playback: the platform does not call play()
+    await watch(5000);
+    assert.deepEqual(seen, [[true, true], [false, false], [true, true], [false, true]]);
 });
 
 test('asyncEvents queues the media events as tasks', async () => {
@@ -124,6 +173,12 @@ test('storageError: every localStorage member throws, as a disabled storage', ()
 
     const working = loadAdapter(TIZEN_10, { storage: { a: '1', b: '2' } }); // and subtitlerenderpgs, written at load
     assert.deepEqual(working.evaluate('[localStorage.length, localStorage.key(1), localStorage.removeItem("a"), localStorage.length, localStorage.clear(), localStorage.length].join()'), '3,b,,2,,0');
+});
+
+test("storageError 'write': only setItem throws, as a full storage", () => {
+    const adapter = loadAdapter(TIZEN_10, { storageError: 'write', storage: { a: '1', b: '2' } });
+    assert.throws(() => adapter.evaluate('localStorage.setItem("a", "2")'), /QuotaExceededError/);
+    assert.equal(adapter.evaluate('[localStorage.getItem("a"), localStorage.removeItem("b"), localStorage.length].join()'), '1,,1');
 });
 
 test('listenerCount and inRealm', () => {

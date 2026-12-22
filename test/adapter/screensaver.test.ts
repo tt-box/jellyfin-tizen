@@ -165,6 +165,58 @@ test('the retry delay doubles up to 60 s at most', async () => {
     assert.equal(adapter.calls.screenSaverAttempts, 7);
 });
 
+/** setScreenSaver of the TV that fails or not, as the test says at each time */
+function switchableScreenSaver(adapter: ReturnType<typeof loadAdapter>): { failing: boolean; attempts: number } {
+    const appcommon = (adapter.window.webapis as { appcommon: { setScreenSaver: unknown } }).appcommon;
+    const tv = { failing: true, attempts: 0 };
+    appcommon.setScreenSaver = (_state: number, onSuccess: () => void, onError: (error: Error) => void): void => {
+        tv.attempts++;
+        const { failing } = tv;
+        setImmediate(() => (failing ? onError(new Error('setScreenSaver')) : onSuccess()));
+    };
+    return tv;
+}
+
+test('after a success, the next failure is retried after 5 s again', async () => {
+    const adapter = loadAdapter(TIZEN_10, { medias: 1 });
+    const tv = switchableScreenSaver(adapter);
+    const [media] = adapter.medias;
+    media!.play();
+    await adapter.advance(5_000); // failed twice: the next retry in 10 s, then 20 s
+    tv.failing = false;
+    await adapter.advance(10_000);
+    media!.pause(); // off, then on: no check every 5 s anymore
+    await flush();
+    assert.equal(tv.attempts, 4);
+
+    tv.failing = true;
+    media!.play();
+    await adapter.advance(4_999);
+    assert.equal(tv.attempts, 5);
+    await adapter.advance(1);
+    assert.equal(tv.attempts, 6);
+});
+
+test('the block turned off with a retry scheduled, then on: a new failure is retried, after 5 s', async () => {
+    const adapter = loadAdapter(TIZEN_10, { medias: 1 });
+    const tv = switchableScreenSaver(adapter);
+    const [media] = adapter.medias;
+    media!.play();
+    await adapter.advance(5_000); // failed twice: a retry is scheduled in 10 s
+    assert.equal(tv.attempts, 2);
+    adapter.store.set('tizen.blockScreenSaver', 'false');
+    media!.pause(); // cancels it
+    await adapter.advance(10_000);
+    assert.equal(tv.attempts, 2);
+
+    adapter.store.set('tizen.blockScreenSaver', 'true');
+    media!.play();
+    await adapter.advance(4_999);
+    assert.equal(tv.attempts, 3);
+    await adapter.advance(1);
+    assert.equal(tv.attempts, 4);
+});
+
 test('without the appcommon API, the playback goes on', async () => {
     const adapter = loadAdapter(TIZEN_10, { medias: 1, appcommon: false });
     await adapter.medias[0]!.play();

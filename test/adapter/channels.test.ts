@@ -190,6 +190,17 @@ test('Live TV: the overlay goes after 2.5 s, the list is asked again after 10 mi
     assert.equal(queries.length, 2);
 });
 
+test('Live TV: each overlay shows its own 2.5 s, whatever is left of the one before', async () => {
+    const { adapter } = tv();
+    await zap(adapter, CH_DOWN);
+    await adapter.advance(2000);
+    await zap(adapter, CH_DOWN);
+    await adapter.advance(2499);
+    assert.equal(!!adapter.document.querySelector('.tizenChannel'), true);
+    await adapter.advance(1);
+    assert.equal(!!adapter.document.querySelector('.tizenChannel'), false);
+});
+
 test('Live TV: a new source is a new item, asked to the server again, then once reported', async () => {
     const { adapter, media, sessions, tuned, report } = tv();
     await zap(adapter, CH_UP);

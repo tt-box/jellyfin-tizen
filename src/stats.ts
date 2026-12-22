@@ -36,8 +36,6 @@ function describeVideo(codec: string | null | undefined, width: number | null | 
     return [codec?.toUpperCase(), width && height ? `${width}×${height}` : '', range].filter(Boolean).join(' ');
 }
 
-const formatBitrate = (bitsPerSecond: number): string => `${(bitsPerSecond / 1e6).toFixed(1)} Mb/s`;
-
 // The video stream of the item the server plays
 function sourceVideo(session: JellyfinSession | undefined): JellyfinMediaStream | undefined {
     return session?.NowPlayingItem?.MediaStreams?.find((stream) => stream.Type === 'Video');
@@ -83,10 +81,10 @@ function statsRows(video: HTMLVideoElement, overlay: StatsOverlay): [StatsRow, s
         ...(reasons.length ? [['reasons', reasons.join(', ')] as [StatsRow, string]] : []),
         ['source', source ? describeVideo(source.Codec, source.Width, source.Height, source.VideoRangeType) : undefined],
         ...(transcoding ? [['stream', describeStream(transcoding, text.copy)] as [StatsRow, string]] : []),
-        ['bitrate', bitrate ? formatBitrate(bitrate) : undefined],
+        ['bitrate', bitrate ? text.megabits(bitrate / 1e6) : undefined],
         ['decoded', video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : undefined],
         ['frames', describeFrames(video, text.percent)],
-        ['buffer', `${bufferedAhead(video).toFixed(1)} s`]
+        ['buffer', text.seconds(bufferedAhead(video))]
     ];
     return rows.map(([row, value]) => [row, value || NOT_AVAILABLE]);
 }
