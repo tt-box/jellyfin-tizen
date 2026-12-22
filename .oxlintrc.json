@@ -1,0 +1,168 @@
+{
+  // Oxlint, strict: every category but restriction and nursery is an error, the rules turned off
+  // below conflict with deliberate conventions of the project (one line each says why)
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "node"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "pedantic": "error",
+    "perf": "error",
+    "style": "error"
+  },
+  // Type-aware rules (oxlint-tsgolint): src/ through tsconfig.json, scripts/ and test/ through their own
+  "options": { "typeAware": true },
+  "env": { "browser": true, "node": true, "es2024": true },
+  "ignorePatterns": ["www/**", "www.tmp/**", "www.old/**", ".adapter/**", "node_modules/**", "jellyfin-web/**"],
+  "rules": {
+    // Timings, key codes, sizes and HTTP statuses are named by the comment or the call beside them
+    "eslint/no-magic-numbers": "off",
+    // One declaration per statement, as everywhere in the code
+    "eslint/one-var": "off",
+    // Object keys follow their meaning (key maps, options in the order of the API), not the alphabet
+    "eslint/sort-keys": "off",
+    // Single-statement ifs on one line (if (!x) return;) are the style of the code
+    "eslint/curly": "off",
+    // Comments often start with an identifier or a file name, whose case is kept
+    "eslint/capitalized-comments": "off",
+    // Comments beside a value explain it on the same line
+    "eslint/no-inline-comments": "off",
+    // Ternaries are used for short value choices
+    "eslint/no-ternary": "off",
+    // Function declarations and arrow constants are both used, each where it reads best
+    "eslint/func-style": "off",
+    // The regular expressions match ASCII source (minified jellyfin-web, XML, versions): the u flag changes the escapes, not the matches
+    "eslint/require-unicode-regexp": "off",
+    // Numbered groups in short patterns, named where a pattern has several
+    "eslint/prefer-named-capture-group": "off",
+    // Arbitrary size limits: the files and tests are split by feature, not by length
+    "eslint/max-statements": "off",
+    "eslint/max-lines": "off",
+    "eslint/max-lines-per-function": "off",
+    "eslint/max-params": "off",
+    "eslint/id-length": "off",
+    // Steps run in order on purpose (file copies, TV commands, mutants one after the other)
+    "eslint/no-await-in-loop": "off",
+    // The scripts are synchronous command-line tools: no concurrency to gain
+    "node/no-sync": "off",
+    // The Tizen and jellyfin-web APIs are declared as methods, as in their WebIDL
+    "typescript/method-signature-style": "off",
+    // The DOM and the Tizen APIs take mutable types: readonly parameters would need casts everywhere
+    "typescript/prefer-readonly-parameter-types": "off",
+    // Assertions narrow DOM queries and the fakes of the tests; their types are checked by the tests
+    "typescript/no-unsafe-type-assertion": "off",
+    // The DOM and the Tizen APIs return null: the code compares with what they return
+    "unicorn/no-null": "off",
+    // Named exports only, grouped by meaning, beside what they export; the scripts are Node.js tools
+    "import/no-named-export": "off",
+    "import/group-exports": "off",
+    "import/exports-last": "off",
+    "import/prefer-default-export": "off",
+    "import/no-nodejs-modules": "off",
+    // Truthiness checks of optional values are deliberate: an empty string, 0 or a missing value is "none"
+    "typescript/strict-boolean-expressions": "off",
+    // !! is the boolean conversion of the code
+    "eslint/no-implicit-coercion": "off",
+    // Chained ternaries choose among values (a short switch on one line)
+    "eslint/no-nested-ternary": "off",
+    "unicorn/no-nested-ternary": "off",
+    // window.X reaches the globals jellyfin-web sets on window, typed by src/tizen-env.d.ts on Window
+    "unicorn/prefer-global-this": "off",
+    // The patched methods are named by the property they replace
+    "eslint/func-names": "off",
+    // State declared before it is known (let x: T | undefined) is set later, on purpose
+    "eslint/init-declarations": "off",
+    // Small helpers stay beside the code that uses them
+    "unicorn/consistent-function-scoping": "off",
+    // Arrow shorthands that call a void function (() => done(false), () => list.push(x)) are the style of the callbacks
+    "typescript/no-confusing-void-expression": "off",
+    "typescript/strict-void-return": "off",
+    // Milliseconds are grouped (5_000) where it helps reading, not by a fixed rule
+    "unicorn/numeric-separators-style": "off",
+    // Calls of the Tizen APIs, timers and WebSocket events are wrapped in a promise where the code awaits them
+    "promise/avoid-new": "off",
+    // The Tizen APIs answer through success and error callbacks
+    "promise/prefer-await-to-callbacks": "off",
+    // Fire-and-forget calls in event handlers end with .catch() or .then(): nothing awaits them
+    "promise/prefer-await-to-then": "off",
+    "promise/always-return": "off",
+    // Strings: an empty value (environment variable, model, attribute) is a missing one, so || is meant there
+    "typescript/prefer-nullish-coalescing": ["error", { "ignorePrimitives": { "string": true } }],
+    // Assertions read the field of an awaited result: (await load()).field
+    "unicorn/no-await-expression-member": "off",
+    // Calls nested in assertions read as one expression
+    "unicorn/max-nested-calls": "off",
+    // continue is the guard clause of a loop
+    "eslint/no-continue": "off",
+    // typescript/require-await covers it, with the types
+    "eslint/require-await": "off",
+    // Ids built at runtime are read with getElementById: no selector escaping
+    "unicorn/prefer-query-selector": "off",
+    // 'utf-8' is the HTML charset and the WHATWG encoding label the code compares with, not a Node.js encoding name
+    "unicorn/text-encoding-identifier-case": "off",
+    // Internal fields of linkedom that the test fakes rely on
+    "eslint/no-underscore-dangle": ["error", { "allow": ["_stopImmediatePropagationFlag", "_getParent"] }],
+    // Long strings (HTML, CSS, messages) are concatenated over several lines; template literals where values sit inside a phrase
+    "eslint/prefer-template": "off",
+    // then(onDone, onError): the error handler is for the promise only, not for the errors of onDone
+    "promise/prefer-catch": "off",
+    // The closures of for...of loops capture their per-iteration bindings
+    "eslint/no-loop-func": "off",
+    // A test passes undefined on purpose
+    "unicorn/no-useless-undefined": ["error", { "checkArguments": false }],
+    // A let read by a closure declared before its single assignment cannot be a const
+    "eslint/prefer-const": ["error", { "ignoreReadBeforeAssign": true }],
+    // linkedom serializes a Document with toString()
+    "typescript/no-base-to-string": ["error", { "ignoredTypeNames": ["Error", "RegExp", "URL", "URLSearchParams", "Document"] }],
+    // Type imports inline with the values of the same module, as in the code
+    "import/consistent-type-specifier-style": ["error", "prefer-inline"],
+    // Imports by module path; the members of an import stay in their natural (case-insensitive) order
+    "eslint/sort-imports": ["error", { "ignoreCase": true, "ignoreDeclarationSort": true }],
+    // node:test runs test() and describe() itself: their promises are not left floating
+    "typescript/no-floating-promises": ["error", { "allowForKnownSafeCalls": [{ "from": "package", "name": ["test", "describe", "it", "suite"], "package": "node:test" }] }]
+  },
+  "overrides": [
+    {
+      // The parts of src/ are scripts joined into www/tizen.js: a top-level declaration is used by another part
+      // (tsc checks the locals with noUnusedLocals)
+      "files": ["src/**/*.ts"],
+      "rules": { "eslint/no-unused-vars": ["error", { "vars": "local" }] }
+    },
+    {
+      // The remote keys of Tizen are only identified by their keyCode
+      "files": ["src/keys.ts", "src/settings.ts"],
+      "rules": { "typescript/no-deprecated": "off" }
+    },
+    {
+      "files": ["test/**/*.ts"],
+      "rules": {
+        // The tests compare, wrap and restore the methods of the fakes
+        "typescript/unbound-method": "off",
+        // The fakes of async APIs are async functions, with or without await
+        "typescript/require-await": "off",
+        // The tests check the attributes as written (null when missing), not the dataset
+        "unicorn/prefer-dom-node-dataset": "off",
+        // The tests drive the on* handlers that jellyfin-web sets
+        "unicorn/prefer-add-event-listener": "off",
+        // A JSON round trip gives the plain values of another realm, as jellyfin-web stores them
+        "unicorn/prefer-structured-clone": "off",
+        // The fakes reject as jellyfin-web does, with response objects
+        "eslint/prefer-promise-reject-errors": "off",
+        "typescript/prefer-promise-reject-errors": "off",
+        // The links tests check that a javascript: URL is refused
+        "eslint/no-script-url": "off",
+        // The fake DOM mixes the events and elements of linkedom with its fakes, cast to the fake classes
+        "typescript/no-unsafe-class-instance-assignment": "off",
+        // The fake DOM of the tests is a set of small classes in one helper
+        "eslint/max-classes-per-file": "off",
+        // The listener lists are copied before a dispatch, which can change them
+        "unicorn/no-useless-spread": "off"
+      }
+    },
+    {
+      // The mutants find the code of the template literals of src/ as written
+      "files": ["test/fixtures/mutants.ts"],
+      "rules": { "eslint/no-template-curly-in-string": "off" }
+    }
+  ]
+}

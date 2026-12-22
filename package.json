@@ -10,6 +10,7 @@
     "build": "node --env-file-if-exists=.env scripts/build.ts",
     "adapter": "node -e \"require('node:fs').rmSync('.adapter',{recursive:true,force:true})\" && tsc -p tsconfig.json && node scripts/adapter.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p scripts/tsconfig.json",
+    "lint": "oxlint -c .oxlintrc.json --deny-warnings src scripts test",
     "test": "npm run adapter && node --test \"test/**/*.test.ts\"",
     "test:coverage": "npm run adapter && node --test --experimental-test-coverage --test-coverage-include=www/tizen.js --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=90 \"test/**/*.test.ts\"",
     "test:mutation": "npm run adapter && node scripts/mutation.ts",
@@ -20,6 +21,8 @@
   "devDependencies": {
     "@types/node": "24.19.4",
     "linkedom": "0.18.15",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
     "typescript": "7.0.2"
   },
   "type": "module",

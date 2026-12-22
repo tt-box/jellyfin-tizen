@@ -89,6 +89,10 @@ jobs:
       - name: shellcheck
         run: shellcheck .github/scripts/*.sh
 
+      # Oxlint, strict and type-aware (.oxlintrc.json): src/, scripts/ and test/
+      - name: oxlint
+        run: npm ci --no-audit --ignore-scripts && npm run lint
+
   # Builds www/ without any secret: npm runs third-party install scripts here
   web:
     needs: gate
