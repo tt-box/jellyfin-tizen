@@ -155,13 +155,18 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
         // "Next episode" (the next item of the queue): the buttons of the player
         onchangenexttrack: () => !!getPlayerVideo() && clickPlayerButton('.btnNextTrack'),
         onchangeprevioustrack: () => !!getPlayerVideo() && clickPlayerButton('.btnPreviousTrack'),
-        // "The second one" (1 the first, -1 the last): in the row of the focused card, else the first row on the screen
+        // "The second one" (1 the first, -1 the last): in the row of the focused card, else the first
+        // row on the screen; "this one" (0): the focused card
         onselection: (position: unknown) => {
+            // Digits only: Number() reads null and '' as 0
+            const index = /^-?\d+$/.test(String(position)) ? Number(position) : NaN;
             const rows = getScreenRows();
-            const row = rows.find((cards) => cards.includes(document.activeElement as HTMLElement)) ?? rows[0];
-            const index = Number(position);
-            if (!row || !Number.isInteger(index) || index === 0) return false;
-            return openCard(index > 0 ? row[index - 1] : row[row.length + index]);
+            const focused = document.activeElement as HTMLElement;
+            const row = rows.find((cards) => cards.includes(focused));
+            if (index === 0) return !!row && openCard(focused);
+            const cards = row ?? rows[0];
+            if (!cards || Number.isNaN(index)) return false;
+            return openCard(index > 0 ? cards[index - 1] : cards[cards.length + index]);
         },
         // A title on the screen
         ontitleselection: (title: unknown) => {
@@ -190,8 +195,8 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
                 alias: [],
                 bFocused: card === document.activeElement
             })));
-            const build = getVoiceInteraction()?.buildVoiceInteractionContentContextResponse;
-            return build ? build(items) : JSON.stringify(items);
+            // Called on its object: a method of the TV may need it
+            return getVoiceInteraction()?.buildVoiceInteractionContentContextResponse?.(items) ?? JSON.stringify(items);
         }
     };
     for (const [name, command] of Object.entries(commands)) {

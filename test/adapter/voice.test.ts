@@ -259,12 +259,17 @@ test('the content context is built by the API of the TV when it has it', () => {
     cards(adapter, [['Dune', 100, 100]]);
     const voice = (adapter.window.webapis as { voiceinteraction: Record<string, unknown> }).voiceinteraction;
     const built: unknown[] = [];
-    voice.buildVoiceInteractionContentContextResponse = (items: unknown) => (built.push(items), 'built');
+    // A method of the API: it needs its object
+    voice.buildVoiceInteractionContentContextResponse = function (this: unknown, items: unknown): string {
+        if (this !== voice) throw new TypeError('Illegal invocation');
+        built.push(items);
+        return 'built';
+    };
     assert.equal(adapter.voice('onrequestcontentcontext'), 'built');
     assert.equal((built[0] as VoiceContentItem[])[0]!.title, 'Dune');
 });
 
-test('"the second one": in the row of the focused card, else the first row; -1 the last', () => {
+test('"the second one": in the row of the focused card, else the first row; -1 the last, 0 the focused one', () => {
     const { adapter } = player({ hash: '#/home' });
     const list = cards(adapter, [['A1', 100, 100], ['A2', 400, 100], ['A3', 700, 100], ['B1', 100, 500], ['B2', 400, 500]]);
     const titles = clicked(list);
@@ -272,8 +277,23 @@ test('"the second one": in the row of the focused card, else the first row; -1 t
     assert.equal(adapter.voice('onselection', -1), true);
     list[3]!.focus();
     assert.equal(adapter.voice('onselection', '2'), true);
-    for (const position of [0, 3, -3, 1.5, 'x', undefined]) assert.equal(adapter.voice('onselection', position), false, String(position));
-    assert.deepEqual(titles, ['A2', 'A3', 'B2']);
+    list[3]!.focus();
+    assert.equal(adapter.voice('onselection', 0), true);
+    // null and '' are not 0
+    for (const position of [3, -3, 1.5, 'x', '', null, undefined]) assert.equal(adapter.voice('onselection', position), false, String(position));
+    assert.deepEqual(titles, ['A2', 'A3', 'B2', 'B1']);
+});
+
+test('"this one" (0) without a focused card on the screen: left to the TV', () => {
+    const { adapter } = player({ hash: '#/home', html: '<button id="other"></button>' });
+    const list = cards(adapter, [['A1', 100, 100], ['Below', 100, 1200]]);
+    const titles = clicked(list);
+    assert.equal(adapter.voice('onselection', 0), false);
+    adapter.document.querySelector('#other')!.focus();
+    assert.equal(adapter.voice('onselection', 0), false);
+    list[1]!.focus();
+    assert.equal(adapter.voice('onselection', 0), false);
+    assert.deepEqual(titles, []);
 });
 
 test('a title on the screen: same words without accents or case, else the first that contains them', () => {
