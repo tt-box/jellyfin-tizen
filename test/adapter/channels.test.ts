@@ -88,31 +88,51 @@ interface Tv {
     tuned: () => string[];
     requests: AjaxRequest[];
     queries: Record<string, string | boolean>[];
-    sessions: { count: number };
+    /** The getSessions requests, and the item the server says the TV plays */
+    sessions: { count: number; item: PlayedItem | null };
+    /** The app reports the start of the item to the server, which then says it plays it */
+    report: (item: PlayedItem) => void;
 }
 
-/** The player plays an item of the server (a channel by default), at the src */
-function tv(item: { Id: string; Type: string } | null = { Id: 'c-2', Type: 'TvChannel' }, channels: FakeChannel[] = CHANNELS, page: Page = {}): Tv {
+interface PlayedItem { Id: string; Type: string }
+
+const channel = (id: string): PlayedItem => ({ Id: id, Type: 'TvChannel' });
+
+/** The player loads a source */
+function loadSource(media: FakeMedia, src: string): void {
+    media.currentSrc = src;
+    media.fire('loadstart');
+}
+
+/** The player plays an item of the server (a channel by default), at the src, reported to the server */
+function tv(item: PlayedItem | null = channel('c-2'), channels: FakeChannel[] = CHANNELS, page: Page = {}): Tv {
     const adapter = loadAdapter(TIZEN_10, { hash: '#/video', medias: 1, ...page });
     const media = adapter.medias[0]!;
     media.currentSrc = 'http://thor/live/1.ts';
     const requests: AjaxRequest[] = [];
     const queries: Record<string, string | boolean>[] = [];
-    const sessions = { count: 0 };
+    const sessions = { count: 0, item };
     adapter.ApiClient = {
         deviceId: () => 'tv',
         getCurrentUserId: () => 'user1',
         getSessions: async (query) => {
             sessions.count++;
-            return query.deviceId === 'tv' ? [{ Id: 's1', NowPlayingItem: item }] : [];
+            return query.deviceId === 'tv' ? [{ Id: 's1', NowPlayingItem: sessions.item }] : [];
         },
         getLiveTvChannels: async (query) => {
             queries.push(query);
             return { Items: channels };
         },
         getUrl: (name, params) => 'http://thor/' + name + '?' + new URLSearchParams(params as Record<string, string>).toString(),
-        ajax: async (request) => void requests.push(request)
+        ajax: async (request) => void requests.push(request),
+        reportPlaybackStart: () => undefined
     };
+    void media.play(); // the adapter hooks the reports
+    const report = (played: PlayedItem): void => {
+        sessions.item = played;
+        adapter.ApiClient!.reportPlaybackStart!({ ItemId: played.Id });
+    };
+    if (item) report(item);
     const tuned = (): string[] => requests.map((request) => {
         assert.equal(request.type, 'POST');
         const url = new URL(request.url);
@@ -120,7 +140,13 @@ function tv(item: { Id: string; Type: string } | null = { Id: 'c-2', Type: 'TvCh
         assert.equal(url.searchParams.get('playCommand'), 'PlayNow');
         return url.searchParams.get('itemIds')!;
     });
-    return { adapter, media, tuned, requests, queries, sessions };
+    return { adapter, media, tuned, requests, queries, sessions, report };
+}
+
+/** Channel +/- then the delay of the zap: tuned */
+async function zap(adapter: Adapter, keyCode: number): Promise<void> {
+    adapter.press(keyCode);
+    await adapter.advance(300);
 }
 
 const overlay = (adapter: Adapter): string | undefined => adapter.document.querySelector('.tizenChannel')?.textContent?.replace(/^\..*\}/, '');
@@ -128,19 +154,19 @@ const overlay = (adapter: Adapter): string | undefined => adapter.document.query
 test('Live TV: Channel +/- zap to the next and previous channel by number, around the list', async () => {
     const { adapter, tuned, queries } = tv();
     assert.ok(adapter.press(CH_UP).defaultPrevented);
+    // Shown at once, tuned a moment later
     await adapter.advance(0);
+    assert.equal(overlay(adapter), '5.1 Five');
+    await adapter.advance(299);
+    assert.deepEqual(tuned(), []);
+    await adapter.advance(1);
     assert.deepEqual(tuned(), ['c51']);
     assert.equal(overlay(adapter), '5.1 Five');
     // Before the new channel plays: from the one tuned
-    for (let i = 0; i < 4; i++) {
-        adapter.press(CH_UP);
-        await adapter.advance(0);
-    }
+    for (let i = 0; i < 4; i++) await zap(adapter, CH_UP);
     assert.deepEqual(tuned(), ['c51', 'c7', 'c10', 'ca', 'cx']);
-    adapter.press(CH_UP);
-    await adapter.advance(0);
-    adapter.press(CH_DOWN);
-    await adapter.advance(0);
+    await zap(adapter, CH_UP);
+    await zap(adapter, CH_DOWN);
     assert.deepEqual(tuned().slice(5), ['c2', 'cx']);
     assert.deepEqual(receivedKeys(adapter), []);
     assert.deepEqual(dispatchedCodes(adapter), []);
@@ -150,8 +176,7 @@ test('Live TV: Channel +/- zap to the next and previous channel by number, aroun
 
 test('Live TV: the overlay goes after 2.5 s, the list is asked again after 10 min', async () => {
     const { adapter, queries } = tv();
-    adapter.press(CH_DOWN);
-    await adapter.advance(0);
+    await zap(adapter, CH_DOWN);
     const box = adapter.document.querySelector('.tizenChannel')!;
     assert.equal(isPopoverOpen(box), true);
     assert.equal(box.getAttribute('role'), 'status');
@@ -165,18 +190,164 @@ test('Live TV: the overlay goes after 2.5 s, the list is asked again after 10 mi
     assert.equal(queries.length, 2);
 });
 
-test('Live TV: a new source is a new item, asked to the server again', async () => {
-    const { adapter, media, sessions } = tv();
+test('Live TV: a new source is a new item, asked to the server again, then once reported', async () => {
+    const { adapter, media, sessions, tuned, report } = tv();
+    await zap(adapter, CH_UP);
+    // The session for the item, then one for the tune
+    assert.equal(sessions.count, 2);
+    loadSource(media, 'http://thor/live/2.ts');
+    report(channel('c51'));
+    // A channel chosen on a phone
+    loadSource(media, 'http://thor/live/3.ts');
+    report(channel('c10'));
+    await zap(adapter, CH_UP);
+    assert.equal(sessions.count, 4);
+    assert.deepEqual(tuned(), ['c51', 'ca']);
+});
+
+test('Live TV: while the channel tuned loads, the keys go on from it, the server does not know it yet', async () => {
+    const { adapter, media, sessions, tuned, report } = tv();
+    await zap(adapter, CH_UP);
+    // The previous source stopped, no video yet
+    sessions.item = null;
+    media.currentSrc = '';
+    assert.ok(adapter.press(CH_UP).defaultPrevented);
+    await adapter.advance(300);
+    assert.deepEqual(tuned(), ['c51', 'c7']);
+    // The new source, not reported yet, then the digits
+    loadSource(media, 'http://thor/live/2.ts');
+    await zap(adapter, CH_UP);
+    adapter.press(50);
+    await adapter.advance(1500);
+    assert.deepEqual(tuned(), ['c51', 'c7', 'c10', 'c2']);
+    // Reported: still the item of the source, later too
+    loadSource(media, 'http://thor/live/3.ts');
+    report(channel('c2'));
+    await adapter.advance(20000);
+    const { count } = sessions;
+    adapter.press(50);
+    await adapter.advance(1500);
+    assert.equal(sessions.count, count);
+    await zap(adapter, CH_DOWN);
+    assert.deepEqual(tuned().slice(4), ['cx']);
+    assert.deepEqual(dispatchedCodes(adapter), []);
+});
+
+test('Live TV: a channel tuned that never plays is forgotten after 20 s', async () => {
+    const { adapter, media, tuned } = tv();
+    await zap(adapter, CH_UP);
+    await adapter.advance(20000);
+    // The previous one still plays, as the server says
+    await zap(adapter, CH_UP);
+    assert.deepEqual(tuned(), ['c51', 'c51']);
+    await adapter.advance(20000);
+    media.currentSrc = '';
+    adapter.press(CH_UP);
+    assert.deepEqual(dispatchedCodes(adapter), ['MediaTrackNext']);
+});
+
+test('a movie started after a channel tuned has its keys, before its report too', async () => {
+    const { adapter, media, sessions, tuned, report } = tv();
+    await zap(adapter, CH_UP);
+    loadSource(media, 'http://thor/live/2.ts');
+    report(channel('c51'));
+    sessions.item = { Id: 'm1', Type: 'Movie' };
+    loadSource(media, 'http://thor/movie.mkv');
+    adapter.press(CH_UP);
+    await adapter.advance(300);
+    assert.deepEqual(dispatchedCodes(adapter), ['MediaTrackNext']);
+    assert.deepEqual(tuned(), ['c51']);
+});
+
+test('an answer of the server older than the start report is not kept', async () => {
+    const { adapter, media, sessions, tuned, report } = tv({ Id: 'm1', Type: 'Movie' });
+    // A channel started from a phone: the server still says the movie
+    loadSource(media, 'http://thor/live/1.ts');
+    adapter.press(CH_UP);
+    await adapter.advance(300);
+    assert.deepEqual(dispatchedCodes(adapter), ['MediaTrackNext']);
+    // The server knows the channel, the app has not reported it (or not through ApiClient)
+    sessions.item = channel('c2');
+    await zap(adapter, CH_DOWN);
+    assert.deepEqual(tuned(), ['cx']);
+    await adapter.advance(20000);
+    // Reported by the app, not handled by the server yet
+    loadSource(media, 'http://thor/live/2.ts');
+    report(channel('c2'));
+    sessions.item = { Id: 'm1', Type: 'Movie' };
+    adapter.press(CH_UP);
+    await adapter.advance(300);
+    sessions.item = channel('c2');
+    await zap(adapter, CH_UP);
+    assert.deepEqual(tuned(), ['cx', 'c51']);
+});
+
+test('Live TV: Channel + held goes through the channels, only the last one is tuned', async () => {
+    const { adapter, tuned } = tv();
+    adapter.press(CH_UP);
+    const shown: (string | undefined)[] = [];
+    for (let i = 0; i < 3; i++) {
+        await adapter.advance(100);
+        adapter.press(CH_UP, { repeat: true });
+        await adapter.advance(0);
+        shown.push(overlay(adapter));
+    }
+    assert.deepEqual(shown, ['7 Seven', '10 Ten', 'Arte']);
+    await adapter.advance(300);
+    assert.deepEqual(tuned(), ['ca']);
+    // Back to the current channel: nothing to tune
+    adapter.press(CH_UP);
+    adapter.press(CH_DOWN);
+    await adapter.advance(300);
+    assert.deepEqual(tuned(), ['ca']);
+});
+
+test('Live TV: a number typed replaces a zap that waits, and the other way round; a zap is dropped when the player is left', async () => {
+    const { adapter, tuned } = tv();
+    adapter.press(CH_UP);
+    adapter.press(55);
+    await adapter.advance(1500);
+    assert.deepEqual(tuned(), ['c7']);
+    adapter.press(50);
+    adapter.press(CH_UP);
+    await adapter.advance(1500);
+    assert.deepEqual(tuned(), ['c7', 'c10']);
+    // The digit is dropped at once, a number typed then starts again
+    adapter.press(50);
+    adapter.press(CH_UP);
+    adapter.press(55);
+    await adapter.advance(0);
+    assert.equal(overlay(adapter), '7');
+    await adapter.advance(1500);
     adapter.press(CH_UP);
     await adapter.advance(0);
-    adapter.press(CH_UP);
+    adapter.location.hash = '#/home';
+    await adapter.advance(300);
+    assert.deepEqual(tuned(), ['c7', 'c10', 'c7']);
+});
+
+test('Live TV: a tune the server refuses leaves the previous channel the current one', async () => {
+    const { adapter, tuned } = tv();
+    const ajax = adapter.ApiClient!.ajax!;
+    adapter.ApiClient!.ajax = async () => {
+        throw new Error('HTTP 500');
+    };
+    await zap(adapter, CH_UP);
+    assert.deepEqual(logged(adapter, 'warn'), ['Cannot change the channel']);
+    adapter.ApiClient!.ajax = ajax;
+    await zap(adapter, CH_UP);
+    assert.deepEqual(tuned(), ['c51']);
+
+    // Refused after another one was tuned: that one stays
+    let refuse: (error: Error) => void = () => {};
+    adapter.ApiClient!.ajax = () => new Promise((_, reject) => { refuse = reject; });
+    await zap(adapter, CH_UP);
+    adapter.ApiClient!.ajax = ajax;
+    await zap(adapter, CH_UP);
+    refuse(new Error('HTTP 500'));
     await adapter.advance(0);
-    // The session for the item, then one per tune
-    assert.equal(sessions.count, 3);
-    media.currentSrc = 'http://thor/live/2.ts';
-    adapter.press(CH_UP);
-    await adapter.advance(0);
-    assert.equal(sessions.count, 5);
+    await zap(adapter, CH_UP);
+    assert.deepEqual(tuned(), ['c51', 'c10', 'ca']);
 });
 
 test('Live TV: digits typed within 1.5 s tune the channel of their number', async () => {
@@ -267,21 +438,18 @@ test('without ApiClient, a session or its item, the keys go to the player as bef
 test('Live TV: a failing zap is logged, the next keys still work', async () => {
     // One channel: nothing to zap to
     const single = tv(undefined, [{ Id: 'c2', ChannelNumber: '2' }]);
-    single.adapter.press(CH_UP);
-    await single.adapter.advance(0);
+    await zap(single.adapter, CH_UP);
     assert.deepEqual(single.tuned(), []);
 
     // The channel is not in the list
     const missing = tv({ Id: 'other', Type: 'TvChannel' });
-    missing.adapter.press(CH_UP);
-    await missing.adapter.advance(0);
+    await zap(missing.adapter, CH_UP);
     assert.deepEqual(logged(missing.adapter, 'warn'), ['Cannot change the channel']);
 
     // No Live TV in the API client, then no session for the tune
     const old = tv();
     delete old.adapter.ApiClient!.getLiveTvChannels;
-    old.adapter.press(CH_UP);
-    await old.adapter.advance(0);
+    await zap(old.adapter, CH_UP);
     old.adapter.ApiClient!.getLiveTvChannels = async () => ({ Items: CHANNELS });
     const getSessions = old.adapter.ApiClient!.getSessions!;
     old.adapter.ApiClient!.getSessions = async () => [];
@@ -289,10 +457,9 @@ test('Live TV: a failing zap is logged, the next keys still work', async () => {
     old.adapter.press(48);
     await old.adapter.advance(1500);
     old.adapter.ApiClient!.getSessions = getSessions;
-    old.adapter.press(CH_UP);
-    await old.adapter.advance(0);
+    await zap(old.adapter, CH_UP);
     assert.deepEqual(logged(old.adapter, 'warn'), ['Cannot change the channel', 'Cannot change the channel']);
-    assert.deepEqual(old.tuned(), ['ca']); // from 10, tuned without its command
+    assert.deepEqual(old.tuned(), ['c51']); // from 2: 10 was not tuned
 });
 
 test('Live TV: in an open dialog or a text field, the keys are left to them', async () => {

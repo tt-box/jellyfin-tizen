@@ -19,6 +19,7 @@ const INSTALLS: [name: string, install: () => void][] = [
     // Before keys: the keys of its dialog go to it first
     ['settings', installSettings],
     ['keys', installKeys],
+    ['channels', installChannels],
     ['screensaver', installScreensaver],
     ['background', installBackground],
     ['blurhash', installBlurhash],

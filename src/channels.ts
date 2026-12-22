@@ -12,6 +12,8 @@ const PAGE_CONTAINERS = '.itemsContainer, .scrollSlider';
 // Digits typed within this delay of each other compose one channel number, tuned after it
 const CHANNEL_DIGIT_DELAY = 1500;
 const CHANNEL_MAX_DIGITS = 4;
+// Channel +/- pressed again (or held) within this delay goes on: only the last channel is tuned
+const CHANNEL_ZAP_DELAY = 300;
 // The digits typed, then the channel tuned, over the video
 const CHANNEL_OVERLAY_DURATION = 2500;
 // The channels of the server are asked again after this delay (a channel added or removed)
@@ -43,24 +45,56 @@ function pageFocus(step: number): boolean {
     return sendPageCommand(target, step) || movePageFocus(target, step);
 }
 
-// The item the player plays, for its source: after a zap, the channel tuned, while the source of
-// the previous one still plays (the next zap goes on from it)
+// A channel tuned is the item of the player this long at most, until the app reports it: the
+// previous source still plays, then there is none, and the server knows the new one last
+const CHANNEL_LOAD_TIMEOUT = 20000;
+
+// The item the player plays, for its source: after a zap, the channel tuned, whatever the source
+// while it loads (the next zap goes on from it)
 interface PlayerItem {
-    src: string;
     id: string;
     live: boolean;
+    // Of an item asked to the server
+    src?: string;
+    // When a channel was tuned
+    tunedAt?: number;
 }
 let playerItem: PlayerItem | undefined;
 
-// From the session of the app on the server, once per source
+// The last playback report (src/background.ts) when the player loaded its source: a later one is
+// about this source
+let reportAtLoad: PlaybackReport | undefined;
+const getReportedId = (): string | undefined => lastReport === reportAtLoad ? undefined : lastReport.ItemId;
+
+const isChannelLoading = (): boolean => !!playerItem?.tunedAt && Date.now() - playerItem.tunedAt < CHANNEL_LOAD_TIMEOUT;
+
+function onPlayerLoad(e: Event): void {
+    if (!(e.target instanceof HTMLVideoElement)) return;
+    // The channel tuned was playing: this source is another item
+    if (playerItem?.tunedAt && getReportedId() === playerItem.id) playerItem = undefined;
+    reportAtLoad = lastReport;
+}
+
+// The item of a source ('' without one), when it is known without the server
+function getKnownItem(src: string): PlayerItem | undefined {
+    if (isChannelLoading()) return playerItem;
+    if (!playerItem || !src) return undefined;
+    const reported = getReportedId();
+    return (reported === undefined ? playerItem.src === src : playerItem.id === reported) ? playerItem : undefined;
+}
+
+// From the session of the app on the server, kept once the app reported the same item for this
+// source: before, the server may still answer the previous one
 async function getPlayerItem(api: JellyfinApiClient, src: string): Promise<PlayerItem | undefined> {
-    if (playerItem?.src === src) return playerItem;
+    const known = getKnownItem(src);
+    if (known) return known;
     const [session] = await api.getSessions({ deviceId: api.deviceId() });
     const playing = session?.NowPlayingItem;
     if (!playing?.Id) return undefined;
-    playerItem = { src, id: normalizeId(playing.Id), live: playing.Type === 'TvChannel' };
-    debugLog('[tizen] channels: playing ' + playerItem.id + (playerItem.live ? ' (Live TV)' : ''));
-    return playerItem;
+    const item: PlayerItem = { src, id: normalizeId(playing.Id), live: playing.Type === 'TvChannel' };
+    if (item.id === getReportedId()) playerItem = item;
+    debugLog('[tizen] channels: playing ' + item.id + (item.live ? ' (Live TV)' : ''));
+    return item;
 }
 
 // The Live TV channel the player plays, with the API client: undefined for another item, or when
@@ -129,25 +163,59 @@ function showChannelOverlay(text: string): void {
 }
 
 // Played through the remote control API of the server, as a channel chosen on a phone
-async function tuneChannel(api: JellyfinApiClient, channel: LiveTvChannel, src: string): Promise<void> {
+async function tuneChannel(api: JellyfinApiClient, channel: LiveTvChannel): Promise<void> {
     const id = normalizeId(channel.Id);
-    playerItem = { src, id, live: true };
-    const label = (channelNumber(channel) + ' ' + (channel.Name ?? '')).trim();
+    const previous = playerItem;
+    const tuned: PlayerItem = { id, live: true, tunedAt: Date.now() };
+    playerItem = tuned;
+    const label = channelLabel(channel);
     showChannelOverlay(label);
     debugLog('[tizen] channels: tuning ' + label);
-    const [session] = await api.getSessions({ deviceId: api.deviceId() });
-    if (!session) throw new Error('No session for this device');
-    await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, { playCommand: 'PlayNow', itemIds: id }) });
+    try {
+        const [session] = await api.getSessions({ deviceId: api.deviceId() });
+        if (!session) throw new Error('No session for this device');
+        await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, { playCommand: 'PlayNow', itemIds: id }) });
+    } catch (error) {
+        // Refused: the previous channel still plays (unless another one was tuned meanwhile)
+        if (playerItem === tuned) playerItem = previous;
+        throw error;
+    }
 }
 
-// The next (1) or previous (-1) channel by number, from the last after the first and back
+const channelLabel = (channel: LiveTvChannel): string => (channelNumber(channel) + ' ' + (channel.Name ?? '')).trim();
+
+// The tune that waits for the end of the keys (a zap or a number typed): one at a time
+let tuneTimer = 0;
+
+function scheduleTune(delay: number, tune: () => Promise<void>): void {
+    clearTimeout(tuneTimer);
+    tuneTimer = setTimeout(() => {
+        typedNumber = '';
+        zapTarget = undefined;
+        // The player left meanwhile: nothing to tune
+        if (!isVideoPage() || (!getPlayerVideo() && !isChannelLoading())) return;
+        tune().catch((error: unknown) => console.warn('Cannot change the channel', error));
+    }, delay);
+}
+
+// The channel of the overlay, tuned once Channel +/- is released
+let zapTarget: LiveTvChannel | undefined;
+
+// The next (1) or previous (-1) channel by number, from the last after the first and back: shown
+// at once, tuned after the last key (a key held goes through the channels)
 async function zapChannel(api: JellyfinApiClient, item: PlayerItem, step: number): Promise<void> {
     const channels = await getChannels(api);
-    const index = channels.findIndex((channel) => normalizeId(channel.Id) === item.id);
+    const from = zapTarget ? normalizeId(zapTarget.Id) : item.id;
+    const index = channels.findIndex((channel) => normalizeId(channel.Id) === from);
     if (index < 0) throw new Error('The channel is not in the channel list');
     const next = channels[(index + step + channels.length) % channels.length]!;
-    if (next === channels[index]) return;
-    await tuneChannel(api, next, item.src);
+    typedNumber = '';
+    zapTarget = next;
+    showChannelOverlay(channelLabel(next));
+    scheduleTune(CHANNEL_ZAP_DELAY, async () => {
+        // Back to the current channel
+        if (normalizeId(next.Id) !== item.id) await tuneChannel(api, next);
+    });
 }
 
 // The channel of a number typed: "7" is "07", and the first channel of that number
@@ -160,23 +228,17 @@ async function tuneNumber(api: JellyfinApiClient, item: PlayerItem, number: stri
         return;
     }
     if (normalizeId(channel.Id) === item.id) return;
-    await tuneChannel(api, channel, item.src);
+    await tuneChannel(api, channel);
 }
 
 let typedNumber = '';
-let typedNumberTimer = 0;
 
 function typeChannelDigit(api: JellyfinApiClient, item: PlayerItem, digit: string): void {
     typedNumber = (typedNumber + digit).slice(-CHANNEL_MAX_DIGITS);
+    zapTarget = undefined;
     showChannelOverlay(typedNumber);
-    clearTimeout(typedNumberTimer);
-    typedNumberTimer = setTimeout(() => {
-        const number = typedNumber;
-        typedNumber = '';
-        // The player left meanwhile: nothing to tune
-        if (!getPlayerVideo()) return;
-        tuneNumber(api, item, number).catch((error: unknown) => console.warn('Cannot change the channel', error));
-    }, CHANNEL_DIGIT_DELAY);
+    const number = typedNumber;
+    scheduleTune(CHANNEL_DIGIT_DELAY, () => tuneNumber(api, item, number));
 }
 
 // The keys of the player are handled one after the other: the item of a new source is asked to
@@ -202,10 +264,15 @@ function handleChannelKey(e: KeyboardEvent, sendPlayerKey: () => void): boolean 
     // Channel + is the previous page, as the up of a list
     if (!isVideoPage()) return !!step && pageFocus(-step * PAGE_STEP);
 
-    const video = getPlayerVideo();
-    if (!video) return false;
-    // Known to be another video: at once, as before
-    if (playerItem?.src === video.currentSrc && !playerItem.live) return false;
-    queueLiveKey(video.currentSrc, step, digit, sendPlayerKey);
+    const src = getPlayerVideo()?.currentSrc ?? '';
+    const known = getKnownItem(src);
+    // No video (unless a channel tuned loads), or known to be another one: at once, as before
+    if (known ? !known.live : !src) return false;
+    queueLiveKey(src, step, digit, sendPlayerKey);
     return true;
+}
+
+function installChannels(): void {
+    // Media events do not bubble: caught in the capture phase
+    document.addEventListener('loadstart', onPlayerLoad, true);
 }
