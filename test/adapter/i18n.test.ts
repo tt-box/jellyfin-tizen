@@ -1,8 +1,8 @@
 /**
  * The texts of the adapter (src/i18n.ts): the language of jellyfin-web (its lang attribute), else
  * of the TV, picks the catalog of its primary subtag, English otherwise; every catalog has the
- * shape of the English one (the French and English texts themselves are checked in the test of
- * each part).
+ * shape of the English one, and no text left in English. The wording is not checked here: the tests
+ * of the parts check some of the texts, in the place they show.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -98,6 +98,18 @@ test('every text of every catalog is a non-empty string, also from a function', 
             assert.equal(typeof text, 'string', lang + path);
             assert.ok((text as string).trim(), lang + path);
         }
+    }
+});
+
+test('no sentence of another catalog is left in English', () => {
+    const { en, ...others } = loadCatalogs();
+    const english = new Map(texts(en));
+    // Names, units and words written the same in both languages are short: a sentence is not
+    const sentences = [...english].filter(([, text]) => (text as string).trim().split(/\s+/).length >= 4);
+    assert.ok(sentences.length >= 20, 'the descriptions are sentences');
+    for (const [lang, catalog] of Object.entries(others)) {
+        const translated = new Map(texts(catalog));
+        for (const [path, text] of sentences) assert.notEqual(translated.get(path), text, lang + path);
     }
 });
 

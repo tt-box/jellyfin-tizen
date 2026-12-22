@@ -56,7 +56,7 @@ const TEXTS_EN = {
         },
         voiceControl: {
             label: 'Voice control',
-            description: 'The voice assistant of the TV (microphone key) drives the player: play, pause, stop, skip forward or back, go to a position, subtitles, and search. From the next start.'
+            description: 'The voice assistant of the TV (microphone key) drives the player: play, pause, stop, skip forward or back, go to a position, next or previous episode or chapter, subtitles. It also opens a card on the screen, by its title or its position, and searches. From the next start.'
         },
         tvCaptions: {
             label: 'Subtitles with the look of the TV captions',
@@ -225,7 +225,7 @@ const TEXTS_FR: Texts = {
         },
         voiceControl: {
             label: 'Commande vocale',
-            description: "L'assistant vocal de la TV (touche micro) pilote le lecteur : lecture, pause, stop, avance ou recul, aller à une position, sous-titres, et recherche. Au prochain démarrage."
+            description: "L'assistant vocal de la TV (touche micro) pilote le lecteur : lecture, pause, stop, avance ou recul, aller à une position, épisode ou chapitre suivant ou précédent, sous-titres. Il ouvre aussi une carte à l'écran, par son titre ou sa position, et lance une recherche. Au prochain démarrage."
         },
         tvCaptions: {
             label: "Sous-titres avec l'apparence de ceux de la TV",
