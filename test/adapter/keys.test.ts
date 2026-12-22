@@ -308,6 +308,22 @@ test('each colour key clicks the player button of its action', () => {
     assert.deepEqual(dispatchedCodes(adapter), []);
 });
 
+test('a held key acts once: its repeats are kept from jellyfin-web, without action', () => {
+    const adapter = video({ html: CHAPTERS, storage: { 'tizen.keyRed': 'osd' } });
+    const clicks = recordClicks(adapter);
+    const hold = (keyCode: number): void => {
+        for (const repeat of [false, true, true]) assert.ok(adapter.press(keyCode, { repeat }).defaultPrevented, String(keyCode));
+    };
+    for (const keyCode of [404, 10221, 10195, 10135]) hold(keyCode); // Green, CC, MTS, Tools
+    assert.deepEqual(clicks, ['btnAudio', 'btnSubtitles', 'btnAudio', 'btnVideoOsdSettings']);
+    for (const keyCode of [403, 406, 10225]) hold(keyCode); // Red: the player controls, Blue and Search: the search
+    assert.deepEqual(dispatchedCodes(adapter), ['ArrowUp', 'Find', 'Find']);
+    // Channel + and the digits still repeat
+    adapter.press(427, { repeat: true });
+    assert.deepEqual(dispatchedCodes(adapter).slice(3), ['MediaTrackNext']);
+    assert.deepEqual(receivedKeys(adapter), []);
+});
+
 test('CC and MTS stay the subtitles and the audio track whatever the colour keys', () => {
     const adapter = video({ html: CHAPTERS, storage: { 'tizen.keyRed': 'none', 'tizen.keyGreen': 'nextChapter' } });
     const clicks = recordClicks(adapter);

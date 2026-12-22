@@ -97,6 +97,16 @@ test('Green in a segment seeks to its end, capped at the end of the video, inste
     assert.deepEqual(clicks, []);
 });
 
+test('Green held in a segment skips it, without its action after the skip', async () => {
+    const { adapter, media } = player();
+    const clicks = audioClicks(adapter);
+    await playAt(adapter, media, 30);
+    adapter.press(KEY_GREEN);
+    for (let i = 0; i < 3; i++) assert.ok(adapter.press(KEY_GREEN, { repeat: true }).defaultPrevented);
+    assert.deepEqual(media.seeks, [70]);
+    assert.deepEqual(clicks, []);
+});
+
 test('Green outside a segment keeps its action, at the end of a segment too', async () => {
     const { adapter, media } = player();
     const clicks = audioClicks(adapter);

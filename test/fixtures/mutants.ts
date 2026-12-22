@@ -281,7 +281,7 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'stats', find: "element.setAttribute('popover', 'manual');", replace: "element.setAttribute('popover', 'auto');", why: 'the statistics are a manual popover (no light dismiss)' },
     { part: 'stats', find: '    if (!video) {\n        closeStats();', replace: '    if (!video) {', why: 'the statistics hide themselves when the player stops' },
     { part: 'keys', find: 'if (isDialogOpen() || isTextInput(target) || !getPlayerVideo())', replace: 'if (!getPlayerVideo())', why: 'Info in a dialog or a text field goes to jellyfin-web' },
-    { part: 'keys', find: '        e.stopImmediatePropagation();\n        toggleStats();', replace: '        toggleStats();', why: 'Info does not reach jellyfin-web while it toggles the statistics' },
+    { part: 'keys', find: '        e.stopImmediatePropagation();\n        if (!e.repeat)\n            toggleStats();', replace: '        if (!e.repeat)\n            toggleStats();', why: 'Info does not reach jellyfin-web while it toggles the statistics' },
 
     // Responsiveness (src/diagnostics.ts)
     { part: 'diagnostics', find: '{ durationThreshold: KEY_LATENCY_THRESHOLD }', replace: '{}', why: 'Event Timing reports the keys from 16 ms, not from its 104 ms default' },
@@ -322,6 +322,10 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'channels', find: "e.keyCode === KEY_CHANNEL_DOWN ? -1 : 0", replace: "e.keyCode === KEY_CHANNEL_DOWN ? 1 : 0", why: 'Channel - zaps to the previous channel' },
     { part: 'channels', find: "overlay.setAttribute('role', 'status');", replace: "", why: 'the channel overlay is read by the screen reader' },
     { part: 'channels', find: "const CHANNEL_OVERLAY_DURATION = 2500;", replace: "const CHANNEL_OVERLAY_DURATION = 5000;", why: 'the channel overlay goes after 2.5 s' },
+    { part: 'keys', find: 'if (!e.repeat)\n            toggleStats();', replace: 'toggleStats();', why: 'Info held toggles the statistics once' },
+    { part: 'keys', find: 'if (!e.repeat)\n                element.click();', replace: 'element.click();', why: 'a held colour key clicks its button once' },
+    { part: 'keys', find: '    if (action && e.repeat)\n        return;\n', replace: '', why: 'a held Search key opens the search once' },
+    { part: 'keys', find: 'if (action && e.repeat)', replace: 'if (e.repeat)', why: 'Channel +/- still repeats' },
     { part: 'keys', find: 'exitAskedByBack = !isDialogOpen();', replace: 'exitAskedByBack = true;', why: 'Back in the exit confirmation answers No' },
     { part: 'keys', find: "    document.addEventListener('click', onExitClick, true);\n", replace: '', why: 'the Exit menu quits after a Back' },
     { part: 'keys', find: '[data-id="yes"]', replace: '[data-id]', why: 'No forgets the exit asked by Back' },

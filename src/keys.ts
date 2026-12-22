@@ -165,6 +165,9 @@ function isDialogOpen(): boolean {
     return !!document.querySelector('.dialogContainer .dialog.opened');
 }
 
+// The actions (Info, colour keys, CC, MTS, Search, Tools) run once per press: the repeats of a held
+// key are kept from jellyfin-web, without action. Also Green held in a segment, which it skips first
+// (src/segments.ts). Channel +/-, the digits and Pause repeat.
 function onKeyDown(e: KeyboardEvent): void {
     if (!e.isTrusted) return;
 
@@ -187,7 +190,7 @@ function onKeyDown(e: KeyboardEvent): void {
         if (isDialogOpen() || isTextInput(target) || !getPlayerVideo()) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        toggleStats();
+        if (!e.repeat) toggleStats();
         return;
     }
 
@@ -201,7 +204,7 @@ function onKeyDown(e: KeyboardEvent): void {
         if (element && !element.classList.contains('hide')) {
             e.preventDefault();
             e.stopImmediatePropagation();
-            element.click();
+            if (!e.repeat) element.click();
         }
         return;
     }
@@ -223,6 +226,7 @@ function onKeyDown(e: KeyboardEvent): void {
 
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (action && e.repeat) return;
     sendKey(code, e.repeat);
 }
 
