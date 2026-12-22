@@ -35,6 +35,15 @@ test('the file globs of the manifest', () => {
     assert.equal(new Set(CONTRACT.map((entry) => entry.what)).size, CONTRACT.length, 'each entry says what it checks');
 });
 
+test('no needle pins a name of the minifier: the CI build has others than a local one', () => {
+    // A name of one letter, out of the strings of the code (in a regular expression, \w has a backslash)
+    const minified = (needle: string | RegExp): string | undefined =>
+        /(?<![\\\w$])[a-zA-Z](?![\w$])/.exec((typeof needle === 'string' ? needle : needle.source).replace(/"[^"]*"/g, '""').replace(/'[^']*'/g, "''"))?.[0];
+    assert.equal(minified('"TvChannel"===e.Type'), 'e');
+    assert.equal(minified(/"TvChannel"===\w+\.Type/), undefined);
+    for (const { what, needle } of CONTRACT) assert.equal(minified(needle), undefined, what);
+});
+
 test('www/ has a jellyfin-web main bundle', { skip }, () => {
     assert.ok(bundleName, 'no main*.bundle.js in www/: did jellyfin-web rename it?');
 });

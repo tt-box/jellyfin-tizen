@@ -64,7 +64,7 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'the previous chapter button goes to the previous chapter', files: VIDEO_PLAYER, needle: /\.btnPreviousChapter"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.previousChapter\(\w+\)\}/ },
     { what: 'the next chapter button goes to the next chapter', files: VIDEO_PLAYER, needle: /\.btnNextChapter"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.nextChapter\(\w+\)\}/ },
     { what: 'the settings button of the player opens the playback settings', files: VIDEO_PLAYER, needle: '.btnVideoOsdSettings").addEventListener("click"' },
-    { what: 'on TV, a navigation key (ArrowUp of Info and of the OSD action) shows the video OSD', files: VIDEO_PLAYER, needle: /\.tv&&\w+\.\w+\.isNavigationKey\(\w\)\)\w\.shiftKey\|\|\w\(\)/ },
+    { what: 'on TV, a navigation key (the ArrowUp of the OSD action) shows the video OSD', files: VIDEO_PLAYER, needle: /\.tv&&\w+\.\w+\.isNavigationKey\(\w\)\)\w\.shiftKey\|\|\w\(\)/ },
 
     // Video resolution and HEVC of the Tizen settings (src/display.ts, src/profile.ts)
     { what: 'getDeviceProfile asks NativeShell at each call (each playback): the settings apply to the next one', files: MAIN, needle: /getDeviceProfile[\s\S]{0,250}?window\.NativeShell\.AppHost\.getDeviceProfile\(/ },
@@ -77,10 +77,31 @@ export const CONTRACT: readonly ContractEntry[] = [
     // Channel +/- and Live TV (src/channels.ts)
     { what: 'the rows with data-navcommands page 12 items on the pageup command', files: ANY, needle: /"pageup"===\w\?\(\w+\.\w+\.moveFocus\(\w\.target,this,"\."\+this\.getAttribute\("data-navcommands"\),-12\)/ },
     { what: 'the rows with data-navcommands page 12 items on the pagedown command', files: ANY, needle: /"pagedown"===\w&&\(\w+\.\w+\.moveFocus\(\w\.target,this,"\."\+this\.getAttribute\("data-navcommands"\),12\)/ },
-    { what: 'the commands of the input manager are "command" events with detail.command', files: MAIN, needle: 'new CustomEvent("command",{detail:{command:e},bubbles:!0,cancelable:!0})' },
-    { what: 'ApiClient.getLiveTvChannels asks LiveTv/Channels with the query', files: ANY, needle: 'key:"getLiveTvChannels",value:function(e){var t=this.getUrl("LiveTv/Channels",e||{})' },
+    { what: 'the commands of the input manager are "command" events with detail.command', files: MAIN, needle: /new CustomEvent\("command",\{detail:\{command:\w+\},bubbles:!0,cancelable:!0\}\)/ },
+    { what: 'ApiClient.getLiveTvChannels asks LiveTv/Channels with the query', files: ANY, needle: /key:"getLiveTvChannels",value:function\((\w)\)\{var \w=this\.getUrl\("LiveTv\/Channels",\1\|\|\{\}\)/ },
     { what: 'ApiClient.getCurrentUserId', files: ANY, needle: 'key:"getCurrentUserId"' },
-    { what: 'a Live TV channel plays as an item of Type TvChannel', files: VIDEO_PLAYER, needle: '"TvChannel"===e.Type' },
+    { what: 'a Live TV channel plays as an item of Type TvChannel', files: VIDEO_PLAYER, needle: /"TvChannel"===\w+\.Type/ },
+    { what: 'the grids are .itemsContainer', files: ANY, needle: '<div is="emby-itemscontainer" class="itemsContainer' },
+    { what: 'the rows have their items in a .scrollSlider', files: ANY, needle: 'this.querySelector(".scrollSlider")' },
+
+    // Local quality on Ethernet (src/network.ts): "<key>-<media type>-<in the local network>"
+    { what: 'the bandwidth test setting is enableautobitratebitrate-<type>-<in network>', files: MAIN, needle: /key:"enableAutomaticBitrateDetection",value:function\((\w),(\w),\w\)\{[^}]{0,40}?"enableautobitratebitrate-"\+\2\+"-"\+\1\b/ },
+    { what: 'the maximum bitrate setting is maxbitrate-<type>-<in network>, 1.5 Mbps without a value', files: MAIN, needle: /key:"maxStreamingBitrate",value:function\((\w),(\w),\w\)\{[^}]{0,40}?"maxbitrate-"\+\2\+"-"\+\1\b[^}]{0,160}?parseInt\(this\.get\(\w\)\|\|"0",10\)\|\|(?:15e5|1500000)\b/ },
+
+    // Blurhash placeholders (src/blurhash.ts): the lazy loader of the images
+    { what: 'a blurhash canvas has the class blurhash-canvas and is inserted just before its image', files: ANY, needle: /\w\.classList\.add\("blurhash-canvas"\),(\w)\.parentNode\.insertBefore\(\w,\1\)/ },
+    { what: 'a loaded image has no data-src anymore, and the class lazy-image-fadein or lazy-image-fadein-fast', files: ANY, needle: /\.removeAttribute\("data-src"\),[^;]{0,60}\.classList\.add\("lazy-image-fadein-fast"\):\w\.classList\.add\("lazy-image-fadein"\)/ },
+    { what: 'an unloaded image has its data-src again, and no fade-in class', files: ANY, needle: /\.setAttribute\("data-src",\w\),\w\.classList\.remove\("lazy-image-fadein-fast","lazy-image-fadein"\)/ },
+
+    // Voice control (src/voice.ts), with the chapter buttons above
+    { what: 'the previous track button goes to the previous item', files: VIDEO_PLAYER, needle: /\.btnPreviousTrack"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.previousTrack\(\w+\)\}/ },
+    { what: 'the next track button goes to the next item', files: VIDEO_PLAYER, needle: /\.btnNextTrack"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.nextTrack\(\w+\)\}/ },
+    { what: 'the track buttons are hidden with one item in the queue', files: VIDEO_PLAYER, needle: /\.length>1&&[^;]{0,80}\.btnPreviousTrack"\)[^;]{0,60}\.btnNextTrack"\)[^;]{0,20}\.classList\.remove\("hide"\)/ },
+    { what: 'SetSubtitleStreamIndex has its index in Arguments.Index', files: MAIN, needle: /case"SetSubtitleStreamIndex":this\.setSubtitleStreamIndex\(parseInt\(\w\.Arguments\.Index,10\)/ },
+    { what: 'search page route /search', files: MAIN, needle: '{path:"search"' },
+    { what: 'the search page reads its words in the query parameter', files: 'search.*.js', needle: /\("query"\)[^]{0,400}?id:"searchPage"/ },
+    { what: 'a card has the class card', files: ANY, needle: '{card:!0' },
+    { what: 'a card is a button on TV, its aria-label the name of the item', files: ANY, needle: /"button"===\w+\?\([^;]{0,60} aria-label="[^;]{0,20}\.Name\)/ },
 
     // Background restart (src/background.ts)
     { what: 'the playback manager reports the start', files: MAIN, needle: /,"reportPlaybackStart"\)/ },
