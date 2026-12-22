@@ -22,6 +22,9 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'screensaver', find: 'const SCREEN_SAVER_CALL_TIMEOUT = 10000;', replace: 'const SCREEN_SAVER_CALL_TIMEOUT = 20000;', why: 'a call without answer is given up after 10 s' },
     { part: 'screensaver', find: '        if (settled)\n            return false;\n', replace: '', why: 'a late answer, after the guard, changes nothing' },
 
+    // Long background (src/background.ts)
+    { part: 'background', find: "            media.pause();\n            restartServerStream(", replace: "            restartServerStream(", why: 'the stopped stream Tizen plays again is paused until the new playback' },
+
     // Playback reports (src/background.ts)
     { part: 'background', find: '        reportCheck = 0;\n        // Paused', replace: '        // Paused', why: 'a playback paused at the check is checked again from its next playing' },
     { part: 'background', find: 'if (!api || trackedClients.has(api))', replace: 'if (!api)', why: 'the reports are hooked once per API client' },
@@ -198,7 +201,8 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'settings', find: '    showSendLogResult(dialog, text.sending);\n', replace: '', why: 'the sending of the diagnostic log is announced' },
     { part: 'voice', find: "onupdatestate: () => (getPlayerVideo() ? 'Player' : 'None'),", replace: "onupdatestate: () => 'Player',", why: 'outside the player the assistant is told so' },
     { part: 'voice', find: '    if (!isVideoPage())\n        return undefined;\n', replace: '', why: 'the voice commands of the player only apply in the player' },
-    { part: 'voice', find: "find((video) => !!video.currentSrc)", replace: 'find(() => true)', why: 'a video without source is not playing' },
+    { part: 'voice', find: "find((video) => !!video.currentSrc && video.networkState !== HTMLMediaElement.NETWORK_EMPTY)", replace: 'find(() => true)', why: 'a video without source is not playing' },
+    { part: 'voice', find: " && video.networkState !== HTMLMediaElement.NETWORK_EMPTY)", replace: ')', why: 'a stopped player, whose currentSrc stays, is not playing' },
     { part: 'voice', find: 'return seekTo(video, video.currentTime + sign * seconds);', replace: 'return seekTo(video, video.currentTime + seconds);', why: 'skip back goes back' },
     { part: 'voice', find: 'video.currentTime = Math.min(Math.max(0, seconds), end);', replace: 'video.currentTime = seconds;', why: 'a seek stays within the video' },
     { part: 'voice', find: 'Number.isFinite(video.duration) ? video.duration : Infinity', replace: 'video.duration', why: 'a video without known duration is not capped' },

@@ -96,6 +96,14 @@ test('a server stream is played again from its position, with its streams, from 
     assert.equal(after.media.paused, true); // until the new playback starts
 });
 
+test('Tizen plays the stopped stream before the app is visible: paused at once, only the new playback plays', async () => {
+    const { adapter, media } = playback({ src: SERVER_STREAM, deliver: false });
+    await background(adapter, media, 600_000, { resumedByTizen: true });
+    assert.equal(media.paused, true);
+    await adapter.advance(8 * 8_000 - 1); // while the command is sent again
+    assert.equal(media.paused, true);
+});
+
 test('the streams of the last report are used: reportPlaybackStart too', async () => {
     const { adapter, media, requests } = playback({ src: SERVER_STREAM, report: 'reportPlaybackStart' });
     await background(adapter, media, 600_000);

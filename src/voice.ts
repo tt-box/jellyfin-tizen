@@ -18,10 +18,11 @@ function getVoiceInteraction(): VoiceInteraction | undefined {
     return typeof webapis !== 'undefined' ? webapis?.voiceinteraction : undefined;
 }
 
-// The video of the player of jellyfin-web, when it plays one
+// The video of the player of jellyfin-web, when it plays one: once stopped, currentSrc keeps its last
+// source and only networkState tells there is none
 function getPlayerVideo(): HTMLVideoElement | undefined {
     if (!isVideoPage()) return undefined;
-    return Array.from(document.querySelectorAll('video')).find((video) => !!video.currentSrc);
+    return Array.from(document.querySelectorAll('video')).find((video) => !!video.currentSrc && video.networkState !== HTMLMediaElement.NETWORK_EMPTY);
 }
 
 function sendPlayerKey(key: string): boolean {

@@ -31,6 +31,20 @@ test('the adapter listens to the voice assistant, the player state in the player
     assert.equal(adapter.voice('onupdatestate'), 'None');
 });
 
+test('a stopped player still in its page: not a video, though Chromium keeps its currentSrc', () => {
+    const { adapter, media } = player();
+    media.empty();
+    assert.notEqual(media.currentSrc, '');
+    assert.equal(adapter.voice('onupdatestate'), 'None');
+    assert.equal(adapter.voice('onskipforward', 30), false);
+    assert.equal(adapter.voice('onplay'), false);
+    assert.deepEqual(media.seeks, []);
+    assert.deepEqual(sentKeys(adapter), []);
+    // The next video, before its first frame
+    media.currentSrc = 'http://thor/jellyfin/Videos/2/stream';
+    assert.equal(adapter.voice('onupdatestate'), 'Player');
+});
+
 test('play, pause, stop, exit, fast forward and rewind are the media keys of jellyfin-web', () => {
     const { adapter } = player();
     for (const name of ['onplay', 'onpause', 'onstop', 'onexit', 'onfastforward', 'onrewind']) assert.equal(adapter.voice(name), true, name);
