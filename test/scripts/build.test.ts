@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { rename, rm } from 'node:fs/promises';
-import { build, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, parseBuildSettings, replaceDir, stripBareCoreJsImports, type SwapOps, transformIndex, UserError } from '../../scripts/build.ts';
+import { build, checkBuiltApp, checkWebTarget, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, parseBuildSettings, replaceDir, stripBareCoreJsImports, type SwapOps, transformIndex, UserError } from '../../scripts/build.ts';
 
 const INDEX = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Jellyfin</title></head>
 <body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js"></script></body></html>`;
@@ -91,7 +91,7 @@ function makeDist(root: string, { version = '12.4.0', glue = true }: { version?:
     const dist = path.join(root, 'dist');
     mkdirSync(dist, { recursive: true });
     writeFileSync(path.join(dist, 'index.html'), MAIN_INDEX);
-    writeFileSync(path.join(dist, 'main.jellyfin.bundle.js'), version ? `n.AppHost.getDeviceProfile(a,"${version}")` : 'var x;');
+    writeFileSync(path.join(dist, 'main.jellyfin.bundle.js'), version ? `n.AppHost.getDeviceProfile(a,"${version}");const f=()=>1;` : 'var x;');
     if (glue) writeFileSync(path.join(dist, 'libbitsub.abc.js'), 'import"core-js/modules/es.array.at.js";var glue=1;');
     writeFileSync(path.join(dist, 'serviceworker.js'), 'self.x=1;');
     return dist;
@@ -321,5 +321,24 @@ test('jellyfin-web.build.json is checked', () => {
         ['{"browserslist": "chrome >= 94", "useSystemFonts": 1}', /useSystemFonts/]
     ] as const) {
         assert.throws(() => parseBuildSettings(text), (error) => error instanceof UserError && message.test(error.message), text);
+    }
+});
+
+test('a jellyfin-web built for old browsers is refused, by the build and in a www/ built before', async () => {
+    checkWebTarget('const f=()=>1;');
+    const old = (error: unknown): boolean => error instanceof UserError && error.message.includes('BROWSERSLIST');
+    assert.throws(() => checkWebTarget('var f=function(){return 1};'), old);
+    const root = tmp();
+    try {
+        const dist = makeDist(root);
+        const out = path.join(root, 'www');
+        await assert.rejects(checkBuiltApp(out), (error) => error instanceof UserError && error.message.includes('www/ is not built'));
+        await build(dist, out, { expectedVersion: 'v12.4' });
+        await checkBuiltApp(out);
+        for (const dir of [dist, out]) writeFileSync(path.join(dir, 'main.jellyfin.bundle.js'), 'n.AppHost.getDeviceProfile(a,"12.4.0");');
+        await assert.rejects(checkBuiltApp(out), old);
+        await assert.rejects(build(dist, out, { expectedVersion: 'v12.4' }), old);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
     }
 });
