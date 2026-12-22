@@ -4,7 +4,8 @@
  * Each entry: what it is, the www/ files to search (a glob on the file name, * for any characters)
  * and a needle, a string or a regular expression on the minified code. A needle is the shortest
  * code that still shows the behaviour: when jellyfin-web changes it, check the adapter, then the
- * needle.
+ * needle. The build of the CI (Chromium 130, with arrow functions and methods) and a local one do not
+ * have the same minified code: a needle has to match both.
  */
 export interface ContractEntry {
     what: string;
@@ -65,7 +66,7 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'jellyfin-web finds the open dialog with the selector of the adapter', files: MAIN, needle: '".dialogContainer .dialog.opened"' },
 
     // Exit asked by Back (src/keys.ts, src/shell.ts)
-    { what: 'Back without a previous page asks the exit', files: MAIN, needle: /back:function\(\)\{\w+\.appRouter\.canGoBack\(\)\?\w+\.appRouter\.back\(\):\w+\.\w+\.supports\(\w+\.\w+\.Exit\)&&\w+\.\w+\.exit\(\)\}/ },
+    { what: 'Back without a previous page asks the exit', files: MAIN, needle: /back:(?:function\(\)|\(\)=>)\{\w+\.appRouter\.canGoBack\(\)\?\w+\.appRouter\.back\(\):\w+\.\w+\.supports\(\w+\.\w+\.Exit\)&&\w+\.\w+\.exit\(\)\}/ },
     { what: 'in the app, the exit is confirmed by an action sheet: only "yes" exits', files: MAIN, needle: /title:\w+\.\w+\.translate\("MessageConfirmAppExit"\),items:\[\{id:"yes",[^\]]*\{id:"no",[^\]]*\]\}\)\.then\(\(function\(\w\)\{"yes"===\w&&\w+\(\)\}\)\)/ },
     { what: 'an action sheet button has the id of its item in data-id', files: ANY, needle: /actionSheetMenuItem"[\s\S]{0,900}?data-id="'\+\(null==/ },
 
@@ -96,8 +97,8 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'the rows have their items in a .scrollSlider', files: ANY, needle: 'this.querySelector(".scrollSlider")' },
 
     // Local quality on Ethernet (src/network.ts): "<key>-<media type>-<in the local network>"
-    { what: 'the bandwidth test setting is enableautobitratebitrate-<type>-<in network>', files: MAIN, needle: /key:"enableAutomaticBitrateDetection",value:function\((\w),(\w),\w\)\{[^}]{0,40}?"enableautobitratebitrate-"\+\2\+"-"\+\1\b/ },
-    { what: 'the maximum bitrate setting is maxbitrate-<type>-<in network>, 1.5 Mbps without a value', files: MAIN, needle: /key:"maxStreamingBitrate",value:function\((\w),(\w),\w\)\{[^}]{0,40}?"maxbitrate-"\+\2\+"-"\+\1\b[^}]{0,160}?parseInt\(this\.get\(\w\)\|\|"0",10\)\|\|(?:15e5|1500000)\b/ },
+    { what: 'the bandwidth test setting is enableautobitratebitrate-<type>-<in network>', files: MAIN, needle: /enableAutomaticBitrateDetection(?:",value:function)?\((\w),(\w),\w\)\{[^}]{0,40}?"enableautobitratebitrate-"\+\2\+"-"\+\1\b/ },
+    { what: 'the maximum bitrate setting is maxbitrate-<type>-<in network>, 1.5 Mbps without a value', files: MAIN, needle: /maxStreamingBitrate(?:",value:function)?\((\w),(\w),\w\)\{[^}]{0,40}?"maxbitrate-"\+\2\+"-"\+\1\b[^}]{0,160}?parseInt\(this\.get\(\w\)\|\|"0",10\)\|\|(?:15e5|1500000)\b/ },
 
     // Blurhash placeholders (src/blurhash.ts): the lazy loader of the images
     { what: 'a blurhash canvas has the class blurhash-canvas and is inserted just before its image', files: ANY, needle: /\w\.classList\.add\("blurhash-canvas"\),(\w)\.parentNode\.insertBefore\(\w,\1\)/ },
@@ -107,7 +108,7 @@ export const CONTRACT: readonly ContractEntry[] = [
     // Voice control (src/voice.ts), with the chapter buttons above
     { what: 'the previous track button goes to the previous item', files: VIDEO_PLAYER, needle: /\.btnPreviousTrack"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.previousTrack\(\w+\)\}/ },
     { what: 'the next track button goes to the next item', files: VIDEO_PLAYER, needle: /\.btnNextTrack"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.nextTrack\(\w+\)\}/ },
-    { what: 'the track buttons are hidden with one item in the queue', files: VIDEO_PLAYER, needle: /\.length>1&&[^;]{0,80}\.btnPreviousTrack"\)[^;]{0,60}\.btnNextTrack"\)[^;]{0,20}\.classList\.remove\("hide"\)/ },
+    { what: 'the track buttons are hidden with one item in the queue', files: VIDEO_PLAYER, needle: /\.length>1(?:&&|\)\{)[^;]{0,80}\.btnPreviousTrack"\)[^;]{0,60}\.btnNextTrack"\)[,;]\w+\.classList\.remove\("hide"\)/ },
     { what: 'SetSubtitleStreamIndex has its index in Arguments.Index', files: MAIN, needle: /case"SetSubtitleStreamIndex":this\.setSubtitleStreamIndex\(parseInt\(\w\.Arguments\.Index,10\)/ },
     { what: 'search page route /search', files: MAIN, needle: '{path:"search"' },
     { what: 'the search page reads its words in the query parameter', files: 'search.*.js', needle: /\("query"\)[^]{0,400}?id:"searchPage"/ },
@@ -126,15 +127,15 @@ export const CONTRACT: readonly ContractEntry[] = [
 
     // Volume commands of the remote control apps (src/volume.ts)
     { what: 'jellyfin-apiclient opens its socket with new WebSocket on the socket endpoint of the server', files: ANY, needle: /this\.getUrl\("socket"\)[\s\S]{0,300}?new WebSocket\(/ },
-    { what: 'the SDK socket is on the socket endpoint of the server', files: ANY, needle: /this\.webSocket=new \w+\.\w+\(this\.accessToken\?this\.getUri\(\w+\.MD,/ },
-    { what: 'the socket endpoint of the SDK is "socket"', files: ANY, needle: /MD:function\(\)\{return (\w)\}[\s\S]{0,1500}?var \1="socket"/ },
+    { what: 'the SDK socket is on the socket endpoint of the server', files: ANY, needle: /this\.webSocket=new \w+\.\w+\(this\.accessToken\?this\.getUri\((?:"socket"|\w+\.MD),/ },
+    { what: 'the socket endpoint of the SDK is "socket"', files: ANY, needle: /this\.getUri\("socket",|MD:(?:function\(\)\{return |\(\)=>)(\w)\b[\s\S]{0,1500}?(?:var|const|let) \1="socket"/ },
     { what: 'the SDK opens its socket with new WebSocket', files: ANY, needle: 'this.socket=new WebSocket(this.url.toString())' },
-    { what: 'a GeneralCommand message has the command (Name) in its Data', files: MAIN, needle: /\.GeneralCommand\],\(?function\(\w\)\{return function\(\w,\w\)\{switch\(console\.debug\("Received command: "\+\w\.Name\),\w\.Name\)[\s\S]{0,4000}?\}\(\w\.Data,\w\)\}\)\)/ },
+    { what: 'a GeneralCommand message has the command (Name) in its Data', files: MAIN, needle: /\.GeneralCommand\],\(?(?:function\(\w\)\{return function(?=[\s\S]{0,4000}?\}\(\w\.Data,\w\)\}\)\))|\(\{Data:(\w)\}\)=>function(?=[\s\S]{0,4000}?\}\(\1,\w\)\)))\(\w,\w\)\{switch\(console\.debug\("Received command: "\+\w\.Name\),\w\.Name\)/ },
     { what: 'SetVolume has its volume in Arguments.Volume', files: MAIN, needle: /case"SetVolume":(?:\w+\(\),)?\w+\.\w+\.setVolume\(\w+\.Arguments\.Volume\)/ },
     { what: 'a local player with PhysicalVolumeControl has no volume of its own', files: MAIN, needle: /function \w+\(\w\)\{return \w\.isLocalPlayer&&\w+\.\w+\.supports\(\w+\.\w+\.PhysicalVolumeControl\)\}/ },
     { what: 'setVolume is ignored for such a player: the adapter applies it to the TV', files: MAIN, needle: /\.setVolume=function\(\w,\w\)\{\(\w=\w\|\|\w\._currentPlayer\)&&!\w+\(\w\)&&\w\.setVolume\(\w\)\}/ },
     { what: 'volumeUp is ignored for such a player: the adapter applies it to the TV', files: MAIN, needle: /\.volumeUp=function\(\w\)\{\(\w=\w\|\|\w\._currentPlayer\)&&!\w+\(\w\)&&\w\.volumeUp/ },
-    { what: 'setMute is not: the adapter keeps the mute commands it applies from jellyfin-web', files: MAIN, needle: /key:"setMute",value:function\(\w\)\{var \w=arguments\.length>1&&void 0!==arguments\[1\]\?arguments\[1\]:this\._currentPlayer;\w&&\w\.setMute\(\w\)\}/ },
+    { what: 'setMute is not: the adapter keeps the mute commands it applies from jellyfin-web', files: MAIN, needle: /setMute(?:",value:function\(\w\)\{var \w=arguments\.length>1&&void 0!==arguments\[1\]\?arguments\[1\]:|\(\w,\w=)this\._currentPlayer(?:;|\)\{)\w&&\w\.setMute\(\w\)\}/ },
     { what: 'a message of the server has a MessageId, the same on each socket (jellyfin-apiclient skips the copies)', files: ANY, needle: /(\w)=\w\.MessageId;if\(\1\)\{if\(\w\[\1\]\)return;/ },
     { what: 'the playback reports carry VolumeLevel and IsMuted of the player', files: MAIN, needle: /PlayState\.VolumeLevel=\w\.getVolume\(\),\w\.PlayState\.IsMuted=\w\.isMuted\(\)/ },
 
