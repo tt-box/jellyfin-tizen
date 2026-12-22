@@ -14,19 +14,6 @@ on:
         description: Commit to build
         type: string
         default: ''
-      require_samsung:
-        description: Fail instead of signing with a temporary certificate when the Samsung certificate secrets are missing
-        type: boolean
-        default: false
-    secrets:
-      TIZEN_AUTHOR_P12:
-        required: false
-      TIZEN_AUTHOR_PASSWORD:
-        required: false
-      TIZEN_DISTRIBUTOR_P12:
-        required: false
-      TIZEN_DISTRIBUTOR_PASSWORD:
-        required: false
 
 permissions:
   contents: read
@@ -37,13 +24,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
-  TIZEN_STUDIO_VER: '6.1'
-  # SHA-256 of web-cli_Tizen_Studio_6.1_ubuntu-64.bin: update it with TIZEN_STUDIO_VER
-  TIZEN_STUDIO_SHA256: 7f33fe09eda4eb5d50463cf997e8f676d455060720470070ae1932994413aaf4
   ACTIONLINT_VERSION: 1.7.12
 
 jobs:
-  # Maintain builds and signs maintain/next, then fast-forwards master to it. With a SYNC_TOKEN (a
+  # Maintain builds maintain/next, then fast-forwards master to it. With a SYNC_TOKEN (a
   # PAT) that fast-forward is a push, which starts this workflow on the very commit Maintain just
   # built: Maintain marks such a commit with a "Maintain / build" success status before moving
   # master (its publish job), and the push run then skips its jobs. Only a push is checked; the
@@ -69,7 +53,7 @@ jobs:
             | grep -qx true && echo true || echo false)
           echo "built=$built" >> "$GITHUB_OUTPUT"
           if [ "$built" = "true" ]; then
-            echo "Commit ${GITHUB_SHA:0:7} already built and signed by Maintain: build skipped" >> "$GITHUB_STEP_SUMMARY"
+            echo "Commit ${GITHUB_SHA:0:7} already built by Maintain: build skipped" >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # Workflow and shell script checks (actionlint runs shellcheck on the run: blocks too)
@@ -89,7 +73,7 @@ jobs:
       - name: shellcheck
         run: shellcheck .github/scripts/*.sh
 
-  # Builds www/ without any secret: npm runs third-party install scripts here
+  # Builds the app and its unsigned WGT without any secret: npm runs third-party install scripts here
   web:
     needs: gate
     if: needs.gate.outputs.built != 'true'
@@ -151,7 +135,7 @@ jobs:
       - name: Build Jellyfin Tizen
         working-directory: jellyfin-tizen
         run: |
-          # Its dev dependencies need no install script: none runs for the app that gets signed
+          # Its dev dependencies need no install script: none runs for the app
           npm ci --no-audit --ignore-scripts
           JELLYFIN_WEB_DIR=../jellyfin-web/dist npm run build
           npm run typecheck
@@ -174,156 +158,18 @@ jobs:
           # The staging marker is for stage.ts only, not part of the app
           rm ../app/.staged
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app
-          path: app
-          retention-days: 1
-
-  # Signs the app: no npm and no code from the repository runs here
-  package:
-    needs: web
-    runs-on: ubuntu-latest
-    # The signing secrets can be restricted to master with this environment (none for pull requests)
-    environment: ${{ github.event_name != 'pull_request' && 'signing' || '' }}
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: app
-          path: app
-
-      # Only the installer is cached: it is checked against its SHA-256 at every run, and the installed
-      # CLI never comes from a cache another job could have written
-      - uses: actions/cache@v6
-        with:
-          path: ~/tizen-installer
-          key: tizen-cli-installer-${{ env.TIZEN_STUDIO_VER }}-${{ env.TIZEN_STUDIO_SHA256 }}
-
-      - name: Install Tizen CLI
+      # Unsigned, as everything uploaded or published: the Samsung distributor certificate, copied in
+      # the signature of a WGT, holds the e-mail address of its owner and the DUIDs of the TVs.
+      # npm run deploy signs it with the certificate of the user before the install.
+      - name: Package the unsigned WGT
         run: |
-          installer="$HOME/tizen-installer/tizen.bin"
-          if [ ! -f "$installer" ]; then
-            mkdir -p "$HOME/tizen-installer"
-            curl -fsSL -o "$installer" "https://download.tizen.org/sdk/Installer/tizen-studio_${TIZEN_STUDIO_VER}/web-cli_Tizen_Studio_${TIZEN_STUDIO_VER}_ubuntu-64.bin"
-          fi
-          echo "$TIZEN_STUDIO_SHA256  $installer" | sha256sum -c -
-          chmod +x "$installer"
-          "$installer" --accept-license "$HOME/tizen-studio"
-
-      - name: Add Tizen CLI to the PATH
-        run: echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
-
-      - name: Package WGT
-        env:
-          # Samsung certificate (author + distributor with the TV DUIDs), never given to pull requests
-          AUTHOR_P12: ${{ github.event_name != 'pull_request' && secrets.TIZEN_AUTHOR_P12 || '' }}
-          AUTHOR_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TIZEN_AUTHOR_PASSWORD || '' }}
-          DIST_P12: ${{ github.event_name != 'pull_request' && secrets.TIZEN_DISTRIBUTOR_P12 || '' }}
-          DIST_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TIZEN_DISTRIBUTOR_PASSWORD || '' }}
-          REQUIRE_SAMSUNG: ${{ inputs.require_samsung || false }}
-        run: |
-          if [ -n "$AUTHOR_P12" ] && [ -n "$AUTHOR_PASSWORD" ] && [ -n "$DIST_P12" ] && [ -n "$DIST_PASSWORD" ]; then
-            echo "Signing with the Samsung certificate"
-            echo "$AUTHOR_P12" | base64 -d > "$RUNNER_TEMP/author.p12"
-            echo "$DIST_P12" | base64 -d > "$RUNNER_TEMP/distributor.p12"
-            tizen security-profiles add -n Jellyfin -a "$RUNNER_TEMP/author.p12" -p "$AUTHOR_PASSWORD" \
-              -d "$RUNNER_TEMP/distributor.p12" -dp "$DIST_PASSWORD"
-            # The Samsung certificates expire: warned 60 days before, the build goes on
-            check_expiry() {
-              local end days
-              end=$(openssl pkcs12 -in "$1" -passin "env:$2" -nokeys -clcerts -legacy 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null \
-                || openssl pkcs12 -in "$1" -passin "env:$2" -nokeys -clcerts 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null) || true
-              end=${end#notAfter=}
-              if [ -z "$end" ]; then
-                echo "::warning::Cannot read the expiry date of the Samsung $3 certificate"
-                return
-              fi
-              days=$(( ($(date -d "$end" +%s) - $(date +%s)) / 86400 ))
-              echo "Samsung $3 certificate valid until $end ($days days)"
-              if [ "$days" -lt 60 ]; then
-                echo "::warning::The Samsung $3 certificate expires in $days days ($end): renew it in the Certificate Manager of Tizen Studio, then update the secrets."
-              fi
-            }
-            check_expiry "$RUNNER_TEMP/author.p12" AUTHOR_PASSWORD author
-            check_expiry "$RUNNER_TEMP/distributor.p12" DIST_PASSWORD distributor
-          elif [ "$REQUIRE_SAMSUNG" = "true" ]; then
-            echo "::error::Samsung certificate secrets missing (TIZEN_AUTHOR_P12, TIZEN_AUTHOR_PASSWORD, TIZEN_DISTRIBUTOR_P12, TIZEN_DISTRIBUTOR_PASSWORD): a release signed otherwise cannot be installed on the TV."
-            exit 1
-          else
-            echo "::warning::No Samsung certificate: temporary Tizen certificate, this WGT cannot be installed on a recent Samsung TV."
-            AUTHOR_PASSWORD=$(openssl rand -hex 16)
-            echo "::add-mask::$AUTHOR_PASSWORD"
-            DIST_PASSWORD=tizenpkcs12passfordsigner
-            tizen certificate -a Jellyfin -p "$AUTHOR_PASSWORD" -n Jellyfin -f author
-            cp "$HOME/tizen-studio-data/keystore/author/author.p12" "$RUNNER_TEMP/author.p12"
-            tizen security-profiles add -n Jellyfin -a "$RUNNER_TEMP/author.p12" -p "$AUTHOR_PASSWORD"
-          fi
-          export AUTHOR_PASSWORD DIST_PASSWORD
-
-          # Without a keyring the CLI cannot read the .pwd files: store the passwords inline.
-          python3 - <<'PY'
-          import os, re
-          from xml.sax.saxutils import escape
-          p = os.path.expanduser("~/tizen-studio-data/profile/profiles.xml")
-          x = open(p).read()
-          def fix(m):
-              item = m.group(0)
-              if 'distributor="0"' in item:
-                  pw = os.environ["AUTHOR_PASSWORD"]
-              elif 'distributor="1"' in item:
-                  pw = os.environ["DIST_PASSWORD"]
-              else:
-                  return item
-              # XML attribute: a password with & < > or " must not break the file
-              value = escape(pw, {'"': "&quot;"})
-              return re.sub(r'password="[^"]*"', lambda _: f'password="{value}"', item)
-          x = re.sub(r'<profileitem [^>]*/>', fix, x)
-          open(p, "w").write(x)
-          PY
-          tizen cli-config "profiles.path=$HOME/tizen-studio-data/profile/profiles.xml"
-
-          # The Tizen CLI may prompt (passwords, overwrite): answer it through a pseudo-terminal
-          python3 - <<'PY'
-          import os, pty, sys
-          answers = [
-              (b"Author password:", os.environ["AUTHOR_PASSWORD"].encode()),
-              (b"Distributor1 password:", os.environ["DIST_PASSWORD"].encode()),
-              (b"Yes: (Y), No: (N) ?", b"N"),
-          ]
-          pid, fd = pty.fork()
-          if pid == 0:
-              os.execvp("tizen", ["tizen", "package", "-t", "wgt", "-s", "Jellyfin", "-o", os.getcwd() + "/release", "--", "app"])
-          pending = b""
-          while True:
-              try:
-                  data = os.read(fd, 4096)
-              except OSError:
-                  break
-              if not data:
-                  break
-              sys.stdout.buffer.write(data)
-              sys.stdout.flush()
-              pending += data
-              for prompt, answer in answers:
-                  if prompt in pending:
-                      os.write(fd, answer + b"\r")
-                      pending = pending.split(prompt, 1)[1]
-          _, status = os.waitpid(pid, 0)
-          sys.exit(os.waitstatus_to_exitcode(status))
-          PY
-          ls -l release/Jellyfin.wgt
-
-      - name: Remove the certificates
-        if: always()
-        run: rm -f "$RUNNER_TEMP/author.p12" "$RUNNER_TEMP/distributor.p12" "$HOME/tizen-studio-data/profile/profiles.xml"
-
-      - name: Tizen CLI log
-        if: failure()
-        run: cat "$HOME/tizen-studio-data/cli/logs/cli.log" || true
+          (cd app && zip -qrX ../Jellyfin.wgt .)
+          # Fails on a signature or a certificate in the WGT
+          node jellyfin-tizen/scripts/wgt.ts Jellyfin.wgt
 
       - uses: actions/upload-artifact@v7
         with:
           name: Jellyfin-wgt
-          path: release/Jellyfin.wgt
-          # A pull request WGT has a temporary certificate: no TV installs it
+          path: Jellyfin.wgt
+          if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 3 || 14 }}

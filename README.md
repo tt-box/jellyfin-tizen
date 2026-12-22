@@ -72,7 +72,7 @@ Hold the microphone key of the remote and speak: **play, pause, stop, skip forwa
 
 ### 🧪 Built like a product
 
-A typed adapter with **300+ tests** on fake Tizen APIs (every limit tested on both sides), coverage gates, **mutation testing**, a **contract test** against the built Jellyfin Web (what the adapter relies on is still there), Jellyfin Web **followed daily** and **signed releases with build provenance**. → [Project layout](#project-layout)
+A typed adapter with **300+ tests** on fake Tizen APIs (every limit tested on both sides), coverage gates, **mutation testing**, a **contract test** against the built Jellyfin Web (what the adapter relies on is still there), Jellyfin Web **followed daily** and **releases with build provenance**. → [Project layout](#project-layout)
 
 ## Requirements
 
@@ -80,7 +80,7 @@ A typed adapter with **300+ tests** on fake Tizen APIs (every limit tested on bo
 - A **Samsung certificate** whose distributor certificate lists the DUID of the TV: recent TVs only install a WGT signed with one (a Tizen certificate is only enough for the emulator). See [Getting Started](#getting-started).
 - A Jellyfin server you trust: the server and its plugins run code in the app, with its Tizen privileges.
 
-> The releases of this repository are signed for the TVs of its author: on another TV, [build the WGT](#build-process) with your own certificate.
+> The releases of this repository are **unsigned**: `npm run deploy -- --release` checks their provenance and signs them with your own certificate before the install (see [Quick deploy](#quick-deploy)).
 
 ## Independent project
 
@@ -301,13 +301,13 @@ TIZEN_HOME=C:\tizen-studio
 
 ```sh
 TV_IP=192.168.1.50 npm run deploy                         # package www/ with the active certificate profile, install and launch
-TV_IP=192.168.1.50 npm run deploy -- ~/Downloads/Jellyfin.wgt  # install a WGT built by the CI
+TV_IP=192.168.1.50 npm run deploy -- ~/Downloads/Jellyfin.wgt  # install a WGT built by the CI (signed first: it is unsigned)
 TV_IP=192.168.1.50 npm run deploy -- --debug                 # launch it with the web inspector: open the printed URL in Chrome
 TV_IP=192.168.1.50 npm run deploy -- --logs                  # the same, and print the console of the app here (Ctrl+C to stop)
-TV_IP=192.168.1.50 npm run deploy -- --release               # install the latest GitHub release (--release=v12.4.3 for another one)
+TV_IP=192.168.1.50 npm run deploy -- --release               # sign and install the latest GitHub release (--release=v12.4.4 for another one)
 ```
 
-> `TIZEN_PROFILE` selects another security profile. The Tizen CLI output (and its password prompts, if the profile has no saved password) is shown as it comes. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID. `--logs` uses the inspector connection: close a Chrome DevTools opened on the app first. `--release` needs the [GitHub CLI](https://cli.github.com/) (logged in): it downloads `Jellyfin.wgt` of the release and checks its build provenance (`gh attestation verify`) before the install; `RELEASE_REPO` selects another repository.
+> `TIZEN_PROFILE` selects another security profile. The Tizen CLI output (and its password prompts, if the profile has no saved password) is shown as it comes. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID. `--logs` uses the inspector connection: close a Chrome DevTools opened on the app first. `--release` needs the [GitHub CLI](https://cli.github.com/) (logged in): it downloads `Jellyfin.wgt` of the release and checks its build provenance (`gh attestation verify`), then signs it here with the security profile (`tizen package -t wgt -- Jellyfin.wgt`, in a temporary directory removed after the install); `RELEASE_REPO` selects another repository. A given WGT is signed the same way when it holds no signature. A WGT whose file names would be unzipped outside its directory is refused.
 
 ### Deploy to Emulator
 
@@ -391,7 +391,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 
 ### Build
 
-`npm run build` makes `www/` (Jellyfin Web + the adapter, compiled by the build itself); the CI then signs it into `Jellyfin.wgt`.
+`npm run build` makes `www/` (Jellyfin Web + the adapter, compiled by the build itself); the CI then zips it into an unsigned `Jellyfin.wgt`, signed by `npm run deploy` on your computer.
 
 | Step | Command | File | Input → output |
 | --- | --- | --- | --- |
@@ -402,10 +402,10 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | Version | `npm run version:set -- 12.4.3` | `scripts/set-version.ts` | `package.json`, `package-lock.json`, `config.xml` |
 | Stage | `npm run stage -- .buildResult` | `scripts/stage.ts` | app files + `service/` + `www/` → a fresh directory to package, with a `.staged` marker (used by deploy and the CI) |
 | Package | `tizen package -t wgt` | `config.xml`, `index.html`, `icon.png`, `service/service.js` | `.buildResult/` (app files + `service/` + `www/`) → `Jellyfin.wgt`, signed with the security profile |
-| Deploy | `npm run deploy [-- --debug\|--logs] [app.wgt\|--release[=tag]]` | `scripts/deploy.ts` | adapter + stage + package (or a given WGT, or a GitHub release with its provenance checked) → TV in Developer Mode, launched (with the web inspector, or its console printed) |
-| CI build | push, pull request | `.github/workflows/build.yml` | lint (actionlint, shellcheck) → Jellyfin Web (cached) + app + tests (coverage; mutants are local only) → WGT signed with the Samsung certificate (`signing` environment); a push of a commit Maintain already built is skipped |
+| Deploy | `npm run deploy [-- --debug\|--logs] [app.wgt\|--release[=tag]]` | `scripts/deploy.ts` | adapter + stage + package (or a given WGT, or a GitHub release with its provenance checked, signed when they are not: `scripts/wgt.ts`) → TV in Developer Mode, launched (with the web inspector, or its console printed) |
+| CI build | push, pull request | `.github/workflows/build.yml` | lint (actionlint, shellcheck) → Jellyfin Web (cached) + app + tests (coverage; mutants are local only) → unsigned WGT (`scripts/wgt.ts` fails on a signature or a certificate in it); a push of a commit Maintain already built is skipped |
 | CI release | daily, or run by hand | `.github/workflows/maintain.yml`, `.github/scripts/sync-upstream.sh`, `.github/scripts/git-push.sh` | upstream sync (review issue outside `LICENSE` and the owned files) + Jellyfin Web update → version → build on `maintain/next` → master → draft release (SHA-256, provenance) |
-| Updates | weekly | `.github/dependabot.yml`, `.github/workflows/dependabot-automerge.yml` | npm and GitHub Actions updates, green npm minor/patch PR merged automatically (TypeScript excepted) |
+| Updates | weekly | `.github/dependabot.yml`, `.github/workflows/dependabot-automerge.yml` | npm and GitHub Actions updates, green minor/patch PR of `@types/node` merged automatically |
 
 ### Tests
 
@@ -435,8 +435,6 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `test/adapter/i18n.test.ts` | Language of the texts: the `lang` attribute of Jellyfin Web by its primary subtag in any case (`fr`, `fr-FR`, `FR-ca`, `fr_BE`, English ones), before the language of the TV; no or an empty attribute: the language of the TV (`fr_FR` too); English for a language without a catalog (`de`, `fra`, `fy-NL`, `constructor`) or none at all; every catalog has the keys of the English one (deep) and functions of the same arity, only non-empty texts; plurals in English and French |
 | `test/adapter/youtube.test.ts` | YouTube trailers: the bridge has every method the plugin calls, service launched once (shared by the callback and the player, launched again for the next trailer), iframe in place of the element (id, size, `allow`), init to the origin of the service only, events and status of the page, commands, `setSize`, destroy (port closed, element back, once); page loaded again every 1.5 s and fallback at 5 999/6 000 ms, a new port per load (a late answer on an old one ignored), launch error, throw or no answer (2 999/3 000 ms), fallback player (options, calls, events as the bridge), iframe API unavailable in the page, ready at 14 999/15 000 ms, unavailable after ready, errors (known ones as they are, 152/153 → 150 and unknown → 5 with a message, English and French, also from the fallback), an error before ready, destroyed at each step, wrong video id, no element, `YT.Player` replaced once per iframe API, `onYouTubeIframeAPIReady` getter and setter |
 | `test/service.test.ts` | The YouTube web service: `<tizen:service>` id `<package>.youtube` and its file staged, its origin the one of `src/youtube.ts` and allowed by the CSP of the app, listening on `127.0.0.1` only (once, stopped and started again, port taken), `GET /player.html` (headers, CSP nonce of the request), 404 for anything else (paths, query, methods, another `Host`), a real HTTP round trip; the script of the page: one init from its parent with one port and a valid id, hello then the iframe API, player options (origin), events and status, commands (only the ones of the plugin, valid values, once ready), unavailable on a load error or after 10 s |
-| `test/adapter/youtube.test.ts` | YouTube trailers: the bridge has every method the plugin calls, service launched once (shared by the callback and the player, launched again for the next trailer), iframe in place of the element (id, size, `allow`), init to the origin of the service only, events and status of the page, commands, `setSize`, destroy (port closed, element back, once); page loaded again every 1.5 s and fallback at 5 999/6 000 ms, a new port per load (a late answer on an old one ignored), launch error, throw or no answer (2 999/3 000 ms), fallback player (options, calls, events as the bridge), iframe API unavailable in the page, ready at 14 999/15 000 ms, unavailable after ready, errors (known ones as they are, 152/153 → 150 and unknown → 5 with a message, English and French, also from the fallback), an error before ready, destroyed at each step, wrong video id, no element, `YT.Player` replaced once per iframe API, `onYouTubeIframeAPIReady` getter and setter |
-| `test/service.test.ts` | The YouTube web service: `<tizen:service>` id `<package>.youtube` and its file staged, its origin the one of `src/youtube.ts` and allowed by the CSP of the app, listening on `127.0.0.1` only (once, stopped and started again, port taken), `GET /player.html` (headers, CSP nonce of the request), 404 for anything else (paths, query, methods, another `Host`), a real HTTP round trip; the script of the page: one init from its parent with one port and a valid id, hello then the iframe API, player options (origin), events and status, commands (only the ones of the plugin, valid values, once ready), unavailable on a load error or after 10 s |
 | `test/adapter/harness.test.ts` | The harness itself: `takeErrors()`, a test that leaves an exception of the adapter unchecked fails, media elements from HTML, NodeLists and other objects of the adapter realm, a stale `www/tizen.js` |
 | `test/helpers/adapter.ts` | Test harness: runs the built `www/tizen.js` (or `TIZEN_ADAPTER`) in a linkedom page with fake Tizen and Samsung APIs (`tvaudiocontrol` with its calls and the TV volume), a fake `WebSocket` (messages of the server), a fake `MessageChannel` (messages as tasks, closed ports), `tizen.application.launch` (`page.service`), remote keys, clicks, a clock moved by the test only, playback in the background. An exception of a listener or timer of the adapter fails the test, unless the test takes it (`adapter.takeErrors()`) |
 | `test/fixtures/chromium.ts` | The one list of the APIs newer than Chromium 130 (with their version): what the contract test looks for in the adapter, and what the harness removes from its realm |
@@ -445,7 +443,11 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `test/scripts/build.test.ts` | `index.html` transform (CSP, Tizen scripts, refused inputs), unused files, PGS worker fix, build in a temporary directory with the adapter (output kept on a failure), swap through `www.old/` (locked `www/`: EBUSY, EPERM, EACCES; rollback), Jellyfin Web version check, `jellyfin-web.build.json` |
 | `test/scripts/stage.test.ts` | Staged files (`service/` included) and marker, fresh directory, unbuilt `www/`, refused targets (repository directories, non-empty directory without the marker, file), paths from `INIT_CWD` |
 | `test/scripts/adapter.test.ts` | Adapter bundle: order of the parts, one strict mode, load guard, missing or unknown part; command line (only `PARTS` read, one-line error, `www/` created); `buildAdapter` (compile and bundle, type error) |
-| `test/scripts/deploy.test.ts` | Tizen CLI and sdb failures: subcommand named in the error, exit code or error in the output; options (`--debug`, `--logs`, `--release`); console lines of the inspector |
+| `test/scripts/deploy.test.ts` | Tizen CLI and sdb failures: subcommand named in the error, exit code or error in the output; options (`--debug`, `--logs`, `--release`); console lines of the inspector; a release checked (provenance, paths) then signed, a given WGT signed only when it is not |
+| `test/scripts/wgt.test.ts` | File names of a WGT: broken zip, unsafe paths, signature and certificate files (same rule as the release job) |
+| `test/scripts/workflows.test.ts` | Workflows: declared permissions, no signing secret, next version of Maintain (withdrawn release, draft, new Jellyfin Web), Dependabot PRs merged or left to a review |
+| `test/scripts/sync-upstream.test.ts` | The commands of the upstream sync issues, run on temporary repositories: files of the fork kept, conflict not committed |
+| `test/helpers/bash.ts`, `test/helpers/zip.ts` | CI scripts run with a fake `gh` (needs bash and jq); zip of a given list of names |
 | `test/scripts/parts.test.ts` | The parts of `src/` are `PARTS`, `main` last; only `main` runs code at load |
 | `test/fixtures/mutants.ts`, `scripts/mutation.ts` | Mutants of `www/tizen.js` (part, code to find, replacement, why) and the runner of `npm run test:mutation`: each mutant applied to a copy, the adapter tests run on it (`TIZEN_ADAPTER`), a surviving mutant fails |
 | `test/scripts/mutation.test.ts` | Mutant application, and every mutant still found exactly once in `www/tizen.js` (update the needle after a change of `src/`) |
@@ -457,11 +459,11 @@ The app version follows Jellyfin: `major.minor` is the Jellyfin Web version it i
 
 The [Maintain](.github/workflows/maintain.yml) workflow runs every day:
 
-1. merges [jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen) ([sync-upstream.sh](.github/scripts/sync-upstream.sh)). Files this app replaced or owns (`.github`, `README.md`, `config.xml`, `package*.json`, `gulpfile.babel.js`, `tizen.js`) keep their own version and upstream changes to them are reported in an issue to be ported (`tizen.js` → `src/`). Only `LICENSE` is merged as is: any other upstream change (`index.html`, `icon.png`, new files, tool configuration such as `.npmrc` or `*.config.*`) would reach the signed app, so the merge is not pushed and an *Upstream sync: review needed* issue lists the paths and how to merge them by hand. A conflict, a merge to review, a merge that stops without a conflict (*Upstream sync: merge failed*, nothing pushed) or a refused push opens an issue and never blocks the next steps. Each issue is commented once per upstream commit: a daily run on the same upstream adds nothing, a new cause or a new upstream commit adds a comment;
+1. merges [jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tizen) ([sync-upstream.sh](.github/scripts/sync-upstream.sh)). Files this app replaced or owns (`.github`, `README.md`, `config.xml`, `package*.json`, `gulpfile.babel.js`, `tizen.js`) keep their own version and upstream changes to them are reported in an issue to be ported (`tizen.js` → `src/`). Only `LICENSE` is merged as is: any other upstream change (`index.html`, `icon.png`, new files, tool configuration such as `.npmrc` or `*.config.*`) would reach the app, so the merge is not pushed and an *Upstream sync: review needed* issue lists the paths and how to merge them by hand (commands that keep the files this app owns; a conflict issue gives them too). A conflict, a merge to review, a merge that stops without a conflict (*Upstream sync: merge failed*, nothing pushed) or a refused push opens an issue and never blocks the next steps. Each issue is commented once per upstream commit: a daily run on the same upstream adds nothing, a new cause or a new upstream commit adds a comment;
 2. follows the latest Jellyfin Web release (`.jellyfin-web-version`; when the GitHub API does not answer, a warning and the current version);
-3. when the app changed since the latest tag that has a release, sets the next version (after the latest published release). Dependency-only updates do not count, except TypeScript (it compiles the adapter), whose update makes a release, and a change of the `package.json` scripts (they build the app). The workflow sets the version itself, with the rules of `npm run version:set` (a test keeps both in step): the update job runs no code of the repository, which may have just been merged from upstream;
+3. when the app changed since the latest tag that has a release, sets the next version (after the latest published release, and after a tag left by a withdrawn one, as `v12.4.3`: a number is never used twice). Dependency-only updates do not count, except TypeScript (it compiles the adapter), whose update makes a release, and a change of the `package.json` scripts (they build the app). The workflow sets the version itself, with the rules of `npm run version:set` (a test keeps both in step): the update job runs no code of the repository, which may have just been merged from upstream;
 4. builds these commits from the `maintain/next` branch and only then fast-forwards master to them: an update that breaks the build never reaches master. The built commit gets a *Maintain / build* status first, so the push to master does not build it a second time;
-5. for a new version, creates a draft release with the WGT signed with the Samsung certificate, its SHA-256, a build provenance attestation (`gh attestation verify Jellyfin.wgt -R tt-box/jellyfin-tizen`) and its notes (see [Releases](#releases)).
+5. for a new version, creates a draft release with the unsigned WGT, its SHA-256, a build provenance attestation (`gh attestation verify Jellyfin.wgt -R tt-box/jellyfin-tizen`) and its notes (see [Releases](#releases)).
 
 A failed run opens a *Maintain failed* issue naming the failed jobs and steps, commented only when a later run fails elsewhere, and closed by the next successful run.
 
@@ -469,27 +471,18 @@ A failed run opens a *Maintain failed* issue naming the failed jobs and steps, c
 
 Maintain only creates **drafts**: nothing is published without a person.
 
-1. **Notes.** Write them in `docs/releases/<version>.md` (e.g. [`docs/releases/12.4.3.md`](docs/releases/12.4.3.md)) and commit it to master: the draft takes this file, read at the built commit, as its body. Without one, the body is the Jellyfin Web version, the merged upstream commit and a *Changements* list: the commits since the latest published release that changed the app files (merges and `Release x.y.z` commits left out; the last 50 commits for the first release), then the pull requests GitHub lists, if any (Dependabot updates left out, [`.github/release.yml`](.github/release.yml)). A *Vérification* section (SHA-256, provenance) is always added.
+1. **Notes.** Write them in `docs/releases/<version>.md` (e.g. [`docs/releases/12.4.3.md`](docs/releases/12.4.3.md)) and commit it to master: the draft takes this file, read at the built commit, as its body. Without one, the body is the Jellyfin Web version, the merged upstream commit and a *Changements* list: the commits since the latest published release that changed the app files (merges and `Release x.y.z` commits left out; the last 50 commits for the first release), then the pull requests GitHub lists, if any (Dependabot updates left out, [`.github/release.yml`](.github/release.yml)). A *Vérification* section (SHA-256, provenance, how to sign and install) is always added.
 2. **Draft.** Maintain drafts `v<version>` with `Jellyfin.wgt` and replaces the previous drafts it made (draft releases with a `vX.Y.Z` tag; other drafts are left alone). The tag is only created with the draft: a failed run leaves no tag. To draft now, or to take notes written after the draft, run it by hand: *Actions → Maintain → Run workflow*, with *force* (`gh workflow run maintain.yml -f force=true`). A re-run of the same build only uploads the WGT again and updates its SHA-256: notes edited by hand in the draft are kept. A version already published is never changed: the run fails, bump the version or delete that release.
-3. **À valider sur TV.** For the first release, and when Jellyfin Web changes its major or minor version (`v12.4` → `v12.5`) since the latest published release, its notes start with a *⚠️ À valider sur TV* warning: install the draft's WGT on a TV (`npm run deploy -- Jellyfin.wgt`) and check the playback before publishing it. A patch version needs no such check.
+3. **À valider sur TV.** For the first release, and when Jellyfin Web changes its major or minor version (`v12.4` → `v12.5`) since the latest published release, its notes start with a *⚠️ À valider sur TV* warning: install the draft's WGT on a TV (`npm run deploy -- --release=v<version>`) and check the playback before publishing it. A patch version needs no such check.
 4. **Publish.** On the draft, *Edit → Publish release* (remove the *À valider sur TV* warning from the notes once checked), or `gh release edit v<version> --draft=false --title "Jellyfin <version>"`. The next version then counts its patch after this one; the tag of a published release is never moved.
 
-Dependabot updates npm packages and GitHub Actions weekly, npm releases once they are 3 days old. The grouped npm minor/patch PR is merged automatically once the Build is green (one merge at a time; a PR in conflict is left to Dependabot's rebase); major, TypeScript (it compiles the adapter shipped in the app: its own PR, and a PR that changes its version in `package-lock.json` is never merged automatically) and GitHub Actions updates wait for a review.
+Dependabot updates npm packages and GitHub Actions weekly, npm releases once they are 3 days old. Only the minor/patch PR of `@types/node` (with `undici-types`) is merged automatically once the Build is green (a PR in conflict is left to Dependabot's rebase), when `package.json` and `package-lock.json` change for nothing else: these types do not run in the build of the app. Everything else waits for a review: TypeScript (it compiles the adapter), linkedom and its dependencies (they write `index.html`), majors and GitHub Actions.
 
-### Signing secrets
+### Signing
 
-The Build workflow signs the WGT with the **Samsung certificate** (author + distributor listing the TV DUIDs, created with Tizen Studio Certificate Manager and the Samsung Certificate Extension) when these secrets are set, and the Maintain workflow refuses to release without them:
+Nothing the CI uploads or publishes is signed, and it needs no certificate: a signature holds the certificates it was made with, and the **Samsung distributor certificate** has the e-mail address of its owner and the DUIDs of the TVs. The build (`scripts/wgt.ts`) and the release job both fail when the WGT holds a signature or a certificate.
 
-| Secret | Value |
-| --- | --- |
-| `TIZEN_AUTHOR_P12` | `base64 -w0 author.p12` |
-| `TIZEN_AUTHOR_PASSWORD` | author certificate password |
-| `TIZEN_DISTRIBUTOR_P12` | `base64 -w0 distributor.p12` |
-| `TIZEN_DISTRIBUTOR_PASSWORD` | distributor certificate password |
-
-Keep using the same author certificate: a WGT signed by another author cannot update the installed app. To add a TV, recreate the distributor certificate with all the DUIDs and update `TIZEN_DISTRIBUTOR_P12`. Pull request builds never get these secrets and are signed with a temporary certificate. Each signed build reads the expiry dates of both certificates and warns (`::warning::`, the build goes on) when one expires within 60 days.
-
-> The signing job runs in the `signing` environment, which only master may use: define the four secrets in *Settings → Environments → signing* (rather than as repository secrets) so that a manual run on another branch cannot sign with them.
+`npm run deploy` signs on your computer, with the active profile of Certificate Manager (or `TIZEN_PROFILE`): do not publish or attach a WGT it signed. Keep using the same author certificate: a WGT signed by another author cannot update the installed app. To add a TV, recreate the distributor certificate with all the DUIDs. Certificate Manager shows the expiry dates of both certificates.
 
 > Optional `SYNC_TOKEN` secret (fine-grained token with *Contents* and *Workflows* write access): needed to push upstream merges that change `.github/workflows`, which the default `GITHUB_TOKEN` is not allowed to do.
 

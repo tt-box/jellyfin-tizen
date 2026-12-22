@@ -39,22 +39,33 @@ jobs:
             dependabot/npm_and_yarn/npm-minor-patch-*) ;;
             *) echo "#$pr is not a grouped npm minor/patch update: review it by hand" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
           esac
-          # TypeScript compiles the adapter shipped in the app: never merged without a review. The
-          # group excludes it (dependabot.yml); the lock file is checked too, so that a change of that
-          # configuration cannot let it through. Any doubt (API error) leaves the PR open.
-          ts_version() { # <commit>: TypeScript version locked at that commit
-            gh api "repos/$GITHUB_REPOSITORY/contents/package-lock.json?ref=$1" -H 'Accept: application/vnd.github.raw+json' \
-              | jq -er '.packages["node_modules/typescript"].version // "none"'
+          # Only packages that do not run in the build of the app: TypeScript compiles its adapter,
+          # linkedom (with all it depends on) writes its index.html. The files are compared without
+          # these packages, so that a change of dependabot.yml cannot let another one through. Any
+          # doubt (API error) leaves the PR open.
+          allowed='["@types/node", "undici-types"]'
+          rest() { # <commit> <file>: package.json or package-lock.json at that commit, without the allowed packages
+            gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" -H 'Accept: application/vnd.github.raw+json' \
+              | jq -ecS --argjson allowed "$allowed" 'reduce $allowed[] as $name (.;
+                  del(.devDependencies[$name], .packages[""].devDependencies[$name], .packages["node_modules/" + $name]))'
           }
-          base=$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$HEAD_SHA" --jq .merge_base_commit.sha) || base=""
-          if [ -z "$base" ] || ! before=$(ts_version "$base") || ! after=$(ts_version "$HEAD_SHA"); then
-            echo "::warning::Cannot read the TypeScript version of #$pr: review it by hand"
-            exit 0
-          fi
-          if [ "$before" != "$after" ]; then
-            echo "#$pr updates TypeScript ($before -> $after): review it by hand" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          compare=$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$HEAD_SHA" \
+            --jq '.merge_base_commit.sha + " " + ([.files[].filename] | sort | join(" "))') || compare=""
+          read -r base files <<< "$compare"
+          case "$files" in
+            package-lock.json | "package-lock.json package.json") ;;
+            *) echo "#$pr changes other files than package.json and package-lock.json: review it by hand" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+          esac
+          for file in package.json package-lock.json; do
+            if ! before=$(rest "$base" "$file") || ! after=$(rest "$HEAD_SHA" "$file"); then
+              echo "::warning::Cannot read $file of #$pr: review it by hand"
+              exit 0
+            fi
+            if [ "$before" != "$after" ]; then
+              echo "#$pr changes $file for more than $allowed: review it by hand" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
           # GitHub computes the mergeable state in the background: UNKNOWN for a while after a push
           # or a merge into master
           state=UNKNOWN
