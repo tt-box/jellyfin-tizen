@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
-import { failed, formatConsoleMessage, parseArgs, subcommand } from '../../scripts/deploy.ts';
+import { downloadRelease, failed, formatConsoleMessage, parseArgs, signedWgt, subcommand, type Tool } from '../../scripts/deploy.ts';
+import { UserError } from '../../scripts/errors.ts';
+import { makeZip } from '../helpers/zip.ts';
 
 test('a failure names the real subcommand, not an option', () => {
     assert.equal(subcommand(['package', '-t', 'wgt', '-s', 'Jellyfin', '-o', '/out', '--', '/staged']), 'package');
@@ -40,3 +45,71 @@ test('the console of the app: its calls and exceptions, one line each', () => {
     assert.equal(formatConsoleMessage({ method: 'Runtime.executionContextCreated', params: {} }), undefined);
     assert.equal(formatConsoleMessage({ id: 1 } as never), undefined);
 });
+
+// --- Signing: a fake gh and tizen, which write what the real ones do
+
+const APP = ['config.xml', 'www/index.html'];
+const SIGNATURES = ['author-signature.xml', 'signature1.xml'];
+
+/** The calls of the tools by their subcommands, for a release WGT with these files */
+function fakeTools({ release = APP, signature = SIGNATURES, attested = true } = {}): { tool: Tool; calls: string[] } {
+    const calls: string[] = [];
+    const after = (args: string[], option: string): string => args[args.indexOf(option) + 1] ?? '';
+    const tool: Tool = async (_command, args) => {
+        calls.push(args.slice(0, 2).join(' '));
+        if (args[0] === 'release') writeFileSync(path.join(after(args, '-D'), 'Jellyfin.wgt'), makeZip(release));
+        if (args[0] === 'attestation' && !attested) throw new UserError('gh attestation failed');
+        if (args[0] === 'package') {
+            writeFileSync(path.join(after(args, '-o'), path.basename(after(args, '--'))), makeZip([...release, ...signature]));
+        }
+        return '';
+    };
+    return { tool, calls };
+}
+
+async function inDir(run: (dir: string) => Promise<void>): Promise<void> {
+    const dir = mkdtempSync(path.join(tmpdir(), 'jellyfin-tizen-deploy-'));
+    try {
+        await run(dir);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}
+
+test('a release is downloaded, its provenance checked, then signed here', () => inDir(async (dir) => {
+    const { tool, calls } = fakeTools();
+    assert.equal(await downloadRelease('v12.4.4', dir, tool), path.join(dir, 'signed', 'Jellyfin.wgt'));
+    assert.deepEqual(calls, ['release download', 'attestation verify', 'package -t']);
+}));
+
+test('a release without a valid provenance, or with an unsafe path, is not given to tizen', async () => {
+    await inDir(async (dir) => {
+        const { tool, calls } = fakeTools({ attested: false });
+        await assert.rejects(downloadRelease('latest', dir, tool), /gh attestation failed/);
+        assert.deepEqual(calls, ['release download', 'attestation verify']);
+    });
+    await inDir(async (dir) => {
+        const { tool, calls } = fakeTools({ release: [...APP, '../evil'] });
+        await assert.rejects(downloadRelease('latest', dir, tool), /Unsafe path/);
+        assert.deepEqual(calls, ['release download', 'attestation verify']);
+    });
+});
+
+test('a given WGT is signed only when it is not', () => inDir(async (dir) => {
+    const wgt = path.join(dir, 'Jellyfin.wgt');
+    writeFileSync(wgt, makeZip([...APP, ...SIGNATURES]));
+    const signed = fakeTools();
+    assert.equal(await signedWgt(wgt, dir, signed.tool), wgt);
+    assert.deepEqual(signed.calls, []);
+
+    writeFileSync(wgt, makeZip(APP));
+    const unsigned = fakeTools();
+    assert.equal(await signedWgt(wgt, dir, unsigned.tool), path.join(dir, 'signed', 'Jellyfin.wgt'));
+    assert.deepEqual(unsigned.calls, ['package -t']);
+}));
+
+test('a WGT that tizen left unsigned is not installed', () => inDir(async (dir) => {
+    const wgt = path.join(dir, 'Jellyfin.wgt');
+    writeFileSync(wgt, makeZip(APP));
+    await assert.rejects(signedWgt(wgt, dir, fakeTools({ signature: [] }).tool), /no signed/);
+}));

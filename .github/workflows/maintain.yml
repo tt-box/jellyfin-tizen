@@ -142,9 +142,11 @@ jobs:
           # (v12.4 -> 12.4.0, 12.4.1, ...; v12.5 -> 12.5.0)
           majmin=$(echo "${web#v}" | cut -d. -f1-2)
           [[ "$majmin" == *.* ]] || majmin="$majmin.0"
-          # After the latest published release; the current version is kept while it is not published
-          # (a replaced draft keeps its number), and never goes down
-          patch=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 200 --json tagName --jq '.[].tagName' \
+          # After the latest number already used: a published release, or a tag without a release (a
+          # release withdrawn since, as v12.4.3), whose number and tag are never given to another
+          # build. A draft is not published: the one that replaces it keeps its number
+          drafts=$(gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName')
+          patch=$({ echo "$releases"; git tag --list "v$majmin.*"; } | grep -vxF -- "$drafts" \
             | sed -n "s/^v${majmin//./[.]}[.]\([0-9][0-9]*\)$/\1/p" | sort -n | tail -1)
           next=$(( ${patch:--1} + 1 ))
           current=$(jq -r .version package.json)
@@ -221,13 +223,6 @@ jobs:
       statuses: read
     with:
       ref: ${{ needs.update.outputs.sha }}
-      require_samsung: ${{ needs.update.outputs.release == 'true' }}
-    # Only the signing secrets, not SYNC_TOKEN
-    secrets:
-      TIZEN_AUTHOR_P12: ${{ secrets.TIZEN_AUTHOR_P12 }}
-      TIZEN_AUTHOR_PASSWORD: ${{ secrets.TIZEN_AUTHOR_PASSWORD }}
-      TIZEN_DISTRIBUTOR_P12: ${{ secrets.TIZEN_DISTRIBUTOR_P12 }}
-      TIZEN_DISTRIBUTOR_PASSWORD: ${{ secrets.TIZEN_DISTRIBUTOR_PASSWORD }}
 
   # Fast-forwards master to the built commit: a Jellyfin Web or upstream update that breaks the
   # build stays on maintain/next
@@ -244,7 +239,7 @@ jobs:
       SHA: ${{ needs.update.outputs.sha }}
     steps:
       # With SYNC_TOKEN (a PAT) the fast-forward below is a push that starts build.yml on master:
-      # this status, written before it, tells build.yml that the commit was already built and signed
+      # this status, written before it, tells build.yml that the commit was already built
       # here, so that run skips its jobs instead of building the same commit again. Without it
       # (the default token) the fast-forward starts no workflow. A missing status only costs a build.
       - name: Mark the commit as built
@@ -252,7 +247,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context="$BUILT_STATUS" \
-            -f description="Built and signed by Maintain" \
+            -f description="Built by Maintain" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null \
             || echo "::warning::Cannot write the $BUILT_STATUS status: master will be built again"
 
@@ -287,6 +282,16 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: Jellyfin-wgt
+
+      # Last check before anything is public (build.yml ran scripts/wgt.ts): a signature holds the
+      # Samsung certificate, with the e-mail address of its owner and the DUIDs of the TVs
+      - name: Check that the WGT is unsigned
+        run: |
+          names=$(unzip -Z1 Jellyfin.wgt)
+          if grep -iE '(^|/)(author-signature|signature[0-9]*)[.]xml$|[.](p12|pfx|cer|crt|pem|key)$' <<< "$names"; then
+            echo "::error::Jellyfin.wgt holds a signature or a certificate: not published"
+            exit 1
+          fi
 
       # Build provenance of the WGT: gh attestation verify Jellyfin.wgt -R <this repository>
       - uses: actions/attest-build-provenance@v4
@@ -326,7 +331,8 @@ jobs:
           checksum_line="- SHA-256 de \`Jellyfin.wgt\` : \`$checksum\`"
           footer="## Vérification
           $checksum_line
-          - Provenance : \`gh attestation verify Jellyfin.wgt -R $repo\`"
+          - Provenance : \`gh attestation verify Jellyfin.wgt -R $repo\`
+          - WGT non signé : \`npm run deploy -- --release=$tag\` vérifie sa provenance, le signe avec votre certificat Samsung et l'installe"
           body="$RUNNER_TEMP/notes.md"
 
           if gh release view "$tag" -R "$repo" > /dev/null 2>&1; then

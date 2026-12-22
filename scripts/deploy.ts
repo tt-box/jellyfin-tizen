@@ -3,11 +3,13 @@
  *
  * Usage:
  *   TV_IP=192.168.1.50 npm run deploy                     build the adapter, package www/ and install it
- *   TV_IP=192.168.1.50 npm run deploy -- path/to/app.wgt  install an existing WGT (e.g. a CI build)
+ *   TV_IP=192.168.1.50 npm run deploy -- path/to/app.wgt  install an existing WGT, signed first
+ *                                                          when it is not (a CI build)
  *   TV_IP=192.168.1.50 npm run deploy -- --debug [app.wgt]  launch it with the web inspector (Chrome DevTools)
  *   TV_IP=192.168.1.50 npm run deploy -- --logs [app.wgt]   launch it in debug mode and print its console here
  *   TV_IP=192.168.1.50 npm run deploy -- --release[=v12.4.3]  install a GitHub release (the latest by
- *                                                          default), its provenance checked (gh CLI)
+ *                                                          default), its provenance checked (gh CLI),
+ *                                                          signed here: the releases are unsigned
  *
  * Without a WGT, the adapter (src/) is compiled into www/tizen.js first. npm run deploy reads a .env
  * file when there is one (not committed, see .env.example):
@@ -22,12 +24,13 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildAdapter } from './adapter.ts';
 import { runMain, UserError } from './errors.ts';
 import { DEFAULT_STAGE_DIR, STAGE_MARKER, stage } from './stage.ts';
+import { signatureFiles, wgtEntries } from './wgt.ts';
 
 // The repository root: paths do not depend on the current directory
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -58,6 +61,9 @@ export function subcommand(args: readonly string[]): string {
 export function failed(status: number | null, output: string): boolean {
     return status !== 0 || /\b(error|failed)\b/i.test(output);
 }
+
+/** Runs a tool: run, or a fake one in the tests */
+export type Tool = (command: string, args: string[]) => Promise<string>;
 
 // Runs a tool, its output shown as it comes (password prompts included) and returned
 async function run(command: string, args: string[], cwd = ROOT): Promise<string> {
@@ -160,14 +166,36 @@ async function printConsole(webSocketUrl: string): Promise<void> {
     console.info('The inspector closed the connection: the app quit');
 }
 
-/** Downloads the WGT of a GitHub release and checks its build provenance: returns its path */
-async function downloadRelease(tag: string): Promise<string> {
-    const dir = await mkdtemp(path.join(tmpdir(), 'jellyfin-tizen-'));
-    await run('gh', ['release', 'download', ...(tag === 'latest' ? [] : [tag]), '-R', RELEASE_REPO, '-p', WGT_NAME, '-D', dir]);
+/** The option of tizen package for the security profile (none: the active one) */
+function profileArgs(): string[] {
+    return process.env.TIZEN_PROFILE ? ['-s', process.env.TIZEN_PROFILE] : [];
+}
+
+/** Signs a WGT with the security profile of the user, into dir: returns the path of the signed copy */
+export async function signWgt(wgt: string, dir: string, tool: Tool = run): Promise<string> {
+    const out = path.join(dir, 'signed');
+    await mkdir(out);
+    // Given a WGT instead of a directory, tizen package unzips it, signs it and zips it again
+    await tool(tizenCli, ['package', '-t', 'wgt', ...profileArgs(), '-o', out, '--', wgt]);
+    const signed = path.join(out, path.basename(wgt));
+    if (!existsSync(signed) || !signatureFiles(wgtEntries(await readFile(signed))).length) {
+        throw new UserError(`tizen package produced no signed ${signed}`);
+    }
+    return signed;
+}
+
+/** A given WGT, signed into dir when it is not (built by the CI): returns the path to install */
+export async function signedWgt(wgt: string, dir: string, tool: Tool = run): Promise<string> {
+    return signatureFiles(wgtEntries(await readFile(wgt))).length ? wgt : signWgt(wgt, dir, tool);
+}
+
+/** Downloads the WGT of a GitHub release into dir, checks its build provenance and signs it: returns the signed path */
+export async function downloadRelease(tag: string, dir: string, tool: Tool = run): Promise<string> {
+    await tool('gh', ['release', 'download', ...(tag === 'latest' ? [] : [tag]), '-R', RELEASE_REPO, '-p', WGT_NAME, '-D', dir]);
     const wgt = path.join(dir, WGT_NAME);
-    // Built and signed by the workflows of the repository, not replaced since
-    await run('gh', ['attestation', 'verify', wgt, '-R', RELEASE_REPO]);
-    return wgt;
+    // Built by the workflows of the repository, not replaced since: checked before anything reads it
+    await tool('gh', ['attestation', 'verify', wgt, '-R', RELEASE_REPO]);
+    return signedWgt(wgt, dir, tool);
 }
 
 /** Builds the adapter, stages the app and packages it: returns the WGT path */
@@ -185,9 +213,8 @@ async function packageApp(): Promise<string> {
     // A WGT left by an earlier run would hide a failed packaging
     const wgt = path.join(ROOT, WGT_NAME);
     await rm(wgt, { force: true });
-    const profile = process.env.TIZEN_PROFILE ? ['-s', process.env.TIZEN_PROFILE] : [];
     // Absolute output: Tizen Studio 6.x resolves a relative one from its own directory
-    await run(tizenCli, ['package', '-t', 'wgt', ...profile, '-o', ROOT, '--', staged]);
+    await run(tizenCli, ['package', '-t', 'wgt', ...profileArgs(), '-o', ROOT, '--', staged]);
     if (!existsSync(wgt)) throw new UserError(`tizen package produced no ${wgt}`);
     return wgt;
 }
@@ -201,13 +228,19 @@ async function main(): Promise<void> {
 
     const { debug, logs, release, wgt: wgtArg } = parseArgs(process.argv.slice(2));
     // A given WGT is relative to the directory the command was typed in (npm runs from the root)
-    const wgt = release ? await downloadRelease(release)
-        : wgtArg ? path.resolve(process.env.INIT_CWD || process.cwd(), wgtArg) : await packageApp();
-    if (!existsSync(wgt)) throw new UserError(`${wgt} not found`);
+    const given = wgtArg && path.resolve(process.env.INIT_CWD || process.cwd(), wgtArg);
+    if (given && !existsSync(given)) throw new UserError(`${given} not found`);
 
     const serial = ip.includes(':') ? ip : `${ip}:26101`;
-    await run(sdb, ['connect', serial]);
-    await run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
+    const dir = await mkdtemp(path.join(tmpdir(), 'jellyfin-tizen-'));
+    try {
+        const wgt = release ? await downloadRelease(release, dir) : given ? await signedWgt(given, dir) : await packageApp();
+        await run(sdb, ['connect', serial]);
+        await run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
+    } finally {
+        // A signed copy holds the certificate of the user: not left behind
+        await rm(dir, { recursive: true, force: true });
+    }
 
     if (!debug) {
         await run(tizenCli, ['run', '-p', appId, '-s', serial]);
