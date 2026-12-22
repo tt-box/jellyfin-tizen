@@ -139,6 +139,13 @@ test('without a report, the streams of the server session are used when it plays
     }
 });
 
+test('no audio track known, from the session nor the URL: none is asked', async () => {
+    const session = { Id: 'session1', NowPlayingItem: { Id: ITEM }, PlayState: { MediaSourceId: 'src2', AudioStreamIndex: null, SubtitleStreamIndex: 3 } };
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM.replace('&AudioStreamIndex=1', ''), reportedItem: 'another-item', sessions: [[session]] });
+    await background(adapter, media, 600_000);
+    assert.deepEqual(requests, ['Sessions/session1/Playing?playCommand=PlayNow&itemIds=' + ITEM + '&startPositionTicks=15380000000&mediaSourceId=src2&subtitleStreamIndex=3']);
+});
+
 test('the last report wins over the server session', async () => {
     const session = { Id: 'session1', NowPlayingItem: { Id: ITEM }, PlayState: { MediaSourceId: 'src2', AudioStreamIndex: 2, SubtitleStreamIndex: 3 } };
     const { adapter, media, requests } = playback({ src: SERVER_STREAM, sessions: [[session]] });

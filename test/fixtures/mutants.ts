@@ -22,7 +22,12 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'screensaver', find: 'const SCREEN_SAVER_CALL_TIMEOUT = 10000;', replace: 'const SCREEN_SAVER_CALL_TIMEOUT = 20000;', why: 'a call without answer is given up after 10 s' },
     { part: 'screensaver', find: '        if (settled)\n            return false;\n', replace: '', why: 'a late answer, after the guard, changes nothing' },
 
+    { part: 'screensaver', find: '            screenSaverEnabled = enabled;\n            screenSaverRetryDelay = 5000;\n', replace: '            screenSaverEnabled = enabled;\n', why: 'after a success the next failure is retried after 5 s again' },
+    { part: 'screensaver', find: '        clearTimeout(screenSaverRetry);\n        screenSaverRetry = 0;\n', replace: '        clearTimeout(screenSaverRetry);\n', why: 'a retry cancelled when the block is turned off leaves room for the next one' },
+    { part: 'screensaver', find: '        screenSaverRetry = 0;\n        screenSaverRetryDelay = 5000;\n', replace: '        screenSaverRetry = 0;\n', why: 'the block turned off starts the retry delay again' },
+
     // Long background (src/background.ts)
+    { part: 'background', find: 'if (audio !== null && audio !== undefined)', replace: 'if (true)', why: 'an unknown audio track is not asked as null' },
     { part: 'background', find: "            media.pause();\n            restartServerStream(", replace: "            restartServerStream(", why: 'the stopped stream Tizen plays again is paused until the new playback' },
 
     // Playback reports (src/background.ts)
@@ -219,6 +224,8 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'voice', find: 'tracks.find((stream) => stream.IsDefault) ?? tracks[0]', replace: 'tracks[0]', why: 'subtitles on choose the default track' },
     { part: 'voice', find: "filter((stream) => stream.Type === 'Subtitle')", replace: 'filter(() => true)', why: 'only a subtitle stream is a subtitle track' },
     { part: 'voice', find: '    if (on && (session.PlayState?.SubtitleStreamIndex ?? -1) >= 0)\n        return;\n', replace: '', why: 'subtitles already on keep their track' },
+    { part: 'voice', find: '(session.PlayState?.SubtitleStreamIndex ?? -1) >= 0', replace: '(session.PlayState?.SubtitleStreamIndex ?? -1) > 0', why: 'the subtitle track 0 already on is kept' },
+    { part: 'voice', find: 'if (index === undefined)', replace: 'if (!index)', why: 'the subtitle track 0 is a track' },
     { part: 'voice', find: '    if (!api)\n        return false;\n', replace: '', why: 'without ApiClient the subtitles are left to the TV' },
     { part: 'voice', find: '!/off/i.test(String(mode))', replace: 'true', why: 'the off mode of the assistant turns the subtitles off' },
     { part: 'voice', find: "return !!button && !!getPlayerVideo() && clickPlayerButton(button);", replace: 'return !!button && clickPlayerButton(button);', why: 'the chapter commands only apply in the player' },
@@ -305,6 +312,7 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'channels', find: "    if (normalizeId(channel.Id) === item.id)\n        return;\n", replace: "", why: 'the number of the current channel does not tune it again' },
     { part: 'channels', find: "\n        ?? channels.find((candidate) => parseFloat(channelNumber(candidate)) === Number(number))", replace: "", why: 'a number typed with a leading 0 tunes its channel' },
     { part: 'channels', find: ".slice(-CHANNEL_MAX_DIGITS)", replace: "", why: 'a channel number has 4 digits at most' },
+    { part: 'channels', find: "    clearTimeout(channelOverlayTimer);\n", replace: "", why: 'an overlay is not hidden by the timer of the one before' },
     { part: 'channels', find: "    clearTimeout(typedNumberTimer);\n", replace: "", why: 'each digit gives 1.5 s more for the next one' },
     { part: 'channels', find: "const CHANNEL_DIGIT_DELAY = 1500;", replace: "const CHANNEL_DIGIT_DELAY = 3000;", why: 'the number is tuned 1.5 s after the last digit' },
     { part: 'channels', find: "        typedNumber = '';\n", replace: "", why: 'a new number starts after a tune' },

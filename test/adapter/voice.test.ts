@@ -148,6 +148,21 @@ test('subtitles on: the first track without a default one; a track already on is
     assert.deepEqual(sentIndexes(keptCommands), ['-1']);
 });
 
+test('subtitles on: a track of index 0 is a track, to turn on or already on', async () => {
+    const streams = [{ Type: 'Subtitle', Index: 0 }, { Type: 'Audio', Index: 1 }];
+    const off = player().adapter;
+    const sent = server(off, { NowPlayingItem: { MediaStreams: streams } });
+    off.voice('onchangesubtitlemode', 'on');
+    await off.advance(0);
+    assert.deepEqual(sentIndexes(sent), ['0']);
+
+    const on = player().adapter;
+    const kept = server(on, { NowPlayingItem: { MediaStreams: streams }, PlayState: { SubtitleStreamIndex: 0 } });
+    on.voice('onchangesubtitlemode', 'on');
+    await on.advance(0);
+    assert.deepEqual(kept, []);
+});
+
 test('subtitles on without a track: nothing sent, logged with the debug logs', async () => {
     const { adapter } = player({ storage: { tizenDebug: 'true' } });
     const commands = server(adapter, { NowPlayingItem: { MediaStreams: [{ Type: 'Audio', Index: 1 }] } });
