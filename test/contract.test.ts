@@ -4,11 +4,15 @@
  * The jellyfin-web checks are skipped locally until www/ is built from a jellyfin-web dist, but fail in CI.
  */
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import { LATER_APIS } from './fixtures/chromium.ts';
 import { CONTRACT } from './fixtures/jellyfin-web-contract.ts';
+import { typeErrors } from './helpers/compat.ts';
 import { findWebVersion, majorMinor } from '../scripts/build.ts';
 
 const root = new URL('../', import.meta.url);
@@ -116,6 +120,36 @@ test('no jellyfin-web script has a bare core-js import (the PGS worker fix of sc
 
 // --- The adapter on Chromium 130 (Tizen 10) -----------------------------------------------------
 
+const sources = readdirSync(srcDir).filter((name) => name.endsWith('.ts')).map((name) => fileURLToPath(new URL(name, srcDir)));
+
+test('the adapter compiles with the DOM of Chromium 130 (MDN data): no later API, by its type', () => {
+    assert.deepEqual(typeErrors(sources, 130), []);
+});
+
+test('the check by type finds the later members and globals, by their version', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'tizen-later-'));
+    try {
+        const file = path.join(dir, 'later.ts');
+        writeFileSync(file, [
+            'function later(dialog: HTMLDialogElement): void {',
+            '    dialog.requestClose();',
+            "    dialog.closedBy = 'any';",
+            '    document.body.moveBefore(dialog, null);',
+            "    new CommandEvent('command');",
+            // Chromium 130 has these
+            '    dialog.showPopover();',
+            '    dialog.getAnimations();',
+            '}'
+        ].join('\n'));
+        const found = (chromium: number): string[] => typeErrors([file], chromium).map((error) => /'(\w+)'/.exec(error)?.[1] ?? error);
+        assert.deepEqual(found(130), ['requestClose', 'closedBy', 'moveBefore', 'CommandEvent']);
+        assert.deepEqual(found(134), ['CommandEvent']);
+        assert.deepEqual(found(135), []);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 /** The code without its comments, which may name the APIs to avoid (a // after a : is a URL) */
 const withoutComments = (code: string): string => code.replace(/(^|[^:\\])\/\/.*$/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
 /** APIs newer than Chromium 130 (test/fixtures/chromium.ts) the code uses: tsc does not check the runtime APIs */
@@ -129,6 +163,8 @@ test('the API check finds the APIs, not their names in comments', () => {
     assert.deepEqual(laterApis('if (Error.isError(e)) RegExp.escape(s);'), ['Error.isError (Chromium 134)', 'RegExp.escape (Chromium 136)']);
     assert.deepEqual(laterApis('// RegExp.escape is Chromium 136\n/* Error.isError */ const a = "http://x"; // new Float16Array(1)'), []);
     assert.deepEqual(laterApis('Math.f16round(1); view.getFloat16(0);'), ['Float16Array (Chromium 135)']);
+    assert.deepEqual(laterApis('d.requestClose(); (e as any).moveBefore(a, b); html = "<dialog closedby=any>";'),
+        ['moveBefore (Chromium 133)', 'dialog closedBy (Chromium 134)', 'dialog requestClose (Chromium 134)']);
     // Chromium 130 has these
     assert.deepEqual(laterApis('URL.parse(u); URL.canParse(u); [].toSorted(); Object.groupBy(a, f); document.querySelector("a:has(b)"); new Set().union(s); Promise.try(f);'), []);
 });

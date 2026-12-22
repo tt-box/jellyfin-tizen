@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chromiumVersion, dispatchedCodes, loadAdapter, logged, plain, TIZEN_10 } from '../helpers/adapter.ts';
 import { LATER_APIS } from '../fixtures/chromium.ts';
+import { BUILTINS, chromiumWith, membersOf } from '../helpers/compat.ts';
 import { profileFor, TIZEN_PROFILE } from '../helpers/profile.ts';
 
 test('the user agent gives the Chromium of the TV', () => {
@@ -28,9 +29,36 @@ test('the adapter realm has the builtins of the TV browser only', () => {
     }
 });
 
-test('every API of the list is newer than Chromium 130, once', () => {
-    for (const { since, name } of LATER_APIS) assert.ok(since > 130, name);
+test('every API of the list is newer than Chromium 130, since the version of the MDN data, once', () => {
+    for (const { since, name, remove = [], dom = [] } of LATER_APIS) {
+        assert.ok(since > 130, name);
+        const features = [...remove.map((path) => 'javascript.builtins.' + path.replace('.prototype', '')), ...dom];
+        assert.ok(features.length, name);
+        for (const feature of features) assert.equal(chromiumWith(feature), since, feature);
+    }
     assert.equal(new Set(LATER_APIS.map(({ name }) => name)).size, LATER_APIS.length);
+});
+
+test('no builtin of Node.js newer than Chromium 130 is left in the adapter realm: else add it to the list', () => {
+    const tv = loadAdapter(TIZEN_10);
+    const left: string[] = [];
+    let later = 0;
+    const check = (feature: string, ...paths: string[]): void => {
+        const since = chromiumWith('javascript.builtins.' + feature);
+        // Not in any Chromium: not standard, or not known
+        if (since === undefined || since <= 130 || since === Infinity) return;
+        later++;
+        left.push(...paths.filter((path) => tv.evaluate(`(() => { try { return ${path} !== undefined; } catch { return false; } })()`)));
+    };
+    for (const [name, entry] of Object.entries(BUILTINS)) {
+        if (!/^\w+$/.test(name)) continue;
+        check(name, 'globalThis.' + name);
+        // Static or of the instances: the data does not say
+        for (const member of membersOf(entry)) check(name + '.' + member, `globalThis.${name}.${member}`, `globalThis.${name}.prototype.${member}`);
+    }
+    assert.ok(later > 30, 'the data has later builtins');
+    // The well-known symbols of Symbol cannot be removed
+    assert.deepEqual(left.filter((path) => !path.startsWith('globalThis.Symbol.')), []);
 });
 
 test('what the harness gives the adapter comes from its realm, not from Node.js', () => {
