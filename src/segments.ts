@@ -22,8 +22,15 @@ interface MediaSegment {
 }
 
 // The segments of each item (normalized id), fetched once: empty while fetched, or when the server
-// has none or failed
+// has none
 const segmentCache = new Map<string, MediaSegment[]>();
+
+// After a failure (network, server error), the segments of the item played are asked again after
+// this delay, doubled at each failure up to the maximum
+const SEGMENT_RETRY_DELAY = 10000;
+const SEGMENT_MAX_RETRY_DELAY = 300000;
+// The delay after the next failure of an item
+const segmentRetryDelays = new Map<string, number>();
 
 // The segment the message was shown for ('' outside a segment): shown again when entered again
 let announcedSegment = '';
@@ -48,7 +55,7 @@ function parseSegments(answer: unknown): MediaSegment[] {
         && Number.isFinite(item.StartTicks) && Number.isFinite(item.EndTicks));
 }
 
-// Asked once per item: GET /MediaSegments/<id>
+// Asked once per item, again after a failure: GET /MediaSegments/<id>
 function loadSegments(itemId: string): void {
     const api = window.ApiClient;
     // Signed out: asked again at the next position
@@ -58,7 +65,15 @@ function loadSegments(itemId: string): void {
         const segments = parseSegments(answer);
         segmentCache.set(itemId, segments);
         debugLog('[tizen] segments of ' + itemId + ': ' + segments.map((segment) => segment.Type).join(', '));
-    }, (error: unknown) => debugLog('[tizen] no segments for ' + itemId, error));
+    }, (error: unknown) => {
+        debugLog('[tizen] no segments for ' + itemId, error);
+        // A server without segments, or without this item: not asked again
+        if ((error as { status?: unknown } | null)?.status === 404) return;
+        const delay = segmentRetryDelays.get(itemId) ?? SEGMENT_RETRY_DELAY;
+        segmentRetryDelays.set(itemId, Math.min(delay * 2, SEGMENT_MAX_RETRY_DELAY));
+        // Asked again at the next position of the player after it
+        setTimeout(() => segmentCache.delete(itemId), delay);
+    });
 }
 
 // The skippable segment the video of the player is in, when it has one

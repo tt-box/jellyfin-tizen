@@ -22,7 +22,7 @@ const SEGMENTS = {
 interface Player { adapter: Adapter; media: FakeMedia; requests: AjaxRequest[] }
 
 /** A TV playing a video of 600 s in the player of jellyfin-web, at 0 s, signed in to a server with segments */
-function player(page: Page = {}, answer: unknown = SEGMENTS, fail = false): Player {
+function player(page: Page = {}, answer: unknown = SEGMENTS, fail = false, error: unknown = { status: 404 }): Player {
     const adapter = loadAdapter(TIZEN_10, { hash: '#/video', medias: 1, html: '<button class="btnAudio"></button>', ...page });
     const media = adapter.medias[0]!;
     const requests: AjaxRequest[] = [];
@@ -32,7 +32,7 @@ function player(page: Page = {}, answer: unknown = SEGMENTS, fail = false): Play
         getUrl: (name) => 'http://thor/jellyfin/' + name,
         ajax: async (request) => {
             requests.push(request);
-            if (fail) throw new Error('404');
+            if (fail) throw error;
             return adapter.inRealm(answer);
         }
     };
@@ -157,7 +157,7 @@ test('malformed segments are left out, the others kept', async () => {
     assert.deepEqual(media.seeks, [40]);
 });
 
-test('a server without segments, or that fails, changes nothing and is not asked again', async () => {
+test('a server without segments changes nothing and is not asked again', async () => {
     for (const [answer, fail] of [[{ Items: [] }, false], [{}, false], [null, false], [SEGMENTS, true]] as const) {
         const { adapter, media, requests } = player({}, answer, fail);
         const clicks = audioClicks(adapter);
@@ -168,6 +168,45 @@ test('a server without segments, or that fails, changes nothing and is not asked
         assert.deepEqual(messages(adapter), []);
         assert.deepEqual(media.seeks, []);
         assert.deepEqual(clicks, ['btnAudio']);
+        await adapter.advance(600_000);
+        await playAt(adapter, media, 32);
+        assert.equal(requests.length, 1);
+    }
+});
+
+test('after a network or server error, the segments are asked again after 10 s', async () => {
+    for (const error of [new TypeError('Failed to fetch'), { status: 500 }, undefined]) {
+        const { adapter, media, requests } = player({}, SEGMENTS, true, error ?? null);
+        const failing = adapter.ApiClient!.ajax!;
+        await playAt(adapter, media, 30);
+        await adapter.advance(9999);
+        await playAt(adapter, media, 31);
+        assert.equal(requests.length, 1);
+        adapter.ApiClient!.ajax = async (request) => {
+            await failing(request).catch(() => undefined);
+            return adapter.inRealm(SEGMENTS);
+        };
+        await adapter.advance(1);
+        await startAt(adapter, media, 32);
+        assert.equal(requests.length, 2);
+        assert.deepEqual(messages(adapter), ['Skip intro: Green key']);
+        await adapter.advance(600_000);
+        await playAt(adapter, media, 33);
+        assert.equal(requests.length, 2);
+    }
+});
+
+test('a server that keeps failing is asked less and less, every 5 min at last', async () => {
+    const { adapter, media, requests } = player({}, SEGMENTS, true, { status: 503 });
+    await playAt(adapter, media, 30);
+    let count = 1;
+    for (const seconds of [10, 20, 40, 80, 160, 300, 300]) {
+        await adapter.advance(seconds * 1000 - 1);
+        await playAt(adapter, media, 30);
+        assert.equal(requests.length, count, seconds + ' s');
+        await adapter.advance(1);
+        await playAt(adapter, media, 30);
+        assert.equal(requests.length, ++count, seconds + ' s');
     }
 });
 
