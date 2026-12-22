@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { REPO, runBash, stepScript, type BashResult } from '../helpers/bash.ts';
+import { type BashResult, REPO, runBash, stepScript } from '../helpers/bash.ts';
 
 const WORKFLOWS = path.join(REPO, '.github/workflows');
 
@@ -104,7 +104,7 @@ function automerge(change: (pkg: Json, lock: Json) => void, { files = ['package-
         pipefail: true,
         env: { HEAD_SHA: 'head', HEAD_BRANCH: 'dependabot/npm_and_yarn/npm-minor-patch-0123456789' },
         gh: `case "$*" in
-            ${answers.map(([call, json]) => `${call.replaceAll(/[ ?]/g, '\\$&')}) ${call === fail ? 'return 1' : `echo '${JSON.stringify(json)}'`} ;;`).join('\n')}
+            ${answers.map(([call, json]) => `${call.replaceAll(/[ ?]/g, String.raw`\$&`)}) ${call === fail ? 'return 1' : `echo '${JSON.stringify(json)}'`} ;;`).join('\n')}
             "pr merge"*) echo '{}' ;;
             *) return 1 ;;
         esac`

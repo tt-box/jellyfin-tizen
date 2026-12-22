@@ -17,7 +17,7 @@ const ENV = 'tizen-env.d.ts';
  * Removes the comments: line ones first (not the // of a URL, after a colon), as they may hold a
  * /* (src/*.ts), then block ones
  */
-export const stripComments = (code: string): string => code.replace(/(^|[^:\\])\/\/.*$/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
+export const stripComments = (code: string): string => code.replaceAll(/(^|[^:\\])\/\/.*$/gm, '$1').replaceAll(/\/\*[\s\S]*?\*\//g, '');
 
 interface Declaration { name: string; kind: string; line: number }
 
@@ -73,12 +73,12 @@ export function withoutFunctionBodies(code: string): string {
         }
         result += code[i];
     }
-    return result.replace(/=>\s*[^{\s][^,\n]*/g, '=> undefined');
+    return result.replaceAll(/=>\s*[^{\s][^,\n]*/g, '=> undefined');
 }
 
 /** Uses of a name: not a property (.name) nor an object key (name:) */
 export const uses = (code: string, name: string): number =>
-    [...code.matchAll(new RegExp('(?<![.\\w$])' + name.replace(/\$/g, '\\$') + '(?![\\w$])(?!\\s*:(?!:))', 'g'))].length;
+    [...code.matchAll(new RegExp(String.raw`(?<![.\w$])` + name.replaceAll('$', String.raw`\$`) + String.raw`(?![\w$])(?!\s*:(?!:))`, 'g'))].length;
 
 const files = readdirSync(srcDir).filter((name) => name.endsWith('.ts') && name !== ENV);
 const parts = new Map(files.map((name) => [name.replace(/\.ts$/, ''), stripComments(readFileSync(new URL(name, srcDir), 'utf8'))]));
@@ -131,7 +131,7 @@ test('the parts only declare: what runs at load is in main, the last part', () =
     const statements = [...parts].filter(([part]) => part !== 'main')
         .flatMap(([part, code]) => loadStatements(code).map((text) => 'src/' + part + '.ts: ' + text));
     assert.deepEqual(statements, []);
-    assert.equal(PARTS[PARTS.length - 1], 'main');
+    assert.equal(PARTS.at(-1), 'main');
 });
 
 test('no part uses at load a value of a later part', () => {

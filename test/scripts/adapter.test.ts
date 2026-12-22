@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { bundle, buildAdapter, PARTS } from '../../scripts/adapter.ts';
+import { buildAdapter, bundle, PARTS } from '../../scripts/adapter.ts';
 import { UserError } from '../../scripts/errors.ts';
 
 const parts = (names: string[]): Map<string, string> => new Map(names.map((name) => [name, `"use strict";\nconst ${name}Part = 1;\n`]));
@@ -100,7 +100,7 @@ test('buildAdapter compiles src/ into a fresh .adapter/ and bundles it', async (
 test('a type error in src/ fails buildAdapter with a UserError', async () => {
     const root = makeRepo((name) => (name === 'keys' ? 'const keysPart: number = "x";\n' : `const ${name}Part = 1;\n`));
     try {
-        await assert.rejects(buildAdapter(root), (error) => error instanceof UserError && /tsc failed/.test(error.message));
+        await assert.rejects(buildAdapter(root), (error) => error instanceof UserError && error.message.includes('tsc failed'));
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

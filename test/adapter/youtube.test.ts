@@ -171,7 +171,7 @@ async function inPage(page: Page = {}): Promise<Trailer & { page: ServicePage }>
 }
 
 /** The messages of the adapter on the page */
-const toasts = (adapter: Adapter): string[] => Array.from(adapter.document.querySelectorAll('.tizenToast')).map((toast) => toast.textContent?.replace(/^[^]*}/, '') ?? '');
+const toasts = (adapter: Adapter): string[] => [...adapter.document.querySelectorAll('.tizenToast')].map((toast) => toast.textContent?.replace(/^[^]*}/, '') ?? '');
 
 test('the bridge has every method of YT.Player the plugin calls (test/fixtures/jellyfin-web-contract.ts)', () => {
     const { player } = trailer();
@@ -349,8 +349,8 @@ test('the player of YouTube gets the options and the calls of the plugin, its ev
     const youtube = played.youtube[0]!;
     assert.equal(youtube.options.videoId, VIDEO);
     assert.deepEqual([youtube.options.width, youtube.options.height, youtube.options.playerVars], [1280, 720, { controls: 0, enablejsapi: 1 }]);
-    youtube.options.events!.onReady!({ target: youtube as unknown as Bridge });
-    youtube.options.events!.onStateChange!({ target: youtube as unknown as Bridge, data: 1 });
+    youtube.options.events!.onReady!({ target: youtube });
+    youtube.options.events!.onStateChange!({ target: youtube, data: 1 });
     assert.equal(played.ready, 1);
     assert.deepEqual(played.states, [1]);
 

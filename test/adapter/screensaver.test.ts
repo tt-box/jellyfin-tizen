@@ -124,7 +124,7 @@ test('pause and play while a retry is scheduled do not schedule another one', as
     const [media] = adapter.medias;
     media!.play();
     await flush(); // failed: retried in 5 s
-    const pending = adapter.clock.pending;
+    const {pending} = adapter.clock;
     for (let i = 0; i < 3; i++) {
         media!.pause();
         await flush();
@@ -167,7 +167,7 @@ test('the retry delay doubles up to 60 s at most', async () => {
 
 /** setScreenSaver of the TV that fails or not, as the test says at each time */
 function switchableScreenSaver(adapter: ReturnType<typeof loadAdapter>): { failing: boolean; attempts: number } {
-    const appcommon = (adapter.window.webapis as { appcommon: { setScreenSaver: unknown } }).appcommon;
+    const {appcommon} = (adapter.window.webapis as { appcommon: { setScreenSaver: unknown } });
     const tv = { failing: true, attempts: 0 };
     appcommon.setScreenSaver = (_state: number, onSuccess: () => void, onError: (error: Error) => void): void => {
         tv.attempts++;
@@ -231,7 +231,7 @@ test('without the appcommon API, the playback goes on', async () => {
 
 /** setScreenSaver of the TV that never answers: its callbacks are kept */
 function silentScreenSaver(adapter: ReturnType<typeof loadAdapter>): { calls: number[]; answers: (() => void)[] } {
-    const appcommon = (adapter.window.webapis as { appcommon: { setScreenSaver: unknown } }).appcommon;
+    const {appcommon} = (adapter.window.webapis as { appcommon: { setScreenSaver: unknown } });
     const silent = { calls: [] as number[], answers: [] as (() => void)[] };
     appcommon.setScreenSaver = (state: number, onSuccess: () => void): void => {
         silent.calls.push(state);

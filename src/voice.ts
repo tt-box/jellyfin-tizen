@@ -15,14 +15,14 @@ const VOICE_KEYS = {
 type VoiceInteraction = NonNullable<NonNullable<typeof webapis>['voiceinteraction']>;
 
 function getVoiceInteraction(): VoiceInteraction | undefined {
-    return typeof webapis !== 'undefined' ? webapis?.voiceinteraction : undefined;
+    return typeof webapis === 'undefined' ? undefined : webapis?.voiceinteraction;
 }
 
 // The video of the player of jellyfin-web, when it plays one: once stopped, currentSrc keeps its last
 // source and only networkState tells there is none
 function getPlayerVideo(): HTMLVideoElement | undefined {
     if (!isVideoPage()) return undefined;
-    return Array.from(document.querySelectorAll('video')).find((video) => !!video.currentSrc && video.networkState !== HTMLMediaElement.NETWORK_EMPTY);
+    return [...document.querySelectorAll('video')].find((video) => !!video.currentSrc && video.networkState !== HTMLMediaElement.NETWORK_EMPTY);
 }
 
 function sendPlayerKey(key: string): boolean {
@@ -106,13 +106,13 @@ function getScreenRows(): HTMLElement[][] {
         const top = Math.round(rect.top);
         rows.set(top, [...(rows.get(top) ?? []), card]);
     }
-    return [...rows.entries()].sort(([a], [b]) => a - b).map(([, cards]) => cards.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left));
+    return [...rows.entries()].toSorted(([a], [b]) => a - b).map(([, cards]) => cards.toSorted((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left));
 }
 
 const getCardTitle = (card: HTMLElement): string => (card.getAttribute('aria-label') ?? '').trim();
 
 // Lower case, without accents and punctuation: as the assistant writes what it heard
-const normalizeTitle = (title: string): string => title.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const normalizeTitle = (title: string): string => title.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 // A card opened as with the OK key of the remote
 function openCard(card: HTMLElement | undefined): boolean {
@@ -170,7 +170,7 @@ function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
         },
         // A title on the screen
         ontitleselection: (title: unknown) => {
-            const wanted = normalizeTitle(String(title ?? ''));
+            const wanted = normalizeTitle(typeof title === 'string' ? title : '');
             const cards = getScreenRows().flat();
             return !!wanted && openCard(cards.find((card) => normalizeTitle(getCardTitle(card)) === wanted) ?? cards.find((card) => normalizeTitle(getCardTitle(card)).includes(wanted)));
         },

@@ -5,8 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { rename, rm } from 'node:fs/promises';
-import { build, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, parseBuildSettings, replaceDir, stripBareCoreJsImports, transformIndex, UserError } from '../../scripts/build.ts';
-import type { SwapOps } from '../../scripts/build.ts';
+import { build, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, parseBuildSettings, replaceDir, stripBareCoreJsImports, type SwapOps, transformIndex, UserError } from '../../scripts/build.ts';
 
 const INDEX = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Jellyfin</title></head>
 <body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js"></script></body></html>`;
@@ -52,12 +51,12 @@ test('files the TV never loads are left out', () => {
         'index.html',
         'serviceworker.js',
         'libraries/subtitles-octopus-worker-legacy.js',
-        'libraries\\subtitles-octopus-worker-legacy.js',
+        String.raw`libraries\subtitles-octopus-worker-legacy.js`,
         'MaterialIcons-Regular.af9a28e7f261a412f581.eot',
         'MaterialIcons-Regular.698bd8550d863c20a3e1.ttf',
         'MaterialIcons-Regular.08cefa1bc6566a650da7.woff'
     ]) {
-        assert.ok(isUnusedAsset(file.replace(/\\/g, process.platform === 'win32' ? '\\' : '/')), file);
+        assert.ok(isUnusedAsset(file.replaceAll('\\', process.platform === 'win32' ? '\\' : '/')), file);
     }
 
     for (const file of [
@@ -124,12 +123,12 @@ test('a failing build leaves the previous output as it was, and no temporary dir
         writeFileSync(path.join(out, 'marker'), 'kept');
 
         // Fails after the copy: no libbitsub glue
-        await assert.rejects(build(makeDist(root, { glue: false }), out), (error) => error instanceof UserError && /libbitsub/.test(error.message));
+        await assert.rejects(build(makeDist(root, { glue: false }), out), (error) => error instanceof UserError && error.message.includes('libbitsub'));
         assert.deepEqual(readdirSync(out), ['marker']);
         assert.equal(existsSync(out + '.tmp'), false);
 
         // Fails before writing anything: no index.html, or another jellyfin-web version
-        await assert.rejects(build(path.join(root, 'nothing'), out), (error) => error instanceof UserError && /No index\.html/.test(error.message));
+        await assert.rejects(build(path.join(root, 'nothing'), out), (error) => error instanceof UserError && error.message.includes('No index.html'));
         await assert.rejects(build(makeDist(root), out, { expectedVersion: 'v12.5' }), /JELLYFIN_WEB_SKIP_VERSION_CHECK/);
         assert.deepEqual(readdirSync(out), ['marker']);
         assert.equal(existsSync(out + '.tmp'), false);
@@ -146,18 +145,18 @@ test('the version is only checked when one is expected, and a missing bundle is 
 
         const dist = makeDist(root);
         rmSync(path.join(dist, 'main.jellyfin.bundle.js'));
-        await assert.rejects(build(dist, path.join(root, 'www'), { expectedVersion: 'v12.4' }), (error) => error instanceof UserError && /dist is incomplete/.test(error.message));
+        await assert.rejects(build(dist, path.join(root, 'www'), { expectedVersion: 'v12.4' }), (error) => error instanceof UserError && error.message.includes('dist is incomplete'));
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
 });
 
 test('the jellyfin-web version of a main bundle, compared on major.minor', () => {
-    assert.equal(findWebVersion('console.info("[".concat("jellyfin-web","]\\nversion: ").concat("12.4.0", "\\n"))'), '12.4.0');
+    assert.equal(findWebVersion(String.raw`console.info("[".concat("jellyfin-web","]\nversion: ").concat("12.4.0", "\n"))`), '12.4.0');
     assert.equal(findWebVersion('window.NativeShell.AppHost.getDeviceProfile(e,"12.4.1")'), '12.4.1');
     assert.equal(findWebVersion('x'), null);
     // The first pattern wins over the second
-    assert.equal(findWebVersion('"]\\nversion: ").concat("12.4.2");getDeviceProfile(e,"12.4.1")'), '12.4.2');
+    assert.equal(findWebVersion(String.raw`"]\nversion: ").concat("12.4.2");getDeviceProfile(e,"12.4.1")`), '12.4.2');
 
     assert.equal(majorMinor('v12.4'), '12.4');
     assert.equal(majorMinor('12.4.0'), '12.4');
@@ -240,7 +239,7 @@ test('a locked output is left whole, with a one-line error', async () => {
             assert.deepEqual(readdirSync(next), ['new']);
         }
         // Another error is not hidden
-        await assert.rejects(replaceDir(next, out, failingRename(out + '.old', 'EIO')), (error) => !(error instanceof UserError) && /EIO/.test(String(error)));
+        await assert.rejects(replaceDir(next, out, failingRename(out + '.old', 'EIO')), (error) => !(error instanceof UserError) && String(error).includes('EIO'));
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
@@ -264,7 +263,7 @@ test('when the new app cannot be moved in, the old output is put back', async ()
                 await ops.rename(from, to);
             }
         };
-        await assert.rejects(replaceDir(next, out, swap), (error) => error instanceof UserError && /close what uses www\//.test(error.message));
+        await assert.rejects(replaceDir(next, out, swap), (error) => error instanceof UserError && error.message.includes('close what uses www/'));
         assert.deepEqual(readdirSync(out), ['old']);
         assert.equal(existsSync(out + '.old'), false);
     } finally {

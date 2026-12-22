@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Adapter, type AjaxRequest, type FakeMedia, FakeEvent, loadAdapter, logged, type Page, TIZEN_10 } from '../helpers/adapter.ts';
+import { type Adapter, type AjaxRequest, FakeEvent, type FakeMedia, loadAdapter, logged, type Page, TIZEN_10 } from '../helpers/adapter.ts';
 
 const ITEM = '2472f7a8b82333bb09cdbb4867b36f86';
 const STREAM = 'http://thor/jellyfin/Videos/' + ITEM + '/stream.mkv?Static=true';
@@ -54,7 +54,7 @@ async function startAt(adapter: Adapter, media: FakeMedia, seconds: number): Pro
 }
 
 /** The texts of the messages shown */
-const messages = (adapter: Adapter): string[] => Array.from(adapter.document.querySelectorAll('.tizenToast')).map((toast) => toast.textContent?.replace(/^[^]*}/, '') ?? '');
+const messages = (adapter: Adapter): string[] => [...adapter.document.querySelectorAll('.tizenToast')].map((toast) => toast.textContent?.replace(/^[^]*}/, '') ?? '');
 
 /** The clicks on the audio button: the action of Green in the Tizen settings */
 function audioClicks(adapter: Adapter): string[] {
@@ -193,7 +193,7 @@ test('after a network or server error, the segments are asked again after 10 s',
         await playAt(adapter, media, 31);
         assert.equal(requests.length, 1);
         adapter.ApiClient!.ajax = async (request) => {
-            await failing(request).catch(() => undefined);
+            await failing(request).catch(() => {});
             return adapter.inRealm(SEGMENTS);
         };
         await adapter.advance(1);

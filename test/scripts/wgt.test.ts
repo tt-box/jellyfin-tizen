@@ -30,7 +30,7 @@ test('a file that is not a WGT is refused', () => {
 });
 
 test('a name that would be unzipped outside the directory is refused', () => {
-    for (const name of ['../evil', 'www/../../evil', 'www/..', '/etc/evil', 'C:/evil', 'www\\..\\evil', 'a\0b']) {
+    for (const name of ['../evil', 'www/../../evil', 'www/..', '/etc/evil', 'C:/evil', String.raw`www\..\evil`, 'a\0b']) {
         assert.throws(() => wgtEntries(makeZip([...APP, name])), refused(/^Unsafe path/), name);
         // The other name an unzip may read
         assert.throws(() => wgtEntries(makeZip([...APP, 'www/a'], [...APP, name])), refused(/two names/), name);
@@ -47,7 +47,7 @@ test('the release job refuses the same files as scripts/wgt.ts', () => {
     const inScript = /const SIGNATURE = \/(.+)\/i;/.exec(readFileSync(path.join(REPO, 'scripts/wgt.ts'), 'utf8'))?.[1];
     const inJob = /grep -iE '([^']+)'/.exec(stepScript('maintain.yml', 'Check that the WGT is unsigned'))?.[1];
     assert.ok(inJob);
-    assert.equal(inJob, inScript?.replaceAll('\\/', '/'));
+    assert.equal(inJob, inScript?.replaceAll(String.raw`\/`, '/'));
 });
 
 test('the command line fails on a signed WGT, in one line', () => {

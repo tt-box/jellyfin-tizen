@@ -66,9 +66,9 @@ const overlay = (adapter: Adapter) => adapter.document.querySelector('.tizenStat
 const text = (element: { textContent: string | null } | null): string => element?.textContent ?? '';
 
 /** The values of the overlay, by row */
-const stats = (adapter: Adapter): Record<string, string> => Object.fromEntries(Array.from(adapter.document.querySelectorAll('.tizenStats dd'))
+const stats = (adapter: Adapter): Record<string, string> => Object.fromEntries([...adapter.document.querySelectorAll('.tizenStats dd')]
     .map((value) => [value.getAttribute('data-stat'), text(value)]));
-const labels = (adapter: Adapter): string[] => Array.from(adapter.document.querySelectorAll('.tizenStats dt')).map(text);
+const labels = (adapter: Adapter): string[] => [...adapter.document.querySelectorAll('.tizenStats dt')].map(text);
 
 /** Info, then the answer of the server */
 async function open(adapter: Adapter): Promise<void> {
@@ -161,7 +161,7 @@ test('refreshed every second, the session read every 5 s only', async () => {
 
 test('one request at a time: a slow server is not asked again meanwhile', async () => {
     const { adapter, queries } = player();
-    let answer: (sessions: FakeSession[]) => void = () => undefined;
+    let answer: (sessions: FakeSession[]) => void = () => {};
     adapter.ApiClient!.getSessions = (query) => {
         queries.push({ ...query });
         return new Promise((resolve) => { answer = resolve; });
@@ -264,8 +264,8 @@ test('in French', async () => {
 
 test('a popover that cannot show: no overlay, a warning, the player goes on', async () => {
     const { adapter } = player();
-    const prototype = (adapter.window.HTMLElement as { prototype: Record<string, unknown> }).prototype;
-    const showPopover = prototype.showPopover;
+    const {prototype} = (adapter.window.HTMLElement as { prototype: Record<string, unknown> });
+    const {showPopover} = prototype;
     prototype.showPopover = () => {
         throw new Error('NotSupportedError');
     };

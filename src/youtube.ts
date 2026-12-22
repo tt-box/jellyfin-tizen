@@ -29,8 +29,8 @@ const YOUTUBE_VIDEO_ID = /^[\w-]{11}$/;
 // The error codes the plugin knows; 152 and 153 are refusals of the embedding (153: the page has no
 // origin YouTube accepts), the plugin gets its "not allowed in embedded players" (150) for them,
 // and its "cannot be played" (5) for any other code it does not know
-const YOUTUBE_KNOWN_ERRORS = [2, 5, 100, 101, 150];
-const YOUTUBE_EMBED_ERRORS = [152, 153];
+const YOUTUBE_KNOWN_ERRORS = new Set([2, 5, 100, 101, 150]);
+const YOUTUBE_EMBED_ERRORS = new Set([152, 153]);
 const YOUTUBE_DENIED = 150;
 const YOUTUBE_PLAYBACK_ERROR = 5;
 
@@ -259,7 +259,7 @@ class YouTubeBridge implements YouTubePlayer {
         if (typeof message.volume === 'number') this.#volume = message.volume;
         if (typeof message.muted === 'boolean') this.#muted = message.muted;
 
-        const events = this.#options.events;
+        const { events } = this.#options;
         if (message.type === 'ready' && !this.#ready) {
             this.#ready = true;
             clearTimeout(this.#readyTimer);
@@ -288,10 +288,11 @@ class YouTubeBridge implements YouTubePlayer {
     #fallback(): void {
         if (this.#destroyed) return;
         this.#restore();
-        const events = this.#options.events;
+        const { events } = this.#options;
         try {
             if (!youtubeFallbackPlayer || !this.#placeholder) throw new Error('no player of YouTube or no element');
-            this.#player = new youtubeFallbackPlayer(this.#placeholder, {
+            const Player = youtubeFallbackPlayer;
+            this.#player = new Player(this.#placeholder, {
                 ...this.#options,
                 events: {
                     onReady: () => events?.onReady?.({ target: this }),
@@ -308,9 +309,9 @@ class YouTubeBridge implements YouTubePlayer {
     // An error of YouTube: a code the plugin does not know is said here, the plugin gets the nearest one
     #error(data: unknown): void {
         let code = Number(data);
-        if (!YOUTUBE_KNOWN_ERRORS.includes(code)) {
+        if (!YOUTUBE_KNOWN_ERRORS.has(code)) {
             console.warn('[tizen] YouTube error ' + String(data));
-            const embed = YOUTUBE_EMBED_ERRORS.includes(code);
+            const embed = YOUTUBE_EMBED_ERRORS.has(code);
             showToast(embed ? texts().youtube.refused(code) : texts().youtube.failed(String(data)));
             code = YOUTUBE_PLAYBACK_ERROR;
             if (embed) code = YOUTUBE_DENIED;

@@ -51,7 +51,7 @@ test('the NativeShell calls are logged with tizenDebug only', () => {
     assert.deepEqual(plain(openUrl?.[2]), { host: 'jellyfin.org' });
     // An invalid URL logs an empty host
     debug.NativeShell.openUrl('not a url');
-    const invalid = debug.calls.logs.filter(([level, message]) => level === 'log' && message === 'openUrl')[1];
+    const [, invalid] = debug.calls.logs.filter(([level, message]) => level === 'log' && message === 'openUrl');
     assert.deepEqual(plain(invalid?.[2]), { host: '' });
 
     for (const value of [undefined, 'false', 'TRUE']) {

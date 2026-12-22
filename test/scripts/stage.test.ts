@@ -55,7 +55,7 @@ test('the WGT files, and only them, are copied into a fresh directory with the m
 test('a www/ without the adapter is not staged', async () => {
     const root = makeRoot({ built: false });
     try {
-        await assert.rejects(stage(path.join(root, '.buildResult'), root), (error) => error instanceof UserError && /not built/.test(error.message));
+        await assert.rejects(stage(path.join(root, '.buildResult'), root), (error) => error instanceof UserError && error.message.includes('not built'));
         assert.equal(existsSync(path.join(root, '.buildResult')), false);
     } finally {
         rmSync(root, { recursive: true, force: true });
@@ -69,7 +69,7 @@ test('inside the repository only .buildResult is a staging directory', async () 
             path.join(root, 'src'), path.join(root, '.git'), path.join(root, 'test'), path.join(root, 'scripts'),
             path.join(root, 'www2'), path.join(root, '.buildResult', 'sub')];
         for (const out of refused) {
-            await assert.rejects(stage(out, root), (error) => error instanceof UserError && /Cannot stage into/.test(error.message), out);
+            await assert.rejects(stage(out, root), (error) => error instanceof UserError && error.message.includes('Cannot stage into'), out);
         }
         for (const dir of ['src', '.git', 'test', 'scripts']) {
             assert.deepEqual(readdirSync(path.join(root, dir)), ['kept'], dir);

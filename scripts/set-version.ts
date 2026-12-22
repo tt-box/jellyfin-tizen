@@ -26,11 +26,17 @@ export function setConfigVersion(config: string, version: string): string | null
     return pattern.test(config) ? config.replace(pattern, `$1${version}$2`) : null;
 }
 
+/** package.json or package-lock.json: the versions to set, the rest written back as it is */
+interface PackageFile {
+    version?: string;
+    packages?: Record<string, { version?: string }>;
+}
+
 // Parses a JSON file of the repository: a UserError when it is not valid
-function parseJson(text: string, name: string): Record<string, any> {
+function parseJson(text: string, name: string): PackageFile {
     try {
         const json: unknown = JSON.parse(text);
-        if (json && typeof json === 'object' && !Array.isArray(json)) return json as Record<string, any>;
+        if (json && typeof json === 'object' && !Array.isArray(json)) return json;
     } catch (error) {
         throw new UserError(`${name} is not valid JSON: ${(error as Error).message}`);
     }
@@ -54,7 +60,8 @@ export async function setVersion(version: string, root = ROOT): Promise<void> {
 
     pkg.version = version;
     lock.version = version;
-    if (lock.packages?.['']) lock.packages[''].version = version;
+    const rootPackage = lock.packages?.[''];
+    if (rootPackage) rootPackage.version = version;
 
     await writeFile(file('package.json'), JSON.stringify(pkg, null, 2) + '\n');
     await writeFile(file('package-lock.json'), JSON.stringify(lock, null, 2) + '\n');

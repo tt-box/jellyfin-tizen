@@ -160,7 +160,7 @@ function aboutValue(read: () => string | undefined): string {
 }
 
 function getHdrSupport(): boolean | undefined {
-    const avinfo = typeof webapis !== 'undefined' ? webapis?.avinfo : undefined;
+    const avinfo = typeof webapis === 'undefined' ? undefined : webapis?.avinfo;
     return avinfo?.isHdrTvSupport?.();
 }
 
@@ -244,7 +244,7 @@ function aboutRows(text: Texts['about']): [label: string, value: string][] {
     ];
 }
 
-const escapeHtml = (value: string): string => value.replace(/[&<>"]/g, (char) => `&#${char.charCodeAt(0)};`);
+const escapeHtml = (value: string): string => value.replaceAll(/[&<>"]/g, (char) => `&#${char.codePointAt(0)};`);
 
 // --- The entry in the Settings menu ---------------------------------------------------------------
 
@@ -492,13 +492,13 @@ function openSettingsDialog(opener: HTMLElement): void {
     // The first option gets the focus when the dialog opens
     container.querySelector('input, button')?.setAttribute('autofocus', '');
 
-    for (const input of Array.from(container.querySelectorAll<HTMLInputElement>('input[data-setting]'))) {
+    for (const input of container.querySelectorAll<HTMLInputElement>('input[data-setting]')) {
         const name = input.dataset.setting as ToggleName;
         input.checked = readSetting(name);
         // A pointer click toggles the checkbox itself
         input.addEventListener('change', () => writeSetting(name, input.checked));
     }
-    for (const button of Array.from(container.querySelectorAll<HTMLElement>('.' + CHOICE_CLASS))) {
+    for (const button of container.querySelectorAll<HTMLElement>('.' + CHOICE_CLASS)) {
         showChoice(button, text);
         button.addEventListener('click', () => cycleChoice(button, 1, text));
     }
@@ -544,7 +544,7 @@ function onSettingsKeyDown(e: KeyboardEvent): void {
     e.preventDefault();
     e.stopImmediatePropagation();
 
-    const items = Array.from(dialog.container.querySelectorAll<HTMLElement>('input, button'));
+    const items = [...dialog.container.querySelectorAll<HTMLElement>('input, button')];
     const index = items.indexOf(document.activeElement as HTMLElement);
     const focused = items[index];
     const choice = focused?.classList.contains(CHOICE_CLASS) ? focused : undefined;

@@ -38,12 +38,12 @@ test('the id is stored once generated, and a stored id is kept', async () => {
 });
 
 test('the base64 DUID id of an older version is replaced by the hashed one, not the one of another TV', async () => {
-    const legacy = btoa('tizen|ZPCGVGAGGH73S').replace(/=/g, '1');
+    const legacy = btoa('tizen|ZPCGVGAGGH73S').replaceAll('=', '1');
     const adapter = loadAdapter(TIZEN_10, { storage: { _deviceId2: legacy } });
     assert.equal(plain(await adapter.NativeShell.AppHost.init()).deviceId, HASHED_ID);
     assert.equal(adapter.store.get('_deviceId2'), HASHED_ID);
 
-    const otherTv = btoa('tizen|OTHERDUID0001').replace(/=/g, '1');
+    const otherTv = btoa('tizen|OTHERDUID0001').replaceAll('=', '1');
     assert.equal((await init({ storage: { _deviceId2: otherTv } })).deviceId, otherTv);
 });
 

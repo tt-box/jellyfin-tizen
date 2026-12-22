@@ -32,7 +32,7 @@ function movePageFocus(target: Element, step: number): boolean {
     const item = target.closest(PAGE_ITEMS);
     const container = item?.parentElement?.closest(PAGE_CONTAINERS);
     if (!item || !container) return false;
-    const items = Array.from(container.querySelectorAll<HTMLElement>(PAGE_ITEMS)).filter((element) => !element.closest('.hide'));
+    const items = [...container.querySelectorAll<HTMLElement>(PAGE_ITEMS)].filter((element) => !element.closest('.hide'));
     const index = Math.min(Math.max(items.indexOf(item as HTMLElement) + step, 0), items.length - 1);
     items[index]?.focus();
     return true;
@@ -129,7 +129,7 @@ async function getChannels(api: JellyfinApiClient): Promise<LiveTvChannel[]> {
     if (channelList?.api === api && Date.now() - channelList.at < CHANNEL_LIST_TTL) return channelList.channels;
     if (!api.getLiveTvChannels || !api.getCurrentUserId) throw new Error('No Live TV in ApiClient');
     const result = await api.getLiveTvChannels({ UserId: api.getCurrentUserId(), EnableImages: false, EnableUserData: false });
-    const channels = [...(result?.Items ?? [])].sort(compareChannels);
+    const channels = (result?.Items ?? []).toSorted(compareChannels);
     channelList = { api, at: Date.now(), channels };
     return channels;
 }
@@ -207,7 +207,7 @@ async function zapChannel(api: JellyfinApiClient, item: PlayerItem, step: number
     const channels = await getChannels(api);
     const from = zapTarget ? normalizeId(zapTarget.Id) : item.id;
     const index = channels.findIndex((channel) => normalizeId(channel.Id) === from);
-    if (index < 0) throw new Error('The channel is not in the channel list');
+    if (index === -1) throw new Error('The channel is not in the channel list');
     const next = channels[(index + step + channels.length) % channels.length]!;
     typedNumber = '';
     zapTarget = next;
@@ -250,8 +250,8 @@ function queueLiveKey(src: string, step: number, digit: string | undefined, send
         const live = await getLiveItem(src);
         // Another video: the key of the player, as before
         if (!live) sendPlayerKey();
-        else if (digit !== undefined) typeChannelDigit(live.api, live.item, digit);
-        else await zapChannel(live.api, live.item, step);
+        else if (digit === undefined) await zapChannel(live.api, live.item, step);
+        else typeChannelDigit(live.api, live.item, digit);
     }).catch((error: unknown) => console.warn('Cannot change the channel', error));
 }
 

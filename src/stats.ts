@@ -70,15 +70,15 @@ function describeFrames(video: HTMLVideoElement, percentOf: (value: number) => s
 function statsRows(video: HTMLVideoElement, overlay: StatsOverlay): [StatsRow, string][] {
     const text = texts(overlay.lang).stats;
     const methods: Record<string, string | undefined> = text.methods;
-    const session = overlay.session;
+    const {session} = overlay;
     const method = session?.PlayState?.PlayMethod ?? undefined;
-    const transcoding = method !== 'DirectPlay' ? session?.TranscodingInfo ?? undefined : undefined;
+    const transcoding = method === 'DirectPlay' ? undefined : session?.TranscodingInfo ?? undefined;
     const source = sourceVideo(session);
     const reasons = transcoding?.TranscodeReasons ?? [];
     const bitrate = transcoding?.Bitrate ?? source?.BitRate;
     const rows: [StatsRow, string | undefined][] = [
         ['method', method ? methods[method] ?? method : undefined],
-        ...(reasons.length ? [['reasons', reasons.join(', ')] as [StatsRow, string]] : []),
+        ...(reasons.length > 0 ? [['reasons', reasons.join(', ')] as [StatsRow, string]] : []),
         ['source', source ? describeVideo(source.Codec, source.Width, source.Height, source.VideoRangeType) : undefined],
         ...(transcoding ? [['stream', describeStream(transcoding, text.copy)] as [StatsRow, string]] : []),
         ['bitrate', bitrate ? text.megabits(bitrate / 1e6) : undefined],
@@ -153,8 +153,7 @@ function openStats(): void {
         element.remove();
         return;
     }
-    statsOverlay = { element, lang, timer: 0, ticks: 0, reading: false };
-    statsOverlay.timer = setInterval(refreshStats, STATS_REFRESH);
+    statsOverlay = { element, lang, timer: setInterval(refreshStats, STATS_REFRESH), ticks: 0, reading: false };
     refreshStats();
 }
 

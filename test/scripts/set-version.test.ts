@@ -69,7 +69,7 @@ test('nothing is written when a file cannot be updated', async () => {
     }
     const root = makeRoot(FILES);
     try {
-        await assert.rejects(setVersion('12.4', root), (error) => error instanceof UserError && /Invalid version/.test(error.message));
+        await assert.rejects(setVersion('12.4', root), (error) => error instanceof UserError && error.message.includes('Invalid version'));
         assert.deepEqual(read(root), FILES);
     } finally {
         rmSync(root, { recursive: true, force: true });

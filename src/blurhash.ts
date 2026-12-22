@@ -15,6 +15,7 @@ const isBlurhashCanvas = (node: Node | null): node is Element => node instanceof
 
 // Loaded: the lazy loader moved data-src to src (or to the background image) and faded it in
 function isShownImage(element: Element): boolean {
+    // oxlint-disable-next-line unicorn/prefer-dom-node-dataset -- an Element (SVG too) has no typed dataset
     return !element.hasAttribute('data-src') && IMAGE_FADEIN_CLASSES.some((name) => element.classList.contains(name));
 }
 
@@ -41,7 +42,7 @@ function onImageFadedIn(e: Event): void {
 // fade-in that would remove it is over already
 function onBlurhashAdded(records: MutationRecord[]): void {
     for (const record of records) {
-        for (const node of Array.from(record.addedNodes)) {
+        for (const node of record.addedNodes) {
             const image = isBlurhashCanvas(node) ? node.nextElementSibling : null;
             if (image && isShownImage(image) && hasFadedIn(image)) removeBlurhashCanvas(image);
         }

@@ -4,8 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { background, loadAdapter, logged, playback, RESTART, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
-import type { Adapter, DomElement, NetworkPage } from '../helpers/adapter.ts';
+import { type Adapter, background, type DomElement, loadAdapter, logged, type NetworkPage, playback, RESTART, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
 
 // The adapter always listens for the bitrate on Ethernet: one more listener while a restart waits
 test('the restart waits for the gateway of the network, then stops listening to it', async () => {
@@ -63,7 +62,7 @@ function networkRow(network: NetworkPage | 'throw' | undefined): string {
     const adapter: Adapter = loadAdapter(TIZEN_10, { html: MENU, network });
     adapter.document.querySelector('#myPreferencesMenuPage')!.dispatchEvent(new (adapter.window.Event as typeof Event)('viewshow', { bubbles: true }) as never);
     adapter.click(adapter.document.querySelector('.lnkTizenSettings')!);
-    const row = Array.from(adapter.document.querySelectorAll('.tizenSettingsAboutRow')).find((element) => element.querySelector('.tizenSettingsAboutLabel')!.textContent === 'Network')!;
+    const row = [...adapter.document.querySelectorAll('.tizenSettingsAboutRow')].find((element) => element.querySelector('.tizenSettingsAboutLabel')!.textContent === 'Network')!;
     return row.querySelector('.tizenSettingsAboutValue')!.textContent!;
 }
 
@@ -99,7 +98,7 @@ function openSettings(adapter: Adapter): void {
 }
 
 function aboutRow(adapter: Adapter, label: string): string {
-    const row = Array.from(adapter.document.querySelectorAll('.tizenSettingsAboutRow')).find((element) => element.querySelector('.tizenSettingsAboutLabel')!.textContent === label)!;
+    const row = [...adapter.document.querySelectorAll('.tizenSettingsAboutRow')].find((element) => element.querySelector('.tizenSettingsAboutLabel')!.textContent === label)!;
     return row.querySelector('.tizenSettingsAboutValue')!.textContent!;
 }
 

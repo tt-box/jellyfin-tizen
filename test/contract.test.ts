@@ -29,7 +29,7 @@ const adapterSource = readdirSync(srcDir).filter((name) => name.endsWith('.ts') 
 const skip = !bundle && !process.env.CI && 'www/ not built';
 
 /** A file name glob of the manifest (* for any characters) as a regular expression */
-const globToRegExp = (glob: string): RegExp => new RegExp('^' + glob.split('*').map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$');
+const globToRegExp = (glob: string): RegExp => new RegExp('^' + glob.split('*').map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/g, String.raw`\$&`)).join('.*') + '$');
 
 test('the file globs of the manifest', () => {
     assert.ok(globToRegExp('main.*.bundle.js').test('main.jellyfin.bundle.js'));
@@ -42,7 +42,7 @@ test('the file globs of the manifest', () => {
 test('no needle pins a name of the minifier: the CI build has others than a local one', () => {
     // A name of one letter, out of the strings of the code (in a regular expression, \w has a backslash)
     const minified = (needle: string | RegExp): string | undefined =>
-        /(?<![\\\w$])[a-zA-Z](?![\w$])/.exec((typeof needle === 'string' ? needle : needle.source).replace(/"[^"]*"/g, '""').replace(/'[^']*'/g, "''"))?.[0];
+        /(?<![\\\w$])[a-zA-Z](?![\w$])/.exec((typeof needle === 'string' ? needle : needle.source).replaceAll(/"[^"]*"/g, '""').replaceAll(/'[^']*'/g, "''"))?.[0];
     assert.equal(minified('"TvChannel"===e.Type'), 'e');
     assert.equal(minified(/"TvChannel"===\w+\.Type/), undefined);
     for (const { what, needle } of CONTRACT) assert.equal(minified(needle), undefined, what);
@@ -151,7 +151,7 @@ test('the check by type finds the later members and globals, by their version', 
 });
 
 /** The code without its comments, which may name the APIs to avoid (a // after a : is a URL) */
-const withoutComments = (code: string): string => code.replace(/(^|[^:\\])\/\/.*$/gm, '$1').replace(/\/\*[\s\S]*?\*\//g, '');
+const withoutComments = (code: string): string => code.replaceAll(/(^|[^:\\])\/\/.*$/gm, '$1').replaceAll(/\/\*[\s\S]*?\*\//g, '');
 /** APIs newer than Chromium 130 (test/fixtures/chromium.ts) the code uses: tsc does not check the runtime APIs */
 const laterApis = (code: string): string[] => LATER_APIS.filter(({ pattern }) => pattern.test(withoutComments(code))).map(({ name, since }) => `${name} (Chromium ${since})`);
 

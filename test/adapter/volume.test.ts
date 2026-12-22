@@ -5,8 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FakeWebSocket, ITEM, loadAdapter, logged, plain, TIZEN_10 } from '../helpers/adapter.ts';
-import type { Adapter, Page, PlaybackReport } from '../helpers/adapter.ts';
+import { type Adapter, FakeWebSocket, ITEM, loadAdapter, logged, type Page, plain, type PlaybackReport, TIZEN_10 } from '../helpers/adapter.ts';
 
 // The sockets of jellyfin-web: jellyfin-apiclient, then the SDK (same session, same messages)
 const APICLIENT_SOCKET = 'ws://thor/jellyfin/socket?api_key=token&deviceId=dev';

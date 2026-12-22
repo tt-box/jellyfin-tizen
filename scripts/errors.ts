@@ -3,7 +3,9 @@
  */
 
 /** An expected failure (bad input, unexpected dist, missing tool): printed as one line, without a stack trace */
-export class UserError extends Error {}
+export class UserError extends Error {
+    override readonly name = 'UserError';
+}
 
 /**
  * Runs the main function of a script: a UserError prints one line (after the prefix) and exits with 1,

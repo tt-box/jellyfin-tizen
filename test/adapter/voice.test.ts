@@ -231,7 +231,7 @@ function cards(adapter: Adapter, layout: readonly (readonly [string, number, num
         card.className = 'card';
         if (title) card.setAttribute('aria-label', title);
         card.getBoundingClientRect = () => ({ left, top, right: left + 200, bottom: top + 300, width: 200, height: 300 });
-        (adapter.document.body as unknown as { appendChild(node: unknown): void }).appendChild(card);
+        (adapter.document.body as unknown as { append(node: unknown): void }).append(card);
         return card;
     });
 }

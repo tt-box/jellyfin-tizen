@@ -18,15 +18,15 @@ export function stepScript(workflow: string, step: string): string {
     const lines = readFileSync(path.join(REPO, '.github/workflows', workflow), 'utf8').split('\n');
     const start = lines.findIndex((line) => line.trim() === `- name: ${step}`);
     const run = lines.findIndex((line, index) => index > start && line.trim() === 'run: |');
-    if (start < 0 || run < 0) throw new Error(`No step "${step}" with a script in ${workflow}`);
+    if (start === -1 || run === -1) throw new Error(`No step "${step}" with a script in ${workflow}`);
     const indent = (lines[run] ?? '').search(/\S/) + 2;
     const end = lines.findIndex((line, index) => index > run && line.trim() !== '' && line.search(/\S/) < indent);
-    return lines.slice(run + 1, end < 0 ? undefined : end).map((line) => line.slice(indent)).join('\n');
+    return lines.slice(run + 1, end === -1 ? undefined : end).map((line) => line.slice(indent)).join('\n');
 }
 
 const FAKE_GH = [
     '#!/usr/bin/env bash',
-    'echo "$(tr "\\n" " " <<< "$*")" >> "$GH_CALLS"',
+    String.raw`echo "$(tr "\n" " " <<< "$*")" >> "$GH_CALLS"`,
     'filter=.',
     'for ((i = 1; i <= $#; i++)); do',
     '    if [ "${!i}" = --jq ]; then i=$((i + 1)); filter=${!i}; fi',
@@ -35,7 +35,7 @@ const FAKE_GH = [
     'ANSWER',
     '}',
     'answer "$@" > "$GH_CALLS.json" || exit 1',
-    'case "$*" in *vnd.github.raw*) cat "$GH_CALLS.json" ;; *) jq -r "$filter" "$GH_CALLS.json" | tr -d "\\r" ;; esac',
+    String.raw`case "$*" in *vnd.github.raw*) cat "$GH_CALLS.json" ;; *) jq -r "$filter" "$GH_CALLS.json" | tr -d "\r" ;; esac`,
     ''
 ].join('\n');
 

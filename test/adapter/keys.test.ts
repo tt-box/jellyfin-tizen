@@ -231,7 +231,7 @@ test('Back on the home screen, then Yes whatever the time taken: the app is hidd
 
 test('the Exit menu quits, also just after a Back or a confirmation answered No or Back', () => {
     const answers: ((adapter: Adapter) => void)[] = [
-        () => undefined, // no Back at all
+        () => {}, // no Back at all
         (adapter) => void adapter.press(10009),
         (adapter) => {
             adapter.press(10009);

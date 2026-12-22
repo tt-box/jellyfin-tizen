@@ -4,8 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadAdapter, logged, TIZEN_10 } from '../helpers/adapter.ts';
-import type { Adapter, Page } from '../helpers/adapter.ts';
+import { type Adapter, loadAdapter, logged, type Page, TIZEN_10 } from '../helpers/adapter.ts';
 
 const CREDENTIALS = JSON.stringify({ Servers: [{ UserId: 'u1' }, { UserId: 'u2' }, { UserId: 'u1' }, {}] });
 const APPEARANCE = (user: string): string => user + '-localplayersubtitleappearance3';

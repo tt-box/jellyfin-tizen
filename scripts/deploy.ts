@@ -29,7 +29,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildAdapter } from './adapter.ts';
 import { runMain, UserError } from './errors.ts';
-import { DEFAULT_STAGE_DIR, STAGE_MARKER, stage } from './stage.ts';
+import { DEFAULT_STAGE_DIR, stage, STAGE_MARKER } from './stage.ts';
 import { signatureFiles, wgtEntries } from './wgt.ts';
 
 // The repository root: paths do not depend on the current directory
@@ -72,7 +72,7 @@ async function run(command: string, args: string[], cwd = ROOT): Promise<string>
 
     // .bat files only run through the shell on Windows, which quotes nothing itself
     const shell = windows && !command.endsWith('.exe') && command !== 'sdb' && command !== 'gh';
-    const quote = (arg: string): string => (/[\s&|<>^"()]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg);
+    const quote = (arg: string): string => (/[\s&|<>^"()]/.test(arg) ? `"${arg.replaceAll('"', '""')}"` : arg);
     const child = shell
         ? spawn([command, ...args].map(quote).join(' '), { cwd, shell: true, stdio: ['inherit', 'pipe', 'inherit'] })
         : spawn(command, args, { cwd, stdio: ['inherit', 'pipe', 'inherit'] });
@@ -178,7 +178,7 @@ export async function signWgt(wgt: string, dir: string, tool: Tool = run): Promi
     // Given a WGT instead of a directory, tizen package unzips it, signs it and zips it again
     await tool(tizenCli, ['package', '-t', 'wgt', ...profileArgs(), '-o', out, '--', wgt]);
     const signed = path.join(out, path.basename(wgt));
-    if (!existsSync(signed) || !signatureFiles(wgtEntries(await readFile(signed))).length) {
+    if (!existsSync(signed) || signatureFiles(wgtEntries(await readFile(signed))).length === 0) {
         throw new UserError(`tizen package produced no signed ${signed}`);
     }
     return signed;
@@ -186,7 +186,7 @@ export async function signWgt(wgt: string, dir: string, tool: Tool = run): Promi
 
 /** A given WGT, signed into dir when it is not (built by the CI): returns the path to install */
 export async function signedWgt(wgt: string, dir: string, tool: Tool = run): Promise<string> {
-    return signatureFiles(wgtEntries(await readFile(wgt))).length ? wgt : signWgt(wgt, dir, tool);
+    return signatureFiles(wgtEntries(await readFile(wgt))).length > 0 ? wgt : signWgt(wgt, dir, tool);
 }
 
 /** Downloads the WGT of a GitHub release into dir, checks its build provenance and signs it: returns the signed path */
@@ -257,8 +257,8 @@ async function main(): Promise<void> {
 
     // The inspector needs a moment to listen
     let pages: { devtoolsFrontendUrl?: string; webSocketDebuggerUrl?: string }[] = [];
-    for (let attempt = 0; attempt < 10 && !pages.length; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+    for (let attempt = 0; attempt < 10 && pages.length === 0; attempt++) {
+        await new Promise((resolve) => { setTimeout(resolve, 1000); });
         pages = await fetch(`http://127.0.0.1:${port}/json`).then((response) => response.json() as Promise<typeof pages>).catch(() => []);
     }
 

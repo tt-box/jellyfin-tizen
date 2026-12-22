@@ -161,7 +161,7 @@ test('no private data: the queries of the URLs and the tokens are left out', asy
     assert.ok(!document.includes(TOKEN), document);
     const kept = lines(document).map((line) => line.slice(25));
     assert.equal(kept[0], 'warn Cannot play http://thor/jellyfin/videos/1/master.m3u8?…#t=5 now');
-    assert.equal(kept[1], 'error Request {"url":"https://thor:8920/Users/1/Items?…","headers":{"Authorization":"MediaBrowser Client=\\"Jellyfin\\", Token=\\"…\\""}}');
+    assert.equal(kept[1], String.raw`error Request {"url":"https://thor:8920/Users/1/Items?…","headers":{"Authorization":"MediaBrowser Client=\"Jellyfin\", Token=\"…\""}}`);
     assert.equal(kept[2], 'warn ws token=…; access_token: …');
 });
 
@@ -223,7 +223,7 @@ test('the button of the Advanced section sends the log as text to /ClientLog/Doc
     assert.equal(button.getAttribute('type'), 'button');
     assert.equal(text(adapter, SEND_LOG), 'Send the diagnostic log to the server');
     // In the Advanced section, after the debug logs, before About
-    const order = Array.from(adapter.document.querySelectorAll('.tizenSettingsDialog .sectionTitle, .tizenSettingsDialog [data-setting="debug"], ' + SEND_LOG))
+    const order = [...adapter.document.querySelectorAll('.tizenSettingsDialog .sectionTitle, .tizenSettingsDialog [data-setting="debug"], ' + SEND_LOG)]
         .map((element) => element.getAttribute('data-setting') ?? (element as unknown as { textContent: string }).textContent);
     assert.deepEqual(order.slice(-4), ['Advanced', 'debug', 'Send the diagnostic log to the server', 'About']);
     // Described by the element that shows the result
@@ -332,7 +332,7 @@ test('in French', async () => {
 /** The rows of About for the responsiveness: [label, value] */
 function responsiveness(adapter: Adapter): string[][] {
     openDialog(adapter);
-    return Array.from(adapter.document.querySelectorAll('.tizenSettingsAboutRow')).slice(-3)
+    return [...adapter.document.querySelectorAll('.tizenSettingsAboutRow')].slice(-3)
         .map((row) => ['.tizenSettingsAboutLabel', '.tizenSettingsAboutValue'].map((selector) => row.querySelector(selector)?.textContent ?? ''));
 }
 

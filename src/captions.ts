@@ -34,7 +34,7 @@ interface SubtitleAppearance {
 type TvInfo = NonNullable<NonNullable<typeof webapis>['tvinfo']>;
 
 function getTvInfo(): TvInfo | undefined {
-    return typeof webapis !== 'undefined' ? webapis?.tvinfo : undefined;
+    return typeof webapis === 'undefined' ? undefined : webapis?.tvinfo;
 }
 
 const captionKey = (tvinfo: TvInfo, name: CaptionKey): number => tvinfo.TvInfoMenuKey?.[name] ?? CAPTION_KEYS[name];

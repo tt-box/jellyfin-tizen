@@ -21,12 +21,12 @@ function retryScreenSaver(): void {
 }
 
 function isPlaying(): boolean {
-    return Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'))
+    return [...document.querySelectorAll<HTMLMediaElement>('video, audio')]
         .some((media) => media.isConnected && !media.paused && !media.ended);
 }
 
 function setScreenSaver(enabled: boolean): void {
-    const appcommon = typeof webapis !== 'undefined' ? webapis?.appcommon : undefined;
+    const appcommon = typeof webapis === 'undefined' ? undefined : webapis?.appcommon;
     if (!appcommon || screenSaverPending) return;
 
     const state = enabled

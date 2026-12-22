@@ -31,7 +31,7 @@ export function staleAdapter(adapter: URL, srcDir: URL): string {
     const built = statSync(adapter, { throwIfNoEntry: false });
     if (!built) return fileURLToPath(adapter) + ' is missing';
     const newer = readdirSync(srcDir).filter((name) => name.endsWith('.ts') && statSync(new URL(name, srcDir)).mtimeMs > built.mtimeMs);
-    return newer.length ? fileURLToPath(adapter) + ' is older than ' + newer.join(', ') : '';
+    return newer.length > 0 ? fileURLToPath(adapter) + ' is older than ' + newer.join(', ') : '';
 }
 
 // Fail fast rather than test the previous adapter: npm test builds www/tizen.js first
@@ -246,8 +246,8 @@ eventTarget.dispatchEvent = function (this: LinkedomTarget, event: DispatchedEve
 
     event.currentTarget = null;
     event.eventPhase = NONE;
-    if (errors.length) {
-        const sink = errorSinks.get(this.ownerDocument ?? this) ?? errorSinks.get(path[path.length - 1]!);
+    if (errors.length > 0) {
+        const sink = errorSinks.get(this.ownerDocument ?? this) ?? errorSinks.get(path.at(-1)!);
         if (!sink) throw errors[0];
         sink.push(...errors);
     }
@@ -503,7 +503,7 @@ export class FakeMedia extends HTMLElement {
     }
 
     get getVideoPlaybackQuality(): (() => { droppedVideoFrames: number; totalVideoFrames: number }) | undefined {
-        const frames = this.frames;
+        const {frames} = this;
         return frames ? () => ({ droppedVideoFrames: frames.dropped, totalVideoFrames: frames.total }) : undefined;
     }
 
@@ -667,13 +667,13 @@ export class FakeWebSocket extends EventTarget {
     /** The server accepted the socket */
     open(): void {
         this.readyState = OPEN;
-        this.dispatchEvent(new FakeEvent('open') as unknown as Event);
+        this.dispatchEvent(new FakeEvent('open') as unknown);
     }
 
     /** A message of the server: returns the event */
     receive(data: unknown): FakeMessageEvent {
         const event = new FakeMessageEvent(typeof data === 'string' || typeof data !== 'object' ? data : JSON.stringify(data));
-        this.dispatchEvent(event as unknown as Event);
+        this.dispatchEvent(event as unknown);
         return event;
     }
 }
@@ -734,7 +734,7 @@ export class FakeMessagePort {
     }
 
     #drain(): void {
-        while (this.#handler && this.#queue.length && !this.closed) {
+        while (this.#handler && this.#queue.length > 0 && !this.closed) {
             const data = this.#queue.shift();
             try {
                 this.#handler.call(this, { data });
@@ -1033,7 +1033,7 @@ const adapters = new Set<Adapter>();
 afterEach(() => {
     const unchecked = [...adapters].flatMap((adapter) => adapter.calls.errors.splice(0));
     adapters.clear();
-    if (unchecked.length) {
+    if (unchecked.length > 0) {
         const messages = unchecked.map((error) => (error instanceof Error ? error.stack ?? error.message : String(error)));
         throw new Error(`${unchecked.length} exception(s) of the adapter not taken by the test (takeErrors):\n` + messages.join('\n'));
     }
@@ -1080,8 +1080,8 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
 
     // --- DOM
     const html = parseHTML('<!DOCTYPE html><html><head></head><body>' + (page.html ?? '') + '</body></html>') as unknown as { document: DomDocument & Record<string, unknown>; addEventListener: unknown };
-    const document = html.document;
-    void html.addEventListener; // creates the window event target, parent of the document
+    const {document} = html;
+     html.addEventListener; // creates the window event target, parent of the document
     const windowTarget = (document as unknown as { _getParent(): DomTarget })._getParent();
     errorSinks.set(document, calls.errors);
     scrolls.set(document, calls.scrolled);
@@ -1100,8 +1100,8 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     const createElement = document.createElement.bind(document);
     document.createElement = (name: string): DomElement => {
         const tag = name.toLowerCase();
-        if (tag === 'video') return new FakeVideo(document) as unknown as DomElement;
-        if (tag === 'audio') return new FakeAudio(document) as unknown as DomElement;
+        if (tag === 'video') return new FakeVideo(document);
+        if (tag === 'audio') return new FakeAudio(document);
         return createElement(name);
     };
     if (page.asyncEvents) asyncEventPages.add(document);
@@ -1224,17 +1224,17 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     };
 
     // The caption settings of the TV (webapis.tvinfo)
-    const captions = page.captions;
+    const {captions} = page;
     // The voice assistant of the TV (webapis.voiceinteraction)
     let voiceCallbacks: Record<string, (...args: unknown[]) => unknown> | undefined;
     let voiceListening = false;
-    const voiceinteraction = !page.voice ? undefined : {
+    const voiceinteraction = page.voice ? {
         setCallback: (callbacks: Record<string, (...args: unknown[]) => unknown>): void => {
             if (page.voice === 'throw') throw new Error('SecurityError: Voice Control PrivilegeException');
             voiceCallbacks = callbacks;
         },
         listen: (): void => void (voiceListening = true)
-    };
+    } : undefined;
     const tvinfo = captions === undefined ? undefined : {
         getMenuValue: (key: number): number => {
             if (captions === 'throw') throw new Error('tvinfo');
@@ -1450,7 +1450,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     windowTarget.addEventListener('load', () => { loaded = true; }, true);
     if (page.tvinputdevice === 'late') {
         const tizen = globals.tizen as Record<string, unknown>;
-        const tvinputdevice = tizen.tvinputdevice;
+        const {tvinputdevice} = tizen;
         Object.defineProperty(tizen, 'tvinputdevice', { get: () => (loaded ? tvinputdevice : undefined) });
     }
     globals.window = globals;
@@ -1464,12 +1464,12 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
         chromium,
         nodeList,
         upgradeMedia(root) {
-            for (const parsed of Array.from((root as DomDocument).querySelectorAll('video, audio'))) {
+            for (const parsed of [...(root as DomDocument).querySelectorAll('video, audio')]) {
                 if (parsed instanceof FakeMedia) continue;
                 const media = document.createElement(parsed.localName) as unknown as DomElement & { replaceWith(node: unknown): void };
                 const element = parsed as unknown as DomElement & { getAttributeNames(): string[]; childNodes: Iterable<DomElement>; replaceWith(node: unknown): void };
                 for (const name of element.getAttributeNames()) media.setAttribute(name, element.getAttribute(name) ?? '');
-                media.append(...Array.from(element.childNodes));
+                media.append(...[...element.childNodes]);
                 element.replaceWith(media);
             }
         }
@@ -1482,7 +1482,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
     const medias: FakeMedia[] = [];
     const addMedia = (kind: 'video' | 'audio' = 'video'): FakeMedia => {
         const media = document.createElement(kind) as unknown as FakeMedia;
-        document.body.append(media as unknown as DomElement);
+        document.body.append(media);
         return media;
     };
     for (let i = 0; i < (page.medias ?? 0); i++) medias.push(addMedia());
@@ -1550,7 +1550,7 @@ export function loadAdapter(userAgent: string, page: Page = {}): Adapter {
             for (const observer of observers.filter((candidate) => candidate.type === type)) {
                 const reported = entries.filter((entry) => type !== 'event' || entry.duration >= observer.threshold)
                     .map((entry) => ({ entryType: type, name: entry.name ?? '', duration: entry.duration, startTime: 0 }));
-                if (reported.length) observer.callback({ getEntries: () => reported });
+                if (reported.length > 0) observer.callback({ getEntries: () => reported });
             }
         },
         get observedTypes() { return observers.map((observer) => observer.type); }
@@ -1647,8 +1647,8 @@ export function playback(options: PlaybackOptions = {}): Playback {
                 media.fire('loadstart');
             }
         },
-        reportPlaybackStart: () => undefined,
-        reportPlaybackProgress: () => undefined
+        reportPlaybackStart: () => {},
+        reportPlaybackProgress: () => {}
     };
 
     media.currentSrc = options.src ?? DIRECT_STREAM;

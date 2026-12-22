@@ -57,7 +57,7 @@ async function checkTarget(target: string, root: string): Promise<void> {
     if (!stats) return;
     if (!stats.isDirectory()) throw new UserError(`Cannot stage into ${target}: it is a file`);
     const entries = await readdir(target);
-    if (entries.length && !entries.includes(STAGE_MARKER)) {
+    if (entries.length > 0 && !entries.includes(STAGE_MARKER)) {
         throw new UserError(`Cannot stage into ${target}: not empty and not a staging directory (no ${STAGE_MARKER} file)`);
     }
 }
@@ -80,7 +80,7 @@ export async function stage(outDir: string, root = ROOT): Promise<string> {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
-    const outDir = process.argv[2];
+    const [outDir] = process.argv.slice(2);
     if (!outDir) {
         console.error('Usage: node scripts/stage.ts <outDir>');
         process.exit(1);

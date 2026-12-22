@@ -17,7 +17,7 @@ const SERVER_STREAM = /\/videos\/[^/]+\/master\.m3u8/i;
 // subtitle index is not in the stream URL when the TV renders the subtitles)
 let lastReport: PlaybackReport = {};
 const trackedClients = new WeakSet<JellyfinApiClient>();
-const normalizeId = (id: string): string => id.replace(/-/g, '').toLowerCase();
+const normalizeId = (id: string): string => id.replaceAll('-', '').toLowerCase();
 
 // The only place that overrides jellyfin-apiclient: if jellyfin-web stops reporting through
 // these methods (e.g. through the SDK), only the stream URL and the session are left
@@ -96,7 +96,7 @@ function onPlaying(e: Event): void {
     checkPlaybackReports();
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 // What came of a restart command: the new source, the player stopped without a new source, or no sign
 // of it in the app
@@ -120,12 +120,12 @@ function waitForNewSource(media: HTMLMediaElement, src: string): Promise<Command
             timer = setTimeout(() => done(outcome), ms);
         };
         const onLoad = (e: Event): void => {
-            const target = e.target;
+            const {target} = e;
             if (!(target instanceof HTMLMediaElement)) return;
             if (target !== media && target.localName !== media.localName) return;
-            if (target.currentSrc !== src) done('loaded');
             // Emptied by a reload of Tizen, not by the command
-            else wait('undelivered', RESTART_CHECK_DELAY);
+            if (target.currentSrc === src) wait('undelivered', RESTART_CHECK_DELAY);
+            else done('loaded');
         };
         const onEmptied = (e: Event): void => {
             if (e.target === media) wait('stopped', RESTART_LOAD_DELAY);
@@ -321,7 +321,7 @@ function onPlay(e: Event): void {
 // Pause the media while the app is in the background (Home, multitasking), resume it after
 function onVisibilityChange(): void {
     const now = Date.now();
-    const medias = Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'));
+    const medias = [...document.querySelectorAll<HTMLMediaElement>('video, audio')];
 
     if (document.hidden) {
         hiddenAt = now;

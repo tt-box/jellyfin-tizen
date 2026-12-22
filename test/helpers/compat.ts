@@ -87,7 +87,7 @@ export function typeErrors(files: readonly string[], chromium: number): string[]
         const run = spawnSync(process.execPath, [path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', project, '--pretty', 'false'], { encoding: 'utf8' });
         if (run.error) throw run.error;
         const errors = run.stdout.split(/\r?\n/).filter((line) => line.includes('error TS'));
-        if (run.status !== 0 && !errors.length) throw new Error('tsc failed: ' + run.stdout + run.stderr);
+        if (run.status !== 0 && errors.length === 0) throw new Error('tsc failed: ' + run.stdout + run.stderr);
         return errors;
     } finally {
         rmSync(dir, { recursive: true, force: true });

@@ -40,7 +40,7 @@ function animate(adapter: Adapter, id: string, playState: string): void {
 function aboutPage(adapter: Adapter): string {
     adapter.document.querySelector('#myPreferencesMenuPage')!.dispatchEvent(new FakeEvent('viewshow', { bubbles: true }));
     adapter.click(adapter.document.querySelector('.lnkTizenSettings')!);
-    const row = Array.from(adapter.document.querySelectorAll('.tizenSettingsAboutRow'))
+    const row = [...adapter.document.querySelectorAll('.tizenSettingsAboutRow')]
         .find((element) => element.querySelector('.tizenSettingsAboutLabel')?.textContent === 'Page');
     return row?.querySelector('.tizenSettingsAboutValue')?.textContent ?? '';
 }
@@ -145,6 +145,6 @@ test('About in French: the same counts', () => {
     fadedIn(adapter, 'a');
     adapter.document.querySelector('#myPreferencesMenuPage')!.dispatchEvent(new FakeEvent('viewshow', { bubbles: true }));
     adapter.click(adapter.document.querySelector('.lnkTizenSettings')!);
-    const values = Array.from(adapter.document.querySelectorAll('.tizenSettingsAboutValue')).map((element) => element.textContent);
+    const values = [...adapter.document.querySelectorAll('.tizenSettingsAboutValue')].map((element) => element.textContent);
     assert.ok(values.some((value) => /^\d+ éléments, 0 canevas blurhash \(1 retiré\)$/.test(value ?? '')), values.join(' | '));
 });

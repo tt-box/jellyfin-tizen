@@ -12,9 +12,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { runMain, UserError } from './errors.ts';
 
-const END_OF_DIRECTORY = 0x06054b50;
-const DIRECTORY_ENTRY = 0x02014b50;
-const LOCAL_ENTRY = 0x04034b50;
+const END_OF_DIRECTORY = 0x06054B50;
+const DIRECTORY_ENTRY = 0x02014B50;
+const LOCAL_ENTRY = 0x04034B50;
 // The end of directory record: 22 bytes, then a comment of 65535 bytes at most
 const END_SIZE = 22;
 const MAX_COMMENT = 65535;
@@ -72,11 +72,11 @@ export function signatureFiles(names: readonly string[]): string[] {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     await runMain(async () => {
-        const wgt = process.argv[2];
+        const [wgt] = process.argv.slice(2);
         if (!wgt) throw new UserError('Usage: node scripts/wgt.ts <app.wgt>');
         const names = wgtEntries(await readFile(wgt));
         const signatures = signatureFiles(names);
-        if (signatures.length) throw new UserError(`${wgt} must be unsigned, it holds ${signatures.join(', ')}`);
+        if (signatures.length > 0) throw new UserError(`${wgt} must be unsigned, it holds ${signatures.join(', ')}`);
         console.info(`${wgt}: ${names.length} files, unsigned`);
     });
 }

@@ -23,10 +23,10 @@ const BARE_SECRET = new RegExp(String.raw`(${SECRET_NAME})[^\s"',;&\\]+`, 'gi');
 // passwords of a JSON text, an authorization header or a "token=..." text
 function redactDiagnostic(text: string): string {
     return text
-        .replace(/(\b[a-z][\w+.-]*:\/\/[^\s?#"'<>]*)\?[^\s#"'<>]*/gi, '$1?…')
-        .replace(/\b(bearer|authorization\W+basic)\s+[^\s"',;\\]+/gi, '$1 …')
-        .replace(QUOTED_SECRET, '$1$2…$2')
-        .replace(BARE_SECRET, '$1…');
+        .replaceAll(/(\b[a-z][\w+.-]*:\/\/[^\s?#"'<>]*)\?[^\s#"'<>]*/gi, '$1?…')
+        .replaceAll(/\b(bearer|authorization\W+basic)\s+[^\s"',;\\]+/gi, '$1 …')
+        .replaceAll(QUOTED_SECRET, '$1$2…$2')
+        .replaceAll(BARE_SECRET, '$1…');
 }
 
 // Not only instanceof: an error of another realm (an iframe) is an error too
@@ -45,7 +45,7 @@ function formatDiagnostic(value: unknown): string {
         const response = value as { status?: unknown; url?: unknown };
         if (typeof response.status === 'number' && typeof response.url === 'string') return `HTTP ${response.status} ${response.url}`;
         try {
-            return JSON.stringify(value) ?? String(value);
+            return JSON.stringify(value) ?? Object.prototype.toString.call(value);
         } catch {
             // A cycle, a toJSON that throws
             return Object.prototype.toString.call(value);
@@ -83,7 +83,7 @@ function captureConsole(level: 'warn' | 'error'): void {
 
 // An uncaught exception of a script (a resource that fails to load does not bubble to the window)
 function onDiagnosticError(e: ErrorEvent): void {
-    const error = e.error ?? e.message;
+    const error: unknown = e.error ?? e.message;
     recordDiagnostic('uncaught', e.filename ? [error, `(${e.filename}:${e.lineno}:${e.colno})`] : [error]);
 }
 
@@ -112,6 +112,8 @@ function diagnosticDocument(): string {
 type DiagnosticFailure = 'signedOut' | 'refused' | 'failed';
 
 class DiagnosticSendError extends Error {
+    override readonly name = 'DiagnosticSendError';
+
     constructor(readonly reason: DiagnosticFailure, detail: string) {
         super(detail);
     }
@@ -182,7 +184,7 @@ function observePerformance(type: string, options: { durationThreshold?: number 
     if (!PerformanceObserver.supportedEntryTypes?.includes(type)) return false;
     try {
         // buffered: the entries from before the observer too (the startup)
-        new PerformanceObserver(callback).observe({ type, buffered: true, ...options } as PerformanceObserverInit);
+        new PerformanceObserver(callback).observe({ type, buffered: true, ...options });
         return true;
     } catch (error) {
         console.warn(`Cannot observe ${type}`, error);
@@ -192,7 +194,7 @@ function observePerformance(type: string, options: { durationThreshold?: number 
 
 // The smallest value of the slowest quarter: nearest rank
 function percentile(values: readonly number[], fraction: number): number {
-    const sorted = [...values].sort((a, b) => a - b);
+    const sorted = values.toSorted((a, b) => a - b);
     return sorted[Math.max(Math.ceil(sorted.length * fraction) - 1, 0)] ?? 0;
 }
 
@@ -219,7 +221,7 @@ function getJsHeapSize(): number | undefined {
 // One line of the header of the log
 function responsivenessLine(): string {
     const latency = getKeyLatency();
-    const keys = !latency ? 'not measured' : latency.count ? `p75 ${latency.p75} ms, max ${latency.max} ms (${latency.count} keys)` : 'none';
+    const keys = latency ? latency.count ? `p75 ${latency.p75} ms, max ${latency.max} ms (${latency.count} keys)` : 'none' : 'not measured';
     const heap = getJsHeapSize();
     return `Keys over ${KEY_LATENCY_THRESHOLD} ms: ${keys}, long animation frames: ${longAnimationFrames ?? '?'}, JS heap: ${heap === undefined ? '?' : heap + ' MB'}`;
 }

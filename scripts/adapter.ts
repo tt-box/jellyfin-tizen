@@ -30,7 +30,7 @@ export function bundle(parts: Map<string, string>): string {
     const names = [...parts.keys()];
     const missing = PARTS.filter((name) => !parts.has(name));
     const unknown = names.filter((name) => !PARTS.includes(name));
-    if (missing.length || unknown.length) {
+    if (missing.length > 0 || unknown.length > 0) {
         throw new Error(`Adapter parts do not match PARTS in scripts/adapter.ts: missing [${missing.join(', ')}], unknown [${unknown.join(', ')}]`);
     }
 
@@ -66,7 +66,7 @@ export async function bundleCompiled(compiledDir: string): Promise<string> {
         }
     }
 
-    if (missing.length) {
+    if (missing.length > 0) {
         throw new UserError(`Adapter parts missing in .adapter/ (${missing.join(', ')}): run tsc first (npm run adapter)`);
     }
     return bundle(parts);

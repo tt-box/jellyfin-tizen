@@ -232,7 +232,7 @@ function onKeyDown(e: KeyboardEvent): void {
 
 // To the focused element, as jellyfin-web gets the keys
 function sendKey(code: string, repeat: boolean): void {
-    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', {
+    (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', {
         code,
         key: code,
         repeat,

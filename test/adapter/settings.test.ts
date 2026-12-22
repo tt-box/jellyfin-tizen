@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Adapter, background, type DeviceProfile, type DomElement, FakeEvent, flush, loadAdapter, logged, type Page, plain, playback, POSITION, RESTART, receivedKeys, sampleProfile, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
+import { type Adapter, background, type DeviceProfile, type DomElement, FakeEvent, flush, loadAdapter, logged, type Page, plain, playback, POSITION, receivedKeys, RESTART, sampleProfile, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
 import { profileFor, TIZEN_PROFILE } from '../helpers/profile.ts';
 
 // The Settings page of jellyfin-web 12.4 (React, user/settings) as it renders on a TV
@@ -35,7 +35,7 @@ function show(adapter: Adapter, id = 'myPreferencesMenuPage'): DomElement {
 }
 
 function entries(adapter: Adapter): DomElement[] {
-    return Array.from(adapter.document.querySelectorAll('.lnkTizenSettings'));
+    return [...adapter.document.querySelectorAll('.lnkTizenSettings')];
 }
 
 /** The settings in localStorage (other parts write their own keys at load) */
@@ -49,7 +49,7 @@ const text = (element: DomElement | null): string => (element as unknown as { te
 /** The value a selector shows */
 const choice = (adapter: Adapter, name: string): string => text(adapter.document.querySelector(`.tizenSettingsChoice[data-setting="${name}"] .tizenSettingsChoiceValue`));
 /** The rows of the About section: [label, value] */
-const about = (adapter: Adapter): string[][] => Array.from(adapter.document.querySelectorAll('.tizenSettingsAboutRow'))
+const about = (adapter: Adapter): string[][] => [...adapter.document.querySelectorAll('.tizenSettingsAboutRow')]
     .map((row) => [text(row.querySelector('.tizenSettingsAboutLabel')), text(row.querySelector('.tizenSettingsAboutValue'))]);
 /** Down until an option is focused */
 function focusOn(adapter: Adapter, name: string): void {
@@ -58,7 +58,7 @@ function focusOn(adapter: Adapter, name: string): void {
 }
 const dialog = (adapter: Adapter): DomElement | null => adapter.document.querySelector('.tizenSettingsDialog');
 const inputs = (adapter: Adapter): (DomElement & { checked: boolean })[] =>
-    Array.from(adapter.document.querySelectorAll('.tizenSettingsDialog input')) as (DomElement & { checked: boolean })[];
+    [...adapter.document.querySelectorAll('.tizenSettingsDialog input')] as (DomElement & { checked: boolean })[];
 const focusedName = (adapter: Adapter): string => {
     const element = adapter.document.activeElement!;
     return element.getAttribute('data-setting') ?? element.getAttribute('class') ?? element.localName;
@@ -132,10 +132,10 @@ test('the entry opens the dialog in sections, focused on the first option, with 
     const title = adapter.document.getElementById(element.getAttribute('aria-labelledby')!)!;
     assert.equal(title.localName, 'h1');
     assert.equal(text(title), 'Tizen settings');
-    assert.deepEqual(Array.from(element.querySelectorAll('h1, h2, h3')).map((heading) => heading.localName), ['h1', 'h2', 'h2', 'h2', 'h2', 'h2']);
-    assert.deepEqual(Array.from(adapter.document.querySelectorAll('.tizenSettingsDialog .sectionTitle')).map(text),
+    assert.deepEqual([...element.querySelectorAll('h1, h2, h3')].map((heading) => heading.localName), ['h1', 'h2', 'h2', 'h2', 'h2', 'h2']);
+    assert.deepEqual([...adapter.document.querySelectorAll('.tizenSettingsDialog .sectionTitle')].map(text),
         ['Playback', 'Remote control', 'Display', 'Advanced', 'About']);
-    const items = Array.from(adapter.document.querySelectorAll('.tizenSettingsDialog input, .tizenSettingsDialog button'));
+    const items = [...adapter.document.querySelectorAll('.tizenSettingsDialog input, .tizenSettingsDialog button')];
     assert.deepEqual(items.map((item) => item.getAttribute('data-setting') ?? item.getAttribute('class')), [...ORDER, CLOSE]);
     assert.deepEqual(inputs(adapter).map((input) => [input.getAttribute('data-setting'), input.checked]),
         [['restartAfterBackground', true], ['blockScreenSaver', true], ['disableHevc', false], ['ethernetBitrate', true], ['backHidesApp', true], ['voiceControl', true], ['tvCaptions', false], ['debug', false]]);
@@ -222,7 +222,7 @@ test('the screen reader gets the descriptions, the language, the new values and 
     assert.equal(adapter.document.querySelector('[autofocus]')!.getAttribute('data-setting'), 'restartAfterBackground');
     // The arrows are not read, the new value is announced
     const value = adapter.document.querySelector('.tizenSettingsChoice[data-setting="restartDelay"] .tizenSettingsChoiceValue')!;
-    assert.equal(Array.from(value.querySelectorAll('[aria-hidden="true"]')).map(text).join(''), '‹  ›');
+    assert.equal([...value.querySelectorAll('[aria-hidden="true"]')].map(text).join(''), '‹  ›');
     const status = element.querySelector('[role="status"]')!;
     assert.equal(text(status), '');
     focusOn(adapter, 'restartDelay');
@@ -390,7 +390,7 @@ test('one stylesheet in the head for the entry and the dialog, with a visible fo
     const adapter = openDialog();
     adapter.press(KEY_ESCAPE);
     adapter.click(entries(adapter)[0]!);
-    const styles = Array.from(adapter.document.querySelectorAll('style'));
+    const styles = [...adapter.document.querySelectorAll('style')];
     assert.equal(styles.length, 1);
     assert.equal(styles[0]!.parentNode, adapter.document.head);
     const css = styles[0]!.textContent!;
@@ -418,7 +418,7 @@ test('labels in French with a French jellyfin-web or TV, in English otherwise', 
     assert.equal(title(french), 'Paramètres Tizen');
     assert.equal(french.document.querySelector('.tizenSettingsClose')!.innerHTML, 'Fermer');
     assert.equal(french.document.querySelector('.checkboxLabel')!.innerHTML, 'Relancer la lecture après une longue mise en arrière-plan');
-    assert.deepEqual(Array.from(french.document.querySelectorAll('.tizenSettingsDialog .sectionTitle')).map(text),
+    assert.deepEqual([...french.document.querySelectorAll('.tizenSettingsDialog .sectionTitle')].map(text),
         ['Lecture', 'Télécommande', 'Affichage', 'Avancé', 'À propos']);
     assert.equal(choice(french, 'keyRed'), '‹ Sous-titres ›');
     french.press(KEY_DOWN);
@@ -669,7 +669,7 @@ test('screen saver block turned off: a scheduled retry is cancelled', async () =
     await adapter.medias[0]!.play();
     await adapter.advance(0);
     assert.equal(adapter.calls.screenSaverAttempts, 1); // failed, retried in 5 s
-    const pending = adapter.clock.pending; // the retry, and the report check of src/background.ts
+    const {pending} = adapter.clock; // the retry, and the report check of src/background.ts
 
     focusOn(adapter, 'blockScreenSaver');
     adapter.press(KEY_ENTER); // off

@@ -52,7 +52,7 @@ type ProductInfo = NonNullable<NonNullable<typeof webapis>['productinfo']>;
 
 function getProductInfo<T>(read: (productinfo: ProductInfo) => T | undefined): T | undefined {
     try {
-        const productinfo = typeof webapis !== 'undefined' ? webapis?.productinfo : undefined;
+        const productinfo = typeof webapis === 'undefined' ? undefined : webapis?.productinfo;
         return productinfo ? read(productinfo) : undefined;
     } catch (error) {
         console.warn('productinfo is not available', error);

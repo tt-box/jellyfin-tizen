@@ -29,7 +29,7 @@ async function getDeviceId(): Promise<string> {
     let deviceId = readStorage(DEVICE_ID_KEY);
 
     // Ids created by 4d43276 were the base64 DUID: replace them by the hash
-    if (deviceId && duid && deviceId === btoa(`tizen|${duid}`).replace(/=/g, '1')) {
+    if (deviceId && duid && deviceId === btoa(`tizen|${duid}`).replaceAll('=', '1')) {
         deviceId = null;
     }
 

@@ -125,7 +125,7 @@ function tv(item: PlayedItem | null = channel('c-2'), channels: FakeChannel[] = 
         },
         getUrl: (name, params) => 'http://thor/' + name + '?' + new URLSearchParams(params as Record<string, string>).toString(),
         ajax: async (request) => void requests.push(request),
-        reportPlaybackStart: () => undefined
+        reportPlaybackStart: () => {}
     };
     void media.play(); // the adapter hooks the reports
     const report = (played: PlayedItem): void => {

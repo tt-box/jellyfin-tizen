@@ -6,7 +6,7 @@ const NETWORK_WAIT = 30000;
 type NetworkApi = NonNullable<NonNullable<typeof webapis>['network']>;
 
 function getNetwork(): NetworkApi | undefined {
-    return typeof webapis !== 'undefined' ? webapis?.network : undefined;
+    return typeof webapis === 'undefined' ? undefined : webapis?.network;
 }
 
 // Connected to the local network (the Jellyfin server is usually on it): the gateway answers.

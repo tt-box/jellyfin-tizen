@@ -6,7 +6,7 @@
 // jellyfin-web sees them) and applied with tizen.tvaudiocontrol (0-100, its own mute).
 
 // The commands of the server for the volume, by GeneralCommand name
-const VOLUME_COMMANDS = ['SetVolume', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute'];
+const VOLUME_COMMANDS = new Set(['SetVolume', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute']);
 
 // Ids of the last messages applied: jellyfin-web may have two sockets open for the session
 // (jellyfin-apiclient and the SDK), which get the same message, with the same MessageId
@@ -66,7 +66,7 @@ function onSocketMessage(event: MessageEvent): void {
         const message: unknown = JSON.parse(event.data);
         if (!isRecord(message) || message.MessageType !== 'GeneralCommand' || !isRecord(message.Data)) return;
         const name = message.Data.Name;
-        if (typeof name !== 'string' || !VOLUME_COMMANDS.includes(name)) return;
+        if (typeof name !== 'string' || !VOLUME_COMMANDS.has(name)) return;
 
         const id = typeof message.MessageId === 'string' ? message.MessageId : '';
         if (id && appliedIds.includes(id)) {
@@ -114,7 +114,7 @@ let volumeReportTimer = 0;
 function onTvVolumeChange(): void {
     clearTimeout(volumeReportTimer);
     volumeReportTimer = setTimeout(() => {
-        for (const media of Array.from(document.querySelectorAll<HTMLMediaElement>('video, audio'))) {
+        for (const media of document.querySelectorAll<HTMLMediaElement>('video, audio')) {
             if (!media.paused) media.dispatchEvent(new Event('volumechange'));
         }
     }, VOLUME_REPORT_DELAY);

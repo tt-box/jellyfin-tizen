@@ -92,7 +92,7 @@ const VIDEO_LEVEL_PROBES: readonly [codec: string, levels: readonly [level: numb
 function getVideoLevel(levels: readonly (readonly [level: number, codecs: string])[]): number | undefined {
     const video = document.createElement('video');
     const confirmed = levels.filter(([, codecs]) => video.canPlayType(`video/mp4; codecs="${codecs}"`).replace(/no/, ''));
-    return confirmed.length ? Math.max(...confirmed.map(([level]) => level)) : undefined;
+    return confirmed.length > 0 ? Math.max(...confirmed.map(([level]) => level)) : undefined;
 }
 
 // Raise the VideoLevel limit of jellyfin-web to the level the TV confirms: only raised, never
@@ -129,13 +129,13 @@ function removeFromList(list: string | undefined, removed: string[]): string {
 // jellyfin-web still declares them for every Tizen TV: they would fail in direct play
 const DROPPED_VIDEO_CODECS = ['vc1', 'wmv1', 'wmv2', 'wmv3'];
 const DROPPED_AUDIO_CODECS = ['wma', 'wmav1', 'wmav2', 'wmapro', 'wmalossless'];
-const DROPPED_CONTAINERS = ['asf', 'wmv', 'wma'];
+const DROPPED_CONTAINERS = new Set(['asf', 'wmv', 'wma']);
 
 function removeWindowsMedia(profile: DeviceProfile): void {
     profile.DirectPlayProfiles = (profile.DirectPlayProfiles ?? []).filter((directPlay) => {
-        const containers = splitList(directPlay.Container).filter((container) => !DROPPED_CONTAINERS.includes(container));
+        const containers = splitList(directPlay.Container).filter((container) => !DROPPED_CONTAINERS.has(container));
         // An empty container list would mean "any container": drop the profile instead
-        if (!containers.length) return false;
+        if (containers.length === 0) return false;
         directPlay.Container = containers.join(',');
 
         if (directPlay.VideoCodec) {

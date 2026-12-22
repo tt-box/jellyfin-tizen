@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { MUTANTS, type Mutant } from '../test/fixtures/mutants.ts';
+import { type Mutant, MUTANTS } from '../test/fixtures/mutants.ts';
 import { runMain, UserError } from './errors.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -31,9 +31,9 @@ const TEST_TIMEOUT = 20_000;
 export function applyMutant(adapter: string, mutant: Mutant): string {
     const marker = `// ---- src/${mutant.part}.ts\n`;
     const start = adapter.indexOf(marker);
-    if (start < 0) throw new UserError(`Mutant "${mutant.why}": no part src/${mutant.part}.ts in the adapter`);
+    if (start === -1) throw new UserError(`Mutant "${mutant.why}": no part src/${mutant.part}.ts in the adapter`);
     const next = adapter.indexOf('// ---- src/', start + marker.length);
-    const end = next < 0 ? adapter.length : next;
+    const end = next === -1 ? adapter.length : next;
     const part = adapter.slice(start, end);
     const found = part.split(mutant.find).length - 1;
     if (found !== 1) {
@@ -99,14 +99,14 @@ async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]>
 async function main(): Promise<void> {
     const filter = process.argv[2] ?? '';
     const mutants = MUTANTS.filter((mutant) => mutant.part.includes(filter) || mutant.why.includes(filter));
-    if (!mutants.length) throw new UserError(`No mutant matches "${filter}"`);
+    if (mutants.length === 0) throw new UserError(`No mutant matches "${filter}"`);
 
     const adapter = await readFile(path.join(ROOT, 'www', 'tizen.js'), 'utf8').catch(() => {
         throw new UserError('www/tizen.js is missing: run npm run adapter first');
     });
     const mutated = mutants.map((mutant) => applyMutant(adapter, mutant));
     const testDir = path.join(ROOT, 'test', 'adapter');
-    const testFiles = (await readdir(testDir)).filter((name) => name.endsWith('.test.ts')).sort().map((name) => path.join(testDir, name));
+    const testFiles = (await readdir(testDir)).filter((name) => name.endsWith('.test.ts')).toSorted().map((name) => path.join(testDir, name));
 
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tizen-mutants-'));
     try {
@@ -125,7 +125,7 @@ async function main(): Promise<void> {
         }), limit);
 
         const survivors = mutants.filter((_, index) => survived[index]);
-        if (survivors.length) {
+        if (survivors.length > 0) {
             throw new UserError(`${survivors.length} of ${mutants.length} mutants survived, add the tests that see them:\n` +
                 survivors.map((mutant) => `- src/${mutant.part}.ts: ${mutant.why} (${JSON.stringify(mutant.find)} -> ${JSON.stringify(mutant.replace)})`).join('\n'));
         }

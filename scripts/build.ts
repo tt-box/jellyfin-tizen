@@ -58,7 +58,7 @@ const WORKER_GLUE = /^libbitsub\..+\.js$/;
 /** Removes the bare core-js imports of a script, returns the new code and their count */
 export function stripBareCoreJsImports(code: string): { code: string; count: number } {
     let count = 0;
-    const stripped = code.replace(BARE_CORE_JS_IMPORT, () => {
+    const stripped = code.replaceAll(BARE_CORE_JS_IMPORT, () => {
         count++;
         return '';
     });
@@ -68,7 +68,7 @@ export function stripBareCoreJsImports(code: string): { code: string; count: num
 async function fixWorkerGlue(outDir: string): Promise<void> {
     const glues = (await readdir(outDir)).filter((file) => WORKER_GLUE.test(file));
     // Fail rather than ship the slow PGS renderer silently
-    if (!glues.length) {
+    if (glues.length === 0) {
         throw new UserError('No libbitsub worker glue (libbitsub.*.js) in the jellyfin-web dist: check WORKER_GLUE in scripts/build.ts');
     }
 
@@ -115,23 +115,21 @@ export function transformIndex(html: string): string {
     }
     apploader.setAttribute('defer', '');
 
-    const injectTarget = apploader.parentNode;
-
     // inject webapis.js
     const webapis = document.createElement('script');
     webapis.setAttribute('src', '$WEBAPIS/webapis/webapis.js');
-    injectTarget.insertBefore(webapis, apploader);
+    apploader.before(webapis);
 
     // inject appMode script
     const appMode = document.createElement('script');
     appMode.textContent = "window.appMode='cordova';";
-    injectTarget.insertBefore(appMode, apploader);
+    apploader.before(appMode);
 
     // inject tizen.js (the adapter built from src/)
     const tizen = document.createElement('script');
     tizen.setAttribute('src', 'tizen.js');
     tizen.setAttribute('defer', '');
-    injectTarget.insertBefore(tizen, apploader);
+    apploader.before(tizen);
 
     return document.toString();
 }
@@ -216,7 +214,7 @@ const LOCKED = new Set(['EBUSY', 'EPERM', 'EACCES']);
 
 // A file of outDir open in another program (Windows): an explorer window, an editor, a server
 function lockedError(error: unknown, outDir: string): unknown {
-    const code = (error as NodeJS.ErrnoException).code;
+    const {code} = (error as NodeJS.ErrnoException);
     if (!code || !LOCKED.has(code)) return error;
     const name = path.basename(outDir);
     return new UserError(`Cannot replace ${name}/: close what uses ${name}/ (${code}: ${(error as Error).message})`);
@@ -317,7 +315,7 @@ export async function build(webDir: string, outDir: string, options: BuildOption
 
         await replaceDir(tmpDir, outDir, options.swapOps);
     } catch (error) {
-        await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+        await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
         throw error;
     }
 }

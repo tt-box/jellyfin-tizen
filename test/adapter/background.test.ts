@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { background, DIRECT_STREAM, FakeEvent, flush, isPopoverOpen, ITEM, loadAdapter, logged, NEW_STREAM, playback, POSITION, RESTART, SERVER, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
-import type { Playback } from '../helpers/adapter.ts';
+import { background, DIRECT_STREAM, FakeEvent, flush, isPopoverOpen, ITEM, loadAdapter, logged, NEW_STREAM, playback, type Playback, POSITION, RESTART, SERVER, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
 
 // --- Short background: Tizen pauses and resumes the media itself ---------------------------------
 
@@ -290,8 +289,7 @@ test('the playback reports are hooked once per API client, and passed through', 
 
 // --- Playback reports not seen (jellyfin-web reporting another way) -------------------------------
 
-const REPORT_WARNING = /^No playback report captured after 30 s of playback/;
-const reportWarnings = (adapter: ReturnType<typeof loadAdapter>): string[] => logged(adapter, 'warn').filter((message) => REPORT_WARNING.test(message));
+const reportWarnings = (adapter: ReturnType<typeof loadAdapter>): string[] => logged(adapter, 'warn').filter((message) => message.startsWith("No playback report captured after 30 s of playback"));
 
 test('a playback without any report through ApiClient is warned once, after 30 s', async () => {
     const adapter = loadAdapter(TIZEN_10, { medias: 1 });
@@ -618,7 +616,7 @@ test('each playback without reports is warned once, a reported one is not', asyn
 
     // Ended, then a reported playback
     media!.finish();
-    adapter.ApiClient = { reportPlaybackProgress: () => undefined };
+    adapter.ApiClient = { reportPlaybackProgress: () => {} };
     media!.play();
     adapter.ApiClient.reportPlaybackProgress!({ ItemId: ITEM });
     await adapter.advance(60_000);
