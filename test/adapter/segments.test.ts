@@ -167,6 +167,31 @@ test('malformed segments are left out, the others kept', async () => {
     assert.deepEqual(media.seeks, [40]);
 });
 
+test('no segments, or a 404: asked again at the next playback only, the server may have found them since', async () => {
+    for (const fail of [false, true]) {
+        const { adapter, media, requests } = player({}, { Items: [] }, fail);
+        await playAt(adapter, media, 30);
+        await playAt(adapter, media, 31);
+        assert.equal(requests.length, 1);
+        adapter.ApiClient!.ajax = async (request) => {
+            requests.push(request);
+            return adapter.inRealm(SEGMENTS);
+        };
+        // Not a playback of the player
+        adapter.addMedia('audio').fire('loadstart');
+        await playAt(adapter, media, 32);
+        assert.equal(requests.length, 1);
+        media.fire('loadstart');
+        await startAt(adapter, media, 30);
+        assert.equal(requests.length, 2);
+        assert.deepEqual(messages(adapter), ['Skip intro: Green key']);
+        // Known now: not at the next one
+        media.fire('loadstart');
+        await playAt(adapter, media, 31);
+        assert.equal(requests.length, 2);
+    }
+});
+
 test('a server without segments changes nothing and is not asked again', async () => {
     for (const [answer, fail] of [[{ Items: [] }, false], [{}, false], [null, false], [SEGMENTS, true]] as const) {
         const { adapter, media, requests } = player({}, answer, fail);

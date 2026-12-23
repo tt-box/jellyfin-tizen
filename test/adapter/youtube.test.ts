@@ -584,3 +584,30 @@ test('the messages of YouTube in French', async () => {
         'YouTube ne peut pas lire cette bande-annonce (erreur 7).'
     ]);
 });
+
+test('a trailer asked again while the first one loads: only the second plays, in the element of the plugin', async () => {
+    // During the launch of the service, then once the iframe is there
+    for (const loading of [false, true]) {
+        const first = trailer();
+        const { adapter } = first;
+        if (loading) await flush();
+        (adapter.window.onYouTubeIframeAPIReady as () => void)();
+        assert.equal(adapter.document.querySelectorAll('iframe').length, 0);
+        await flush();
+        assert.equal(adapter.document.querySelectorAll('iframe').length, 1);
+        const page = servicePage(adapter);
+        page.load();
+        page.send({ type: 'hello' });
+        await flush();
+        page.send({ type: 'ready' });
+        page.send(PLAYING);
+        await flush();
+        // The page answers one player, whose events come once; the first gave no late error
+        await adapter.advance(20_000);
+        assert.deepEqual([first.ready, first.states, first.errors], [1, [1], []]);
+        assert.deepEqual(toasts(adapter), []);
+        assert.equal(adapter.calls.screenSaver.at(-1), 0);
+        first.player.destroy();
+        assert.equal(adapter.document.querySelectorAll('.youtubePlayerContainer > div#player').length, 1);
+    }
+});

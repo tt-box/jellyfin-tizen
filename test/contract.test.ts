@@ -11,9 +11,9 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseHTML } from 'linkedom';
 import { LATER_APIS } from './fixtures/chromium.ts';
-import { CONTRACT } from './fixtures/jellyfin-web-contract.ts';
+import { CONTRACT, NATIVE_SHELL, YOUTUBE_PLAYER_METHODS, YOUTUBE_PLAYER_OTHER_METHODS } from './fixtures/jellyfin-web-contract.ts';
 import { typeErrors } from './helpers/compat.ts';
-import { findWebVersion, majorMinor } from '../scripts/build.ts';
+import { checkWebVersion } from '../scripts/build.ts';
 
 const root = new URL('../', import.meta.url);
 const www = new URL('www/', root);
@@ -84,13 +84,9 @@ for (const entry of CONTRACT) {
     });
 }
 
-test('the jellyfin-web of www/ is the version of .jellyfin-web-version (major.minor)', { skip }, () => {
-    const pinned = /^v?(\d+)\.(\d+)/.exec(readFileSync(new URL('.jellyfin-web-version', root), 'utf8').trim());
-    assert.ok(pinned, '.jellyfin-web-version is not vMAJOR.MINOR');
-    // The same lookup as the build's version check
-    const found = findWebVersion(bundle);
-    assert.ok(found, 'no jellyfin-web version in the main bundle');
-    assert.equal(majorMinor(found), pinned[1] + '.' + pinned[2], 'www/ was not built from the pinned jellyfin-web');
+test('the jellyfin-web of www/ is the version of .jellyfin-web-version', { skip }, () => {
+    // The same check as the build
+    checkWebVersion(bundle, readFileSync(new URL('.jellyfin-web-version', root), 'utf8'));
 });
 
 test('jellyfin-web still knows the features the adapter declares', { skip }, () => {
@@ -106,10 +102,20 @@ test('jellyfin-web still has the player buttons the colour keys click', { skip }
     const buttons = /const OsdButtons[^}]*}/.exec(adapterSource)?.[0] ?? '';
     const selectors = [...buttons.matchAll(/'\.([\w-]+)'/g)].map(([, name]) => name ?? '');
     assert.ok(selectors.length >= 3, 'OsdButtons not found in src/');
-    const code = [...scripts.values()].join('\n');
+    // In the video player itself: the page of the queue has some of the same names
+    const code = [...scripts].filter(([name]) => name.startsWith('playback-video')).map(([, script]) => script).join('\n');
     for (const name of selectors) {
         assert.ok(code.includes(name), 'player button .' + name + ' is gone from jellyfin-web');
     }
+});
+
+test('jellyfin-web asks nothing new of NativeShell nor of the YouTube player', { skip }, () => {
+    const asked = new Set([...scripts.values()].flatMap((code) => [...code.matchAll(/NativeShell\??\.((?:AppHost\??\.)?\w+)/g)].map(([, name]) => name!.replace('?', ''))));
+    asked.delete('AppHost');
+    assert.deepEqual([...asked].filter((name) => !NATIVE_SHELL.includes(name)), [], 'new NativeShell members: add them to src/shell.ts when the TV needs them, then to NATIVE_SHELL');
+    assert.equal(YOUTUBE_PLAYER_OTHER_METHODS.filter((name) => (YOUTUBE_PLAYER_METHODS as readonly string[]).includes(name)).length, 0);
+    const plugin = [...scripts].filter(([name]) => name.startsWith('youtubePlayer-plugin')).map(([, code]) => code).join('\n');
+    assert.deepEqual(YOUTUBE_PLAYER_OTHER_METHODS.filter((name) => plugin.includes('.' + name + '(')), [], 'new methods of YT.Player: add them to the bridge of src/youtube.ts');
 });
 
 test('no jellyfin-web script has a bare core-js import (the PGS worker fix of scripts/build.ts)', { skip }, () => {

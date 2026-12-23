@@ -46,7 +46,7 @@ Press Home, check an input, come back: the playback paused when the app went to 
 - **PGS subtitles** rendered by the WebAssembly worker of Jellyfin Web again (its legacy fallback is left out).
 - **Panel detection** (Full HD, 4K UHD, 8K), with an optional **1080p cap** and an optional **HEVC off** switch for a slow server or network.
 - **Full quality on Ethernet**: on a wired TV, the local quality of Jellyfin Web defaults to 120 Mbps instead of its short bandwidth test, which often underestimates the network and transcodes 4K remuxes. Wi-Fi keeps the test, and a quality you chose is never touched.
-- **Screen saver off during the playback only** (YouTube trailers too), never on the menus.
+- **Screen saver off during the playback only** (YouTube trailers too), never on the menus, nor for the theme video behind the page of an item.
 - **YouTube trailers play again**: YouTube refuses its player in the `file://` page of the app (error 153), so a small web service of the app serves a player page on `127.0.0.1` and the trailer plays in it; the script of YouTube only runs in that page, not in the app, and an error Jellyfin Web does not know (152, 153…) is said in plain words instead of its generic error. → [YouTube trailers](#youtube-trailers)
 
 ### 🎮 The whole remote works
@@ -64,7 +64,7 @@ Hold the microphone key of the remote and speak: **play, pause, stop, skip forwa
 ### 🔒 Small, safe and stable
 
 - **Jellyfin Web built for the TV's own browser** (Chromium 130): no polyfills for old desktop browsers, system fonts instead of bundled ones, files the TV never loads left out (~26 MB).
-- A **Content Security Policy** in `index.html`; external links (http/https only) open in the TV browser and never navigate the app away.
+- A **Content Security Policy** in `index.html` (no plugin content, no `data:` script, no other base URL; it does not stop an injected script, as Jellyfin Web and the server's plugins need inline and remote ones); external links (http/https only) open in the TV browser and never navigate the app away.
 - A **stable device id** (hash of the TV DUID): the server sees the same device after a reinstall.
 - **Lighter pages**: the blurred placeholder (blurhash `<canvas>`) that Jellyfin Web leaves behind each card image is removed once the image is shown (~220 on the home page); the blurred preview while an image loads is kept.
 
@@ -147,7 +147,7 @@ The volume commands of the Jellyfin remote control apps (the *Remote control* of
 
 ### Background
 
-The playback pauses while the app is in the background and resumes when it comes back. After a minute (the delay of the *Tizen* settings), a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks and its queue (20 items before it and 80 after at most, checked with the server: an item deleted meanwhile is left out, the item is played alone when the server does not tell); the restart is put off until the next return when the app is hidden again, and given up when the player is closed or another item is played meanwhile. A stream you had paused before stays paused: it is played again from its position when you press Play. A restarted playback shows *Playback restarted at 25:38* (*Lecture relancée à 25:38*) for 4 s over the page (a manual popover, read by the screen reader). Back from a standby or a Wi-Fi loss, each attempt waits up to 30 s for the network (the gateway of `webapis.network`, else the `online` event of the browser) instead of failing at once, and a request the server does not answer in 10 s is sent again. A restart that takes more than 5 s says that it waits for the server, and a failed one says so; a channel tuned meanwhile takes its place.
+The playback pauses while the app is in the background and resumes when it comes back. After a minute (the delay of the *Tizen* settings), a stream remuxed or transcoded by the server is played again from its position, with the same audio and subtitle tracks and its queue (20 items before it and 80 after at most, checked with the server: an item deleted meanwhile is left out, the item is played alone when the server does not tell); the restart is put off until the next return when the app is hidden again, and given up when the player is closed or another item is played meanwhile. A stream you had paused before stays paused: it is played again from its position when you press Play. A restarted playback shows *Playback restarted at 25:38* (*Lecture relancée à 25:38*) for 4 s over the page (a manual popover, read by the screen reader). Back from a standby or a Wi-Fi loss, each attempt waits up to 30 s for the network (the gateway of `webapis.network`, else the `online` event of the browser) instead of failing at once, and a request the server does not answer in 10 s is sent again. A restart that takes more than 5 s says that it waits for the server, and a failed one says so and leaves the playback paused: Play tries again. A channel tuned meanwhile takes its place.
 
 ### YouTube trailers
 
@@ -217,7 +217,11 @@ _The [wiki of jellyfin/jellyfin-tizen](https://github.com/jellyfin/jellyfin-tize
    ```sh
    git clone https://github.com/tt-box/jellyfin-tizen.git
    ```
-5. Clone [Jellyfin Web](https://github.com/jellyfin/jellyfin-web) at the version this app is built with (`.jellyfin-web-version`, kept up to date by the CI).
+5. Get the Jellyfin Web part of the app, in one of two ways:
+   - **the one the CI built**, without building Jellyfin Web: `cd jellyfin-tizen`, `npm ci --no-audit`, then `npm run www:fetch` (needs the [GitHub CLI](https://cli.github.com), logged in; refused when it is not the one of your checkout). Go on with the deployment;
+   - or build it yourself, with the steps below.
+
+   Clone [Jellyfin Web](https://github.com/jellyfin/jellyfin-web) at the version this app is built with (`.jellyfin-web-version`, kept up to date by the CI).
    ```sh
    git clone -b "$(cat jellyfin-tizen/.jellyfin-web-version)" https://github.com/jellyfin/jellyfin-web.git
    ```
@@ -253,7 +257,7 @@ JELLYFIN_WEB_DIR=/path/to/jellyfin-web/dist npm run build  # from another place
 
 > You should get `jellyfin-tizen/www/` directory.
 
-> The `JELLYFIN_WEB_DIR` environment variable gives the location of the Jellyfin Web `dist/` (default: `../jellyfin-web/dist`; a relative path is from the repository root, wherever the command runs; it can also be set in a `.env` file, see `.env.example`). It must be a Jellyfin Web build, not a built app: the build refuses an `index.html` that already has the Tizen tags. It reads the Jellyfin Web version in the main bundle and refuses another major.minor than `.jellyfin-web-version` (`JELLYFIN_WEB_SKIP_VERSION_CHECK=1` builds it anyway, with a warning). It also checks and prints how Jellyfin Web must be built (`jellyfin-web.build.json`): a Jellyfin Web built for old browsers is refused, here and by `npm run deploy`.
+> The `JELLYFIN_WEB_DIR` environment variable gives the location of the Jellyfin Web `dist/` (default: `../jellyfin-web/dist`; a relative path is from the repository root, wherever the command runs; it can also be set in a `.env` file, see `.env.example`). It must be a Jellyfin Web build, not a built app: the build refuses an `index.html` that already has the Tizen tags. It reads the Jellyfin Web version in the main bundle and refuses another one, patch included, than `.jellyfin-web-version` (`JELLYFIN_WEB_SKIP_VERSION_CHECK=1` builds it anyway, with a warning: `www/build.json` then says so, and `npm run deploy` needs the same variable). It also checks and prints how Jellyfin Web must be built (`jellyfin-web.build.json`): a Jellyfin Web built for old browsers is refused, here and by `npm run deploy`.
 
 > The whole app, adapter included, is built into `www.tmp/`, which replaces `www/` only once the build succeeded (`www/` is renamed to `www.old/`, `www.tmp/` to `www/`, then `www.old/` is deleted; the previous `www/` is put back if the swap fails): a failed build leaves `www/` as it was. An expected failure (wrong input, version, a `www/` locked by another program on Windows: *close what uses www/*) prints one `Build failed: ...` line. A `www.old/` that could not be deleted is only a warning, deleted by the next build.
 
@@ -263,7 +267,7 @@ JELLYFIN_WEB_DIR=/path/to/jellyfin-web/dist npm run build  # from another place
 
 If any changes are made to `jellyfin-web/dist/`, the `jellyfin-tizen/www/` directory will need to be rebuilt using the command above. `npm run build` compiles the adapter itself; `npm run adapter` rebuilds only `www/tizen.js` after a change in `src/` (tests, quick checks).
 
-> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) that also builds the adapter: TypeScript 7 (`tsc`) compiles the parts of the adapter in `src/` (core, device, display, profile, links, shell, keys, channels, screensaver, volume, network, captions, voice, segments, stats, background, blurhash, diagnostics, settings, i18n, main), and `scripts/adapter.ts` joins them, in order, into one closure, `www/tizen.js`. Use `npm run typecheck` to check types without building, and `npm run lint` to run Oxlint (strict, type-aware with `oxlint-tsgolint`: `.oxlintrc.json`) on `src/`, `scripts/` and `test/`.
+> The build is a plain Node.js script (`scripts/build.ts`, run with Node's native TypeScript support) that also builds the adapter: TypeScript 7 (`tsc`) compiles the parts of the adapter in `src/` (`PARTS` in `scripts/adapter.ts`), and `scripts/adapter.ts` joins them, in order, into one closure, `www/tizen.js`. Use `npm run typecheck` to check types without building, and `npm run lint` to run Oxlint (strict, type-aware with `oxlint-tsgolint`: `.oxlintrc.json`) on `src/`, `scripts/` and `test/`.
 
 > The adapter is compiled to ES2024 for Chromium 130: it needs a TV with Tizen 10.0+ (2026 models).
 
@@ -293,6 +297,8 @@ tizen package -t wgt -o "$PWD" -- .buildResult
 
 With the TV in Developer Mode (its *Host PC IP* set to this computer) and `tizen`/`sdb` in the PATH (or `TIZEN_HOME` set to the Tizen Studio directory). `npm run deploy` builds the adapter (`src/`) first unless it is given a WGT, and refuses a `www/` of another Jellyfin Web version or build script (`www/build.json`): `npm run www:fetch` takes the one the CI built. It reads a `.env` file when there is one (not committed), which also works in PowerShell:
 
+The app installed and the one it replaced are kept in `Jellyfin.installed.wgt` and `Jellyfin.previous.wgt` (signed, not committed): `--previous` goes back to the latter when a new version breaks something, and again to the former. For an older build of the CI (kept 14 days): `gh run download <run id> -n Jellyfin-wgt`, then `npm run deploy -- Jellyfin.wgt`.
+
 ```sh
 # .env
 TV_IP=192.168.1.50
@@ -305,6 +311,7 @@ TV_IP=192.168.1.50 npm run deploy -- ~/Downloads/Jellyfin.wgt  # install a WGT b
 TV_IP=192.168.1.50 npm run deploy -- --debug                 # launch it with the web inspector: open the printed URL in Chrome
 TV_IP=192.168.1.50 npm run deploy -- --logs                  # the same, and print the console of the app here (Ctrl+C to stop)
 TV_IP=192.168.1.50 npm run deploy -- --release               # sign and install the latest GitHub release (--release=v12.4.4 for another one)
+TV_IP=192.168.1.50 npm run deploy -- --previous              # put back the app installed before this one
 ```
 
 > `TIZEN_PROFILE` selects another security profile. The Tizen CLI output (and its password prompts, if the profile has no saved password) is shown as it comes. The WGT must be signed with a Samsung certificate whose distributor lists the TV DUID. `--logs` uses the inspector connection: close a Chrome DevTools opened on the app first. `--release` needs the [GitHub CLI](https://cli.github.com/) (logged in): it downloads `Jellyfin.wgt` of the release and checks its build provenance (`gh attestation verify`), then signs it here with the security profile (`tizen package -t wgt -- Jellyfin.wgt`, in a temporary directory removed after the install); `RELEASE_REPO` selects another repository. A given WGT is signed the same way when it holds no signature. A WGT whose file names would be unzipped outside its directory is refused.
@@ -363,7 +370,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `src/options.ts` | The options of the *Tizen* settings in `localStorage`: keys, defaults, values, typed read (kept in memory when `localStorage` cannot write) |
 | `src/keycodes.ts` | Key codes of the remote |
 | `src/server.ts` | Requests to the server: time limit, session of this TV, PlayNow command |
-| `src/player.ts` | What the page plays and shows: video player, dialogs, seek |
+| `src/player.ts` | What the page plays and shows: video player, dialogs, theme video, seek |
 | `src/ui.ts` | Message over the page |
 | `src/reports.ts` | Playback reports of Jellyfin Web: streams and queue played, volume of the TV added |
 | `src/device.ts` | Device id (hash of the TV DUID, migration of the older one), device name (TV model), app info, features declared to jellyfin-web |
@@ -387,7 +394,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | `src/i18n.ts` | The texts of the adapter shown on the TV, one catalog per language (English, the reference and the fallback, and French) typed as the English one; the language of Jellyfin Web (`lang` attribute), else of the TV, picks the catalog of its primary subtag |
 | `src/youtube.ts` | YouTube trailers: the `window.YT` of Jellyfin Web's plugin, whose player is the page of the web service in an iframe (init to `http://127.0.0.1:8128` only, `MessagePort`), its time limits and error messages (see [YouTube trailers](#youtube-trailers)) |
 | `service/service.js` | The web service of the package (`<tizen:service>`): an HTTP server on `127.0.0.1:8128` serving `GET /player.html` only, the player page of the trailers (its iframe API player driven through the port of the app) |
-| `src/main.ts` | Startup, last part: gives `window.NativeShell` to jellyfin-web first, then runs each install (diagnostic log first, so it has the errors of the startup, logs, responsiveness observers, app info, playback defaults, bitrate on Ethernet, links, segments, settings, keys, screen saver, background, blurhash placeholders, captions, voice control, YouTube, volume) on its own, a failing one logged |
+| `src/main.ts` | Startup, last part: gives `window.NativeShell` to jellyfin-web first, then runs each install (`INSTALLS`, whose order counts for the keys and the errors of the startup) on its own, a failing one logged |
 | `src/tizen-env.d.ts` | Typings of the Tizen and Samsung APIs, of the jellyfin-web objects the adapter uses |
 | `config.xml`, `index.html`, `icon.png` | Tizen app: id, privileges (`tv.audio` for the volume, `network.public` for the network state, `microphone` and `voicecontrol` for the voice control, `application.launch` for the links and the YouTube service), the web service `<package>.youtube` (`service/service.js`), start page (`www/index.html`), icon |
 | `jellyfin-web.build.json` | How Jellyfin Web must be built (`BROWSERSLIST`, `USE_SYSTEM_FONTS`), read by the CI, checked and printed by the build |
@@ -402,14 +409,14 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 | Step | Command | File | Input → output |
 | --- | --- | --- | --- |
 | Jellyfin Web | `npm run build:production` (in jellyfin-web) | `.jellyfin-web-version` | Jellyfin Web release, built for Chromium 130+ (`BROWSERSLIST`) → `jellyfin-web/dist/` |
-| App files | `npm run build` | `scripts/build.ts` | `dist/` + adapter → `www/` (built whole in `www.tmp/`, then swapped in through `www.old/`; `www/` kept as it was on a failure): copy without the unused files, CSP and Tizen scripts in `index.html`, PGS worker fix, fails on an unexpected Jellyfin Web or another major.minor than `.jellyfin-web-version` |
+| App files | `npm run build` | `scripts/build.ts` | `dist/` + adapter → `www/` (built whole in `www.tmp/`, then swapped in through `www.old/`; `www/` kept as it was on a failure): copy without the unused files, CSP and Tizen scripts in `index.html`, PGS worker fix, fails on an unexpected Jellyfin Web or another version than `.jellyfin-web-version` |
 | App files of the CI | `npm run www:fetch` | `scripts/fetch-www.ts` | latest build of master (GitHub CLI, kept 14 days) → `www/`, without a clone of Jellyfin Web; refused when it is not the one of this checkout |
 | Adapter | `npm run adapter` (`npm run build` compiles it too) | `tsconfig.json`, `scripts/adapter.ts` | `src/*.ts` → `.adapter/*.js` (`tsc`, ES2024) → `www/tizen.js` (one closure, in `PARTS` order) |
 | Checks | `npm run typecheck`, `npm run lint`, `npm run test:coverage`, `npm run test:mutation` | `scripts/tsconfig.json`, `test/tsconfig.json`, `.oxlintrc.json`, `scripts/mutation.ts` | Types of `src/`, `scripts/`, `test/`; Oxlint, strict and type-aware (the correctness, suspicious, pedantic, perf and style categories as errors, each rule turned off says why in `.oxlintrc.json`); tests and coverage of `www/tizen.js`; mutants of `www/tizen.js` the adapter tests must detect |
 | Version | `npm run version:set -- 12.4.3` | `scripts/set-version.ts` | `package.json`, `package-lock.json`, `config.xml` |
 | Stage | `npm run stage -- .buildResult` | `scripts/stage.ts` | app files + `service/` + `www/` → a fresh directory to package, with a `.staged` marker (used by deploy and the CI) |
 | Package | `tizen package -t wgt` | `config.xml`, `index.html`, `icon.png`, `service/service.js` | `.buildResult/` (app files + `service/` + `www/`) → `Jellyfin.wgt`, signed with the security profile |
-| Deploy | `npm run deploy [-- --debug\|--logs] [app.wgt\|--release[=tag]]` | `scripts/deploy.ts` | adapter + stage + package (or a given WGT, or a GitHub release with its provenance checked, signed when they are not: `scripts/wgt.ts`) → TV in Developer Mode, launched (with the web inspector, or its console printed) |
+| Deploy | `npm run deploy [-- --debug\|--logs] [app.wgt\|--release[=tag]\|--previous]` | `scripts/deploy.ts` | adapter + stage + package (or a given WGT, or a GitHub release with its provenance checked, signed when they are not: `scripts/wgt.ts`) → TV in Developer Mode, launched (with the web inspector, or its console printed) |
 | CI build | push, pull request | `.github/workflows/build.yml` | lint (actionlint with shellcheck, oxlint) → Jellyfin Web (cached) + app + tests (coverage; mutants are local only) → unsigned WGT (`scripts/wgt.ts` fails on a signature or a certificate in it) |
 | CI release | daily, or run by hand | `.github/workflows/maintain.yml` | Jellyfin Web update → version → build on `maintain/next` → master → draft release (SHA-256, provenance) |
 | Updates | weekly | `.github/dependabot.yml`, `.github/workflows/dependabot-automerge.yml` | npm and GitHub Actions updates, green minor/patch PR of `@types/node` merged automatically |
@@ -429,7 +436,7 @@ The adapter (`src/`) is what this app adds to Jellyfin Web: it plugs jellyfin-we
 
 No test runs the app in a real browser or on a TV: after a change of the player, the trailers or the restart, try it on the TV.
 
-**To add a feature:** a part `src/<name>.ts` that only declares, with an `install<Name>()`; its name in `PARTS` (`scripts/adapter.ts`) and its install in `src/main.ts`; its option in `src/options.ts`, its texts in `src/i18n.ts`; what it relies on in Jellyfin Web in the contract; its tests in `test/adapter/<name>.test.ts`.
+**To add a feature:** a part `src/<name>.ts` that only declares, with an `install<Name>()`; its name in `PARTS` (`scripts/adapter.ts`) and its install in `src/main.ts`; its option in `src/options.ts` and in a section of the dialog (`SETTINGS_SECTIONS`, `src/settings.ts`), its texts in `src/i18n.ts`; what it relies on in Jellyfin Web in the contract; its tests in `test/adapter/<name>.test.ts`.
 
 ## Versioning and updates
 
@@ -452,7 +459,7 @@ A failed run opens a *Maintain failed* issue naming the failed jobs and steps, c
 Maintain only creates **drafts**: nothing is published without a person.
 
 1. **Notes.** Write them in `docs/releases/<version>.md` (e.g. [`docs/releases/12.4.4.md`](docs/releases/12.4.4.md)) and commit it to master: the draft takes this file, read at the built commit, as its body. Without one, the body is the Jellyfin Web version and a *Changements* list: the commits since the latest published release that changed the app files (merges and `Release x.y.z` commits left out; the last 50 commits for the first release), then the pull requests GitHub lists, if any (Dependabot updates left out, [`.github/release.yml`](.github/release.yml)). A *Vérification* section (SHA-256, provenance, how to sign and install) is always added.
-2. **Draft.** Maintain drafts `v<version>` with `Jellyfin.wgt` and replaces the previous drafts it made (draft releases with a `vX.Y.Z` tag; other drafts are left alone). The tag is only created with the draft: a failed run leaves no tag. To draft now, or to take notes written after the draft, run it by hand: *Actions → Maintain → Run workflow*, with *force* (`gh workflow run maintain.yml -f force=true`). A re-run of the same build only uploads the WGT again and updates its SHA-256: notes edited by hand in the draft are kept. A version already published is never changed: the run fails, bump the version or delete that release.
+2. **Draft.** Maintain drafts `v<version>` with `Jellyfin.wgt` and replaces the previous drafts it made (draft releases with a `vX.Y.Z` tag; other drafts are left alone). The tag is made with the draft, and removed when the draft cannot be made. To draft now, or to take notes written after the draft, run it by hand: *Actions → Maintain → Run workflow*, with *force* (`gh workflow run maintain.yml -f force=true`). When the latest Jellyfin Web breaks the build, *keep_web* makes a release of the app with the current one. A re-run of the same build only uploads the WGT again and updates its SHA-256: notes edited by hand in the draft are kept. A version already published is never changed: the run fails, bump the version or delete that release.
 3. **À valider sur TV.** For the first release, and when Jellyfin Web changes its major or minor version (`v12.4` → `v12.5`) since the latest published release, its notes start with a *⚠️ À valider sur TV* warning: install the draft's WGT on a TV (`npm run deploy -- --release=v<version>`) and check the playback before publishing it. A patch version needs no such check.
 4. **Publish.** On the draft, *Edit → Publish release* (remove the *À valider sur TV* warning from the notes once checked), or `gh release edit v<version> --draft=false --title "Jellyfin <version>"`. The next version then counts its patch after this one; the tag of a published release is never moved.
 

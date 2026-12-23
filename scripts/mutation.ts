@@ -99,24 +99,26 @@ async function pool<T>(tasks: (() => Promise<T>)[], limit: number): Promise<T[]>
 
 async function main(): Promise<void> {
     const filter = process.argv[2] ?? '';
-    const mutants = MUTANTS.filter((mutant) => mutant.part.includes(filter) || mutant.why.includes(filter));
-    if (mutants.length === 0) throw new UserError(`No mutant matches "${filter}"`);
+    const selected = MUTANTS.filter((mutant) => mutant.part.includes(filter) || mutant.why.includes(filter));
+    if (selected.length === 0) throw new UserError(`No mutant matches "${filter}"`);
 
     const adapter = await readFile(path.join(ROOT, 'www', 'tizen.js'), 'utf8').catch(() => {
         throw new UserError('www/tizen.js is missing: run npm run adapter first');
     });
-    // All the needles to update at once, not one run for each
+    // The needles to update are listed first and fail the run at its end: the other mutants run all the same
     const stale: string[] = [];
-    const mutated = mutants.map((mutant) => {
+    const mutants: Mutant[] = [];
+    const mutated: string[] = [];
+    for (const mutant of selected) {
         try {
-            return applyMutant(adapter, mutant);
+            mutated.push(applyMutant(adapter, mutant));
+            mutants.push(mutant);
         } catch (error) {
             if (!(error instanceof UserError)) throw error;
             stale.push(error.message);
-            return '';
         }
-    });
-    if (stale.length > 0) throw new UserError(stale.join('\n'));
+    }
+    if (stale.length > 0) console.warn(stale.join('\n'));
     const testDir = path.join(ROOT, 'test', 'adapter');
     const testFiles = (await readdir(testDir)).filter((name) => name.endsWith('.test.ts')).toSorted().map((name) => path.join(testDir, name));
 
@@ -143,6 +145,7 @@ async function main(): Promise<void> {
             throw new UserError(`${survivors.length} of ${mutants.length} mutants survived, add the tests that see them:\n` +
                 survivors.map((mutant) => `- src/${mutant.part}.ts: ${mutant.why} (${JSON.stringify(mutant.find)} -> ${JSON.stringify(mutant.replace)})`).join('\n'));
         }
+        if (stale.length > 0) throw new UserError(`${stale.length} mutants to update:\n${stale.join('\n')}`);
         console.info(`All ${mutants.length} mutants killed`);
     } finally {
         await rm(dir, { recursive: true, force: true });

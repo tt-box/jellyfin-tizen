@@ -116,6 +116,8 @@ class YouTubeBridge implements YouTubePlayer {
 
     constructor(element: string | HTMLElement, options: YouTubePlayerOptions = {}) {
         this.#options = options;
+        // One asked again while the first loads: the first ends, and its iframe gives the element back
+        youtubeTrailer?.destroy();
         this.#placeholder = typeof element === 'string' ? document.getElementById(element) : element;
         setTrailer(this);
         void this.#connect();

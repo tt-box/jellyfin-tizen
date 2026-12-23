@@ -15,10 +15,14 @@ function getPlayerVideo(): HTMLVideoElement | undefined {
     return [...document.querySelectorAll('video')].find((video) => !!video.currentSrc && video.networkState !== HTMLMediaElement.NETWORK_EMPTY);
 }
 
-function isMediaPlaying(): boolean {
-    return [...document.querySelectorAll<HTMLMediaElement>('video, audio')]
-        .some((media) => media.isConnected && !media.paused && !media.ended);
-}
+const getPlayingMedias = (): HTMLMediaElement[] => [...document.querySelectorAll<HTMLMediaElement>('video, audio')]
+    .filter((media) => media.isConnected && !media.paused && !media.ended);
+
+const isMediaPlaying = (): boolean => getPlayingMedias().length > 0;
+
+// The theme video behind the page of an item: in the player of jellyfin-web, but neither on its page nor on
+// top of the others (what it is from the start of a playback until its page is there)
+const isThemeVideo = (media: HTMLMediaElement): boolean => !isVideoPage() && !!media.closest('.videoPlayerContainer:not(.videoPlayerContainer-onTop)');
 
 // The position, kept in the media: a seek of the video element, which jellyfin-web follows
 function seekTo(video: HTMLVideoElement, seconds: number): boolean {

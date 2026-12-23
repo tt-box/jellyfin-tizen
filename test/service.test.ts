@@ -12,6 +12,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import { CSP } from '../scripts/build.ts';
 import { STAGED_FILES } from '../scripts/stage.ts';
+import { FakeEvent, type FakeMessagePort, flush, loadAdapter, TIZEN_10 } from './helpers/adapter.ts';
 
 const root = new URL('../', import.meta.url);
 const SERVICE_FILE = 'service/service.js';
@@ -415,4 +416,64 @@ test('a service that cannot exit logs it, without its server', () => {
     end();
     assert.equal(service.servers[0]!.listening, false);
     assert.equal(service.errors.length, 1);
+});
+
+// --- Both ends together ---------------------------------------------------------------------------
+
+test('the adapter and the page speak the same protocol: a trailer from its launch to its error', async () => {
+    const adapter = loadAdapter(TIZEN_10, { html: '<div id="player"></div>' });
+    const events: unknown[] = [];
+    interface Player { playVideo(): void; seekTo(seconds: number): void; setVolume(volume: number): void; mute(): void; getCurrentTime(): number; getDuration(): number; getVolume(): number; getPlayerState(): number }
+    const YT = adapter.window.YT as { Player: new (element: string, options: object) => Player };
+    const player = new YT.Player('player', { videoId: 'dQw4w9WgXcQ', events: {
+        onReady: () => events.push('ready'),
+        onStateChange: ({ data }: { data: number }) => events.push(data),
+        onError: ({ data }: { data: number }) => events.push('error ' + data)
+    } });
+    await flush();
+    const page = playerPage();
+    const frame = adapter.document.querySelector('iframe')!;
+    assert.equal(frame.getAttribute('src'), ORIGIN + '/player.html');
+    Object.defineProperty(frame, 'contentWindow', { value: {
+        postMessage: (message: unknown, origin: string, ports: FakeMessagePort[]) => {
+            assert.equal(origin, ORIGIN);
+            page.post(message, page.parent, ports as unknown as PagePort[]);
+        }
+    } });
+    frame.dispatchEvent(new FakeEvent('load'));
+    await flush();
+    page.apiReady();
+    const { events: youtube, videoId } = page.players[0]!;
+    assert.equal(videoId, 'dQw4w9WgXcQ');
+    youtube.onReady!();
+    await flush();
+    assert.deepEqual([player.getCurrentTime(), player.getDuration(), player.getVolume(), player.getPlayerState()], [3, 90, 70, 1]);
+
+    player.playVideo();
+    player.seekTo(42);
+    player.setVolume(40);
+    player.mute();
+    await flush();
+    assert.deepEqual(page.calls, ['playVideo', 'seekTo 42 true', 'setVolume 40', 'mute']);
+
+    youtube.onStateChange!({ data: 1 });
+    youtube.onError!({ data: 153 });
+    await flush();
+    assert.deepEqual(events, ['ready', 1, 'error 150']);
+});
+
+test('the adapter hears that the page cannot load the iframe API', async () => {
+    const adapter = loadAdapter(TIZEN_10, { html: '<div id="player"></div>' });
+    const errors: number[] = [];
+    const YT = adapter.window.YT as { Player: new (element: string, options: object) => unknown };
+    void new YT.Player('player', { videoId: 'dQw4w9WgXcQ', events: { onError: ({ data }: { data: number }) => errors.push(data) } });
+    await flush();
+    const page = playerPage();
+    const frame = adapter.document.querySelector('iframe')!;
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage: (message: unknown, _: string, ports: FakeMessagePort[]) => page.post(message, page.parent, ports as unknown as PagePort[]) } });
+    frame.dispatchEvent(new FakeEvent('load'));
+    await flush();
+    page.scripts[0]!.onerror!();
+    await flush();
+    assert.deepEqual(errors, [5]);
 });

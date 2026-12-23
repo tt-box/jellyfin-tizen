@@ -63,7 +63,7 @@ interface PlayerItem {
 }
 let playerItem: PlayerItem | undefined;
 
-// The last playback report (src/background.ts) when the player loaded its source: a later one is
+// The last playback report (src/reports.ts) when the player loaded its source: a later one is
 // about this source
 let reportAtLoad: PlaybackReport | undefined;
 const getReportedId = (): string | undefined => lastReport === reportAtLoad ? undefined : lastReport.ItemId;
@@ -201,6 +201,12 @@ async function tuneChannel(api: JellyfinApiClient, channel: LiveTvChannel): Prom
     debugLog('[tizen] channels: tuning ' + label);
     try {
         const session = await getOwnSession(api);
+        // Too late, on a slow server: another channel is tuned or another item plays since, or the player is left
+        if (playerItem !== tuned) return;
+        if (!isVideoPage()) {
+            playerItem = undefined;
+            return;
+        }
         if (!session) throw new Error('No session for this device');
         await playOnSession(api, session, { itemIds: id });
     } catch (error) {

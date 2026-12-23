@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -69,6 +69,42 @@ test('the version follows the published releases, and Jellyfin Web', () => {
     assert.equal(nextVersion({ current: '12.4.3' }).version, '12.4.3');
     assert.equal(nextVersion({ tags: ['v12.4.9', 'v12.4.10'], releases: [published('v12.4.10'), published('v12.4.9')] }).version, '12.4.11');
     assert.equal(nextVersion({ tags: ['v12.4.3', 'v12.40.7'], web: 'v12.5' }).version, '12.5.0');
+});
+
+// --- Maintain: the draft release
+
+const RELEASE = stepScript('maintain.yml', 'Create or update the draft release');
+
+/** The step for a version without tag nor release yet; fail: gh release create fails */
+function draftRelease(fail: boolean): BashResult {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'jellyfin-tizen-release-'));
+    try {
+        writeFileSync(path.join(cwd, 'Jellyfin.wgt'), 'wgt');
+        mkdirSync(path.join(cwd, 'repo/docs/releases'), { recursive: true });
+        writeFileSync(path.join(cwd, 'repo/docs/releases/12.4.4.md'), 'notes');
+        return runBash(RELEASE, {
+            cwd,
+            env: { VERSION: '12.4.4', SHA: 'abc', WEB: 'v12.4', VALIDATE: 'false', APP_FILES: 'src' },
+            gh: `case "$*" in
+                "release list"*) echo '[]' ;;
+                "release view"*|*git/ref/tags/*) return 1 ;;
+                "release create"*) ${fail ? 'return 1' : "echo '{}'"} ;;
+                *) echo '{}' ;;
+            esac`
+        });
+    } finally {
+        rmSync(cwd, { recursive: true, force: true });
+    }
+}
+
+test('a draft release that cannot be made leaves no tag: its number and its notes are for the next run', () => {
+    const removed = (result: BashResult): boolean => result.gh.some((call) => call.startsWith('api -X DELETE repos/tt-box/jellyfin-tizen/git/refs/tags/v12.4.4'));
+    const failed = draftRelease(true);
+    assert.notEqual(failed.status, 0);
+    assert.ok(removed(failed), failed.output);
+    const made = draftRelease(false);
+    assert.equal(made.status, 0, made.output);
+    assert.ok(!removed(made));
 });
 
 // --- Dependabot: what is merged without a review

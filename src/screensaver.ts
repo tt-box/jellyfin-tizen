@@ -20,8 +20,9 @@ function retryScreenSaver(): void {
     screenSaverRetryDelay = Math.min(screenSaverRetryDelay * 2, 60000);
 }
 
-// A YouTube trailer too: its video is in an iframe (src/youtube.ts)
-const isPlaying = (): boolean => isMediaPlaying() || isTrailerPlaying();
+// A YouTube trailer too: its video is in an iframe (src/youtube.ts). Not a theme video: a page left on the
+// TV would never get its screen saver
+const isPlaying = (): boolean => getPlayingMedias().some((media) => !isThemeVideo(media)) || isTrailerPlaying();
 
 function setScreenSaver(enabled: boolean): void {
     const appcommon = typeof webapis === 'undefined' ? undefined : webapis?.appcommon;

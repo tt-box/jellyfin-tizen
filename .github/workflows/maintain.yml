@@ -9,6 +9,10 @@ on:
         description: Prepare a release even without changes
         type: boolean
         default: false
+      keep_web:
+        description: Keep the current Jellyfin Web (a release while its latest version breaks the build)
+        type: boolean
+        default: false
 
 concurrency:
   group: maintain
@@ -77,6 +81,7 @@ jobs:
           fi
 
       - name: Update Jellyfin Web version
+        if: ${{ !inputs.keep_web }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -318,11 +323,12 @@ jobs:
           fi
 
           # The tag is made (or a tag left without a release moved to the built commit) before the
-          # notes, which are generated up to it; a tag of a published release is never moved. The
-          # next run ignores a tag left without a release by a failure below.
+          # notes, which are generated up to it; a tag of a published release is never moved. A tag made
+          # here goes with a failure below: left, its number would be lost, with the notes written for it
           current=$(tag_sha "$tag")
           if [ -z "$current" ]; then
             gh api "repos/$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$SHA" > /dev/null
+            trap 'gh api -X DELETE "repos/$repo/git/refs/tags/$tag" > /dev/null || true' ERR
           elif [ "$current" != "$SHA" ]; then
             if [ "$(gh release view "$tag" -R "$repo" --json isDraft --jq .isDraft 2> /dev/null)" = "false" ]; then
               echo "::error::$tag is a published release (on ${current:0:7}): it is not moved to ${SHA:0:7}. Bump the version (npm run version:set) or delete that release, then run Maintain again."

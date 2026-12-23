@@ -70,9 +70,20 @@ function resetPlaybackReports(): void {
     reportWarned = false;
 }
 
+// The restart (src/background.ts) and the segments (src/segments.ts) read the URL of the server in the
+// source of the video: jellyfin-web plays HLS with the player of the TV, not with hls.js (a blob: source)
+let blobWarned = false;
+
+function checkVideoSource(media: HTMLMediaElement): void {
+    if (blobWarned || !media.currentSrc.startsWith('blob:')) return;
+    blobWarned = true;
+    console.warn('The video has a blob: source: jellyfin-web may play HLS with hls.js now, no restart after a standby nor segments for it');
+}
+
 function onReportedPlaying(e: Event): void {
     const media = e.target;
     if (media instanceof HTMLMediaElement) {
+        checkVideoSource(media);
         const src = playingSrc.get(media);
         if (src !== undefined && src !== media.currentSrc) resetPlaybackReports();
         playingSrc.set(media, media.currentSrc);

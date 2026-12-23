@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { rename, rm } from 'node:fs/promises';
-import { build, checkBuiltApp as checkOrigin, checkWebTarget, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, parseBuildSettings, replaceDir, stripBareCoreJsImports, type SwapOps, transformIndex, UserError, type WebOrigin, webOrigin } from '../../scripts/build.ts';
+import { build, checkBuiltApp as checkOrigin, checkWebTarget, checkWebVersion, CSP, findWebVersion, isUnusedAsset, parseBuildSettings, replaceDir, stripBareCoreJsImports, type SwapOps, transformIndex, UserError, type WebOrigin, webOrigin } from '../../scripts/build.ts';
 
 const ORIGIN: WebOrigin = { web: 'v12.4', build: 'abc' };
 const checkBuiltApp = (dir: string, expected = ORIGIN): Promise<void> => checkOrigin(dir, expected);
@@ -154,19 +154,19 @@ test('the version is only checked when one is expected, and a missing bundle is 
     }
 });
 
-test('the jellyfin-web version of a main bundle, compared on major.minor', () => {
+test('the jellyfin-web version of a main bundle, compared with its patch', () => {
     assert.equal(findWebVersion(String.raw`console.info("[".concat("jellyfin-web","]\nversion: ").concat("12.4.0", "\n"))`), '12.4.0');
     assert.equal(findWebVersion('window.NativeShell.AppHost.getDeviceProfile(e,"12.4.1")'), '12.4.1');
     assert.equal(findWebVersion('x'), null);
     // The first pattern wins over the second
     assert.equal(findWebVersion(String.raw`"]\nversion: ").concat("12.4.2");getDeviceProfile(e,"12.4.1")`), '12.4.2');
 
-    assert.equal(majorMinor('v12.4'), '12.4');
-    assert.equal(majorMinor('12.4.0'), '12.4');
-    assert.equal(majorMinor('v12.10\n'), '12.10');
-    assert.equal(majorMinor('x'), null);
-
-    assert.equal(checkWebVersion('getDeviceProfile(a,"12.4.3")', 'v12.4\n'), '12.4.3');
+    assert.equal(checkWebVersion('getDeviceProfile(a,"12.4.0")', 'v12.4\n'), '12.4.0');
+    assert.equal(checkWebVersion('getDeviceProfile(a,"12.4.3")', 'v12.4.3'), '12.4.3');
+    // Another patch is another app
+    for (const [found, expected] of [['12.4.0', 'v12.4.1'], ['12.4.1', 'v12.4']]) {
+        assert.throws(() => checkWebVersion(`getDeviceProfile(a,"${found}")`, expected!), UserError);
+    }
     assert.throws(() => checkWebVersion('getDeviceProfile(a,"12.5.0")', 'v12.4'), (error) => error instanceof UserError && /12\.5\.0.*v12\.4.*JELLYFIN_WEB_SKIP_VERSION_CHECK/.test(error.message));
     assert.throws(() => checkWebVersion('x', 'v12.4'), /No jellyfin-web version.*JELLYFIN_WEB_SKIP_VERSION_CHECK/);
 });
@@ -344,6 +344,20 @@ test('a jellyfin-web built for old browsers is refused, by the build and in a ww
         for (const dir of [dist, out]) writeFileSync(path.join(dir, 'main.jellyfin.bundle.js'), 'n.AppHost.getDeviceProfile(a,"12.4.0");');
         await assert.rejects(checkBuiltApp(out), old);
         await assert.rejects(build(dist, out, { expectedVersion: 'v12.4' }), old);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('a www/ built without the version check says what it holds, and is only deployed without it', async () => {
+    const root = tmp();
+    try {
+        const out = path.join(root, 'www');
+        await build(makeDist(root), out, { origin: ORIGIN });
+        assert.deepEqual(JSON.parse(readFileSync(path.join(out, 'build.json'), 'utf8')), { web: '12.4.0 (not checked)', build: ORIGIN.build });
+        await assert.rejects(checkBuiltApp(out), /Jellyfin Web 12\.4\.0 \(not checked\)/);
+        await checkOrigin(out, { build: ORIGIN.build });
+        await assert.rejects(checkOrigin(out, { build: 'def' }), /expected any, def/);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

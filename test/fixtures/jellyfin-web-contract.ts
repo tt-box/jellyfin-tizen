@@ -24,6 +24,18 @@ const YOUTUBE = 'youtubePlayer-plugin*.js';
 export const YOUTUBE_PLAYER_METHODS = ['playVideo', 'pauseVideo', 'stopVideo', 'seekTo', 'getCurrentTime', 'getDuration', 'getPlayerState',
     'setVolume', 'getVolume', 'mute', 'unMute', 'isMuted', 'setSize', 'destroy'] as const;
 
+/** The other methods of YT.Player (its reference): one the plugin starts to call would be missing from the bridge */
+export const YOUTUBE_PLAYER_OTHER_METHODS: readonly string[] = ['loadVideoById', 'loadVideoByUrl', 'cueVideoById', 'cueVideoByUrl', 'loadPlaylist', 'cuePlaylist', 'nextVideo', 'previousVideo',
+    'playVideoAt', 'setLoop', 'setShuffle', 'getPlaybackRate', 'setPlaybackRate', 'getAvailablePlaybackRates', 'getVideoLoadedFraction', 'getPlaybackQuality', 'setPlaybackQuality',
+    'getAvailableQualityLevels', 'getVideoUrl', 'getVideoEmbedCode', 'getVideoData', 'getPlaylist', 'getPlaylistIndex', 'getIframe', 'setOption', 'getOption', 'getOptions', 'loadModule', 'unloadModule'];
+
+/** What jellyfin-web asks of window.NativeShell: the members src/shell.ts gives, and the ones it leaves out (jellyfin-web tests them first) */
+export const NATIVE_SHELL: readonly string[] = [
+    ...['init', 'appName', 'appVersion', 'deviceId', 'deviceName', 'exit', 'getDefaultLayout', 'getDeviceProfile', 'supports'].map((name) => 'AppHost.' + name),
+    'enableFullscreen', 'disableFullscreen', 'getPlugins', 'openUrl', 'downloadFile', 'downloadFiles', 'findServers', 'updateMediaSession', 'hideMediaSession', 'updateVolumeLevel',
+    'onLocalUserSignedIn', 'onLocalUserSignedOut', 'openClientSettings', 'openDownloadManager', 'selectServer'
+];
+
 export const CONTRACT: readonly ContractEntry[] = [
     // NativeShell: the calls of jellyfin-web to the entry points (src/shell.ts), not their bare names
     ...['AppHost.init()', 'AppHost.supports(', 'AppHost.getDefaultLayout()', 'AppHost.exit()', 'AppHost.deviceName()', 'enableFullscreen()', 'getPlugins()'].map((call) => ({
@@ -54,12 +66,24 @@ export const CONTRACT: readonly ContractEntry[] = [
     // Device id (src/device.ts)
     { what: 'device id key _deviceId2', files: MAIN, needle: '"_deviceId2"' },
 
+    // The device profile, as src/profile.ts changes it
+    { what: 'the profile limits the level of a codec: LessThanEqual VideoLevel', files: MAIN, needle: 'Condition:"LessThanEqual",Property:"VideoLevel",Value:' },
+    { what: 'the profile lists the profiles of a codec: EqualsAny VideoProfile', files: MAIN, needle: 'Condition:"EqualsAny",Property:"VideoProfile",Value:' },
+    { what: 'the profile converts a video to HLS, with a list of audio codecs', files: MAIN, needle: /Type:"Video",AudioCodec:[^{}]{0,80}?,VideoCodec:[^{}]{0,80}?,Protocol:"hls"/ },
+
+    // The source of the video is the URL of the server (src/background.ts, src/segments.ts), not a blob: of hls.js
+    { what: 'HLS plays with the player of the TV on Tizen, not with hls.js', files: ANY, needle: /null==window\.MediaSource\)return!1;[^]{0,80}?\.tizen\|\|\w+(?:\.\w+)*\.web0s\)return!1/ },
+
     // Remote keys (src/keys.ts)
+    { what: 'the subtitle button of the player opens its menu', files: VIDEO_PLAYER, needle: '.querySelector(".btnSubtitles").addEventListener("click"' },
+    { what: 'the subtitle button is shown when there are subtitles', files: VIDEO_PLAYER, needle: /subtitleTracks\(\w+\)\.length\?\(\w+\.querySelector\("\.btnSubtitles"\)\.classList\.remove\("hide"\)/ },
+    // Theme videos (src/player.ts)
+    { what: 'the video of a playback is on top of the page until the page of the player, a theme video is not', files: ANY, needle: /\.fullscreen\?\w+(?:\.\w+)*\.showVideoOsd\(\)\.then\(this\.onNavigatedToOsd\):[^]{0,120}?classList\.remove\("videoPlayerContainer-onTop"\)/ },
     { what: 'keydown: the KeyboardEvent.code fallback for unknown key codes', files: MAIN, needle: /\[(\w)\.keyCode\]\|\|\1\.code/ },
-    { what: 'key name Pause', files: MAIN, needle: '19:"Pause"' },
+    { what: 'the key code Pause pauses', files: MAIN, needle: /case"Pause":\w+(?:\.\w+)*\.handleCommand\("pause"\)/ },
     { what: 'key name Find (search)', files: MAIN, needle: 'case"Find":' },
     { what: 'key name MediaTrackNext', files: MAIN, needle: 'case"MediaTrackNext":' },
-    { what: 'key name MediaTrackPrevious', files: MAIN, needle: '"MediaTrackPrevious"' },
+    { what: 'the key code MediaTrackPrevious plays the previous item', files: MAIN, needle: /case"MediaTrackPrevious":\w+(?:\.\w+)*\.handleCommand\("previoustrack"\)/ },
     { what: 'video player route /video', files: MAIN, needle: '{path:"video",' },
     { what: 'dialogs are in a .dialogContainer', files: MAIN, needle: 'classList.add("dialogContainer")' },
     { what: 'an open dialog has the class opened', files: MAIN, needle: 'classList.add("opened")' },

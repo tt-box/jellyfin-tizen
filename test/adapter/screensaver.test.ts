@@ -53,6 +53,26 @@ test('an audio element counts as a playback too', async () => {
     assert.deepEqual(adapter.calls.screenSaver, [OFF]);
 });
 
+test('a theme video behind the page of an item leaves the screen saver to the TV; the video of the player does not', async () => {
+    const adapter = loadAdapter(TIZEN_10, { hash: '#/details', medias: 1, html: '<div class="videoPlayerContainer"></div>' });
+    const [media] = adapter.medias;
+    const container = adapter.document.querySelector('.videoPlayerContainer')!;
+    container.append(adapter.document.querySelector('video') as never);
+    media!.play();
+    await flush();
+    assert.deepEqual(adapter.calls.screenSaver, []);
+    // A playback that starts: on top of the page, before the page of the player
+    media!.pause();
+    container.classList.add('videoPlayerContainer-onTop');
+    media!.play();
+    await flush();
+    assert.deepEqual(adapter.calls.screenSaver, [OFF]);
+    adapter.location.hash = '#/video';
+    container.classList.remove('videoPlayerContainer-onTop');
+    await adapter.advance(60_000);
+    assert.deepEqual(adapter.calls.screenSaver, [OFF]);
+});
+
 test('a player removed while playing (Stop) is noticed by the check every 5 s, which then stops', async () => {
     const adapter = loadAdapter(TIZEN_10, { medias: 1 });
     const [media] = adapter.medias;

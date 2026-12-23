@@ -4,6 +4,9 @@ import { background, DIRECT_STREAM, FakeEvent, type FakeItem, flush, isPopoverOp
 
 // --- Short background: Tizen pauses and resumes the media itself ---------------------------------
 
+const WAITING = 'Restarting the playback, waiting for the server…';
+const FAILED = 'The server does not answer: press Play to try again';
+
 test('the playback resumes after a short background, at its position', async () => {
     const { adapter, media, requests } = playback({ src: SERVER_STREAM });
     await background(adapter, media, 10_000);
@@ -224,7 +227,7 @@ test('the restart waits for the network', async () => {
     assert.deepEqual(requests, [RESTART]);
 });
 
-test('an undelivered command is sent again, 8 times at most, then the playback resumes', async () => {
+test('an undelivered command is sent again, 8 times at most, then the playback stays paused', async () => {
     const { adapter, media, requests } = playback({ src: SERVER_STREAM, deliver: false });
     await background(adapter, media, 600_000);
     await adapter.advance(7 * 8_000);
@@ -232,14 +235,15 @@ test('an undelivered command is sent again, 8 times at most, then the playback r
     assert.equal(media.paused, true);
 
     await adapter.advance(7_999);
-    assert.equal(media.paused, true);
+    assert.deepEqual(toasts(adapter), []);
     await adapter.advance(1);
     assert.equal(requests.length, 8);
-    assert.equal(media.paused, false);
+    assert.deepEqual(toasts(adapter), [FAILED]);
+    assert.equal(media.paused, true);
     assert.equal(logged(adapter, 'warn').filter((message) => message === 'The restart command was not delivered').length, 8);
 });
 
-test('the playback resumes when the server never comes back', async () => {
+test('the server never comes back: the playback stays paused, Play tries again, then restarts it', async () => {
     const { adapter, media, requests, queries } = playback({ src: SERVER_STREAM, sessions: Array.from({ length: 20 }, () => []) });
     await background(adapter, media, 600_000);
     await adapter.advance(19_999); // 8 attempts, 2.5 s apart, and the last wait
@@ -248,16 +252,62 @@ test('the playback resumes when the server never comes back', async () => {
     await adapter.advance(1);
     assert.deepEqual(requests, []);
     assert.equal(queries.length, 8);
-    assert.equal(media.paused, false);
+    // Not the stopped stream, which would play another part
+    assert.equal(media.paused, true);
+    assert.deepEqual(toasts(adapter), [FAILED]);
+
+    // Hidden and back: still paused, nothing sent
+    await background(adapter, media, 600_000);
+    await adapter.advance(30_000);
+    assert.equal(queries.length, 8);
+    assert.equal(media.paused, true);
+
+    // 12 answers without a session are left
+    void media.play();
+    await adapter.advance(20_000);
+    assert.equal(queries.length, 16);
+    assert.deepEqual(toasts(adapter), [FAILED]);
+    void media.play();
+    await adapter.advance(10_000);
+    assert.deepEqual(requests, [RESTART]);
 });
 
-test('the playback resumes when jellyfin-web has no API client any more', async () => {
+test('sought after a failed restart: Play restarts from there', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, sessions: Array.from({ length: 8 }, () => []) });
+    await background(adapter, media, 600_000);
+    await adapter.advance(20_000);
+    media.setTime(3000);
+    void media.play();
+    await adapter.advance(0);
+    assert.equal(new URLSearchParams(requests[0]!.split('?')[1]).get('startPositionTicks'), String(3000 * 1e7));
+});
+
+test('sought while a restart that fails runs: Play restarts from there too', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, sessions: Array.from({ length: 8 }, () => []) });
+    await background(adapter, media, 600_000);
+    media.setTime(3000);
+    await adapter.advance(20_000);
+    void media.play();
+    await adapter.advance(0);
+    assert.equal(new URLSearchParams(requests[0]!.split('?')[1]).get('startPositionTicks'), String(3000 * 1e7));
+});
+
+test('a stream of another server cannot be restarted: it only resumes, without a message', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM.replace('http://thor/', 'http://other/') });
+    await background(adapter, media, 600_000);
+    await adapter.advance(0);
+    assert.deepEqual(requests, []);
+    assert.equal(media.paused, false);
+    assert.deepEqual(toasts(adapter), []);
+});
+
+test('jellyfin-web has no API client any more: the playback stays paused', async () => {
     const { adapter, media, requests } = playback({ src: SERVER_STREAM });
     adapter.ApiClient = undefined;
     await background(adapter, media, 600_000);
     await adapter.advance(20_000);
     assert.deepEqual(requests, []);
-    assert.equal(media.paused, false);
+    assert.equal(media.paused, true);
 });
 
 test('the playback reports are hooked once per API client, and passed through', async () => {
@@ -852,7 +902,7 @@ test('a source loaded while hidden, without playing: its own position is kept', 
     assert.equal(media.paused, false);
 });
 
-test('a server that never answers: each request fails after 10 s, then the playback resumes', async () => {
+test('a server that never answers: each request fails after 10 s, then the playback stays paused', async () => {
     const { adapter, media } = playback({ src: SERVER_STREAM });
     let asked = 0;
     adapter.ApiClient!.getSessions = () => {
@@ -866,7 +916,7 @@ test('a server that never answers: each request fails after 10 s, then the playb
     assert.equal(asked, 2);
     await adapter.advance(7 * 12_500);
     assert.equal(asked, 8);
-    assert.equal(media.paused, false);
+    assert.equal(media.paused, true);
     // Its message gone
     await adapter.advance(5_000);
     assert.equal(adapter.clock.pending <= 1, true);
@@ -988,7 +1038,6 @@ test('a command that fails once the player stopped for it is not sent again', as
 // --- What the user sees and does while a restart runs -------------------------------------------------
 
 const toasts = (adapter: Playback['adapter']): string[] => [...adapter.document.querySelectorAll('.tizenToast')].map((toast) => toast.textContent?.replace(/^[^]*}/, '') ?? '');
-const WAITING = 'Restarting the playback, waiting for the server…';
 
 test('a restart that takes 5 s says so, again when Play is pressed, and says when it failed', async () => {
     const { adapter, media } = playback({ src: SERVER_STREAM });
@@ -1004,8 +1053,8 @@ test('a restart that takes 5 s says so, again when Play is pressed, and says whe
     assert.equal(media.paused, true);
     assert.deepEqual(toasts(adapter), [WAITING]);
     await adapter.advance(10_000);
-    assert.deepEqual(toasts(adapter), ['The server does not answer: the playback could not be restarted']);
-    assert.equal(media.paused, false);
+    assert.deepEqual(toasts(adapter), [FAILED]);
+    assert.equal(media.paused, true);
 });
 
 /** A channel converted by the server, whose restart waits for the session; Channel + then tunes the next one */
@@ -1066,6 +1115,33 @@ test('a channel the server refused during a restart: Play restarts the previous 
     void media.play();
     await adapter.advance(100);
     assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), ['next', ITEM]);
+});
+
+test('Play while a restart ends after a refused channel: the restart runs again, once', async () => {
+    const { adapter, media, requests } = await zapDuringRestart(true);
+    void media.play();
+    assert.equal(media.paused, true);
+    await adapter.advance(10_000);
+    // The fake server refuses this one too
+    assert.deepEqual([...new Set(requests.slice(1).map((url) => /itemIds=(\w+)/.exec(url)?.[1]))], [ITEM]);
+    assert.ok(requests.length > 1);
+});
+
+test('Play before the channel, or none since: the previous channel is not restarted', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, duration: Infinity, deliver: false, sessions: [[], [{ Id: 'session1', NowPlayingItem: { Id: ITEM, Type: 'TvChannel' } }]] });
+    adapter.ApiClient!.getLiveTvChannels = async () => ({ Items: [{ Id: ITEM, ChannelNumber: '1' }, { Id: 'next', ChannelNumber: '2' }] });
+    await background(adapter, media, 600_000);
+    void media.play();
+    adapter.press(427);
+    await adapter.advance(30_000);
+    assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), ['next']);
+});
+
+test('a blob: source (hls.js) is warned once: no restart nor segments for it', () => {
+    const { adapter, media } = playback({ src: 'blob:http://thor/1' });
+    media.fire('playing');
+    assert.equal(logged(adapter, 'warn').filter((message) => message.startsWith('The video has a blob: source')).length, 1);
+    assert.equal(logged(playback({ src: SERVER_STREAM }).adapter, 'warn').filter((message) => message.includes('blob:')).length, 0);
 });
 
 test('a channel tuned while the command of the restart is on its way: its source is not a restart', async () => {

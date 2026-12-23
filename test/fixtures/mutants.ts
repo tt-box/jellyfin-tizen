@@ -160,7 +160,7 @@ export const MUTANTS: readonly Mutant[] = [
     // Audit fixes (background, settings)
     { part: 'background', find: 'url.origin === base.origin && ', replace: '', why: 'a stream on another port of the same host is from another server' },
     { part: 'background', find: '.toLowerCase() + \'/\';', replace: '.toLowerCase();', why: 'a neighbour base path (/jellyfin2) is another server' },
-    { part: 'background', find: 'new Error(\'Restart failed\', { cause: lastError })', replace: 'new Error(\'Restart failed\')', why: 'a restart given up keeps its last error as the cause' },
+    { part: 'background', find: "new RestartFailedError('Restart failed', { cause: lastError })", replace: "new RestartFailedError('Restart failed')", why: "a restart given up keeps its last error as the cause" },
     { part: 'settings', find: '        if (index <= 1)\n            dialog.element.scrollTop = 0;\n', replace: '', why: 'Up on the first option shows the title again' },
     { part: 'settings', find: 'if (index <= 1)', replace: 'if (index <= 0)', why: 'Up to the first option shows the title again' },
     { part: 'settings', find: '    if (status)\n        status.textContent', replace: '    if (false)\n        status.textContent', why: 'the new value of a selector is announced' },
@@ -278,7 +278,7 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'segments', find: 'ticks < item.EndTicks', replace: 'ticks <= item.EndTicks', why: 'the end of a segment is out of it' },
     { part: 'segments', find: 'const SEGMENT_TICKS_PER_SECOND = 10_000_000;', replace: 'const SEGMENT_TICKS_PER_SECOND = 1_000_000;', why: 'segment ticks are 100 ns' },
     { part: 'segments', find: 'if (!api || segmentCache.has(itemId))', replace: 'if (!api)', why: 'the segments of an item are asked once' },
-    { part: 'segments', find: "        if (error?.status === 404)\n            return;\n", replace: "", why: 'a server without segments is not asked again' },
+    { part: 'segments', find: "            itemsWithoutSegments.add(itemId);\n            return;\n", replace: "            itemsWithoutSegments.add(itemId);\n", why: "a server without segments is not asked again in this playback" },
     { part: 'segments', find: "        setTimeout(() => segmentCache.delete(itemId), delay);\n", replace: "", why: 'the segments are asked again after a network error' },
     { part: 'segments', find: "Math.min(delay * 2, SEGMENT_MAX_RETRY_DELAY)", replace: "delay", why: 'a failing server is asked for the segments less and less' },
     { part: 'segments', find: "Math.min(delay * 2, SEGMENT_MAX_RETRY_DELAY)", replace: "delay * 2", why: 'the segments are asked again every 5 min at least' },
@@ -402,13 +402,12 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'i18n', find: "value.toFixed(1).replace('.', ',')} s", replace: "value.toFixed(1)} s", why: 'the buffer has a decimal comma in French' },
     { part: 'i18n', find: "`${value.toFixed(2)}%`", replace: "`${value.toFixed(2)} %`", why: 'English percentages have no space' },
 
-    // YouTube trailers (src/youtube.ts): the bridge, its time limits, the fallback, the error codes
+    // YouTube trailers (src/youtube.ts): the bridge, its time limits, the error codes
     { part: 'youtube', find: "}, YOUTUBE_ORIGIN, [channel.port2]", replace: "}, '*', [channel.port2]", why: "the init (and its port) goes to the origin of the service only" },
     { part: 'youtube', find: "const YOUTUBE_LAUNCH_TIMEOUT = 3000;", replace: "const YOUTUBE_LAUNCH_TIMEOUT = 4000;", why: "a launch of the service without an answer is given up after 3 s" },
     { part: 'youtube', find: "const YOUTUBE_CONNECT_TIMEOUT = 6000;", replace: "const YOUTUBE_CONNECT_TIMEOUT = 6500;", why: "a page that does not answer is given up 6 s after the launch" },
     { part: 'youtube', find: "const YOUTUBE_ATTEMPT_TIMEOUT = 1500;", replace: "const YOUTUBE_ATTEMPT_TIMEOUT = 2000;", why: "the page is loaded again every 1.5 s until it answers" },
     { part: 'youtube', find: "const YOUTUBE_READY_TIMEOUT = 15000;", replace: "const YOUTUBE_READY_TIMEOUT = 20000;", why: "a page whose player is not ready in 15 s falls back to the player of YouTube" },
-    { part: 'youtube', find: "        if (youtubeLaunch === launch)\n            youtubeLaunch = undefined;\n", replace: "", why: "the next trailer launches the service again" },
     { part: 'youtube', find: "!placeholder || !YOUTUBE_VIDEO_ID.test(videoId)", replace: "!placeholder", why: "a wrong video id is an error, without the service" },
     { part: 'youtube', find: "        if (this.#destroyed)\n            return;\n        if (!launched)", replace: "        if (!launched)", why: "a player destroyed while the service starts shows no page" },
     { part: 'youtube', find: "        if (!launched) {\n            this.#unavailable('the service did not start');\n            return;\n        }\n", replace: "", why: "a service that does not start is an error at once" },
@@ -434,7 +433,7 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'background', find: 'if (ids.length > 1)', replace: 'if (true)', why: 'an item alone has no index: jellyfin-web adds the next episodes' },
     { part: 'background', find: '    before.delete(id);\n', replace: '', why: 'the index of the restarted item counts each item once' },
     { part: 'background', find: ' && item.entry === report?.PlaylistItemId', replace: '', why: 'the entry of the queue that plays, when an item is there twice' },
-    { part: 'screensaver', find: 'isMediaPlaying() || isTrailerPlaying()', replace: 'isMediaPlaying()', why: 'a YouTube trailer keeps the screen saver off' },
+    { part: 'screensaver', find: " || isTrailerPlaying()", replace: "", why: "a YouTube trailer keeps the screen saver off" },
     { part: 'segments', find: "url.searchParams.get('mediaSourceId') ?? ", replace: '', why: 'the version of a direct play has its own segments' },
     { part: 'segments', find: "current.itemId + ':' + current.segment.StartTicks", replace: "'' + current.segment.StartTicks", why: 'the message of the next item, in a segment of the same start' },
     { part: 'captions', find: '    if (!restored)\n        return;\n', replace: '', why: 'the backup is kept until all is given back' },
@@ -488,4 +487,20 @@ export const MUTANTS: readonly Mutant[] = [
     { part: 'diagnostics', find: "const DIAGNOSTIC_SEND_TIMEOUT = 30000;", replace: "const DIAGNOSTIC_SEND_TIMEOUT = 60000;", why: "a log never answered can be sent again after 30 s" },
     { part: 'youtube', find: "PLAYING: YOUTUBE_PLAYING, PAUSED", replace: "PLAYING: YOUTUBE_PAUSED, PAUSED", why: "the plugin compares the states with these values" },
     { part: 'background', find: "    document.addEventListener('emptied', onPlaybackEnd, true);\n", replace: "", why: "a player stopped before the hide is not resumed" },
+
+    // Second architecture audit of 23 Dec 2026
+    { part: 'background', find: "        if (error instanceof RestartFailedError) {", replace: "        if (false) {", why: "a failed restart leaves the stopped stream paused" },
+    { part: 'background', find: "            due.playing = false;\n", replace: "", why: "a failed restart waits for Play, not for the next return" },
+    { part: 'background', find: "        due.pressed = restartGeneration;\n", replace: "", why: "Play pressed while a restart ends after a refused channel is not lost" },
+    { part: 'background', find: "outcome === 'replaced' && due.pressed === restartGeneration", replace: "outcome === 'replaced'", why: "a channel tuned after Play is not followed by the restart of the previous one" },
+    { part: 'channels', find: "        if (playerItem !== tuned)\n            return;\n", replace: "", why: "of two channels tuned on a slow server, only the last one is asked" },
+    { part: 'channels', find: "        if (!isVideoPage()) {\n            playerItem = undefined;\n            return;\n        }\n", replace: "", why: "a channel does not start over the page the player was left for" },
+    { part: 'segments', find: "            itemsWithoutSegments.add(itemId);\n            return;\n", replace: "            return;\n", why: "a 404 is asked again at the next playback" },
+    { part: 'segments', find: "        if (segments.length === 0)\n            itemsWithoutSegments.add(itemId);\n", replace: "", why: "an item without segments is asked again at the next playback" },
+    { part: 'youtube', find: "        youtubeTrailer?.destroy();\n", replace: "", why: "a trailer asked again replaces the one that loads" },
+    { part: 'screensaver', find: ".some((media) => !isThemeVideo(media))", replace: ".length > 0", why: "a theme video leaves the screen saver to the TV" },
+    { part: 'player', find: ":not(.videoPlayerContainer-onTop)", replace: "", why: "a playback that starts keeps the screen saver off before its page" },
+    { part: 'player', find: "!isVideoPage() && !!media.closest", replace: "!!media.closest", why: "the video of the player keeps the screen saver off" },
+    { part: 'reports', find: "    blobWarned = true;\n", replace: "", why: "a blob: source is warned once" },
+    { part: 'diagnostics', find: ".slice(0, DIAGNOSTIC_MAX_REDACTED)", replace: "", why: "a huge message does not freeze the app" },
 ];

@@ -165,7 +165,7 @@ function start() {
     if (server) return;
     server = http.createServer(handle);
     server.on('error', function (error) {
-        // The port taken: the app falls back to the player of YouTube
+        // The port taken: the page does not answer, the app says that the trailer cannot start
         console.error('YouTube player service: ' + error.message);
         server = null;
     });

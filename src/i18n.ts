@@ -146,7 +146,7 @@ const TEXTS_EN = {
     background: {
         // "Playback restarted at 1:02:03": the new stream starts after a few seconds of loading
         waiting: 'Restarting the playback, waiting for the server…',
-        failed: 'The server does not answer: the playback could not be restarted',
+        failed: 'The server does not answer: press Play to try again',
         restarted: (position: string): string => 'Playback restarted at ' + position
     },
     segments: {
@@ -317,7 +317,7 @@ const TEXTS_FR: Texts = {
     },
     background: {
         waiting: 'Relance de la lecture, en attente du serveur…',
-        failed: "Le serveur ne répond pas : la lecture n'a pas pu être relancée",
+        failed: 'Le serveur ne répond pas : appuyez sur Lecture pour réessayer',
         restarted: (position) => 'Lecture relancée à ' + position
     },
     segments: {

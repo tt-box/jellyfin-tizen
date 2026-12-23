@@ -314,7 +314,7 @@ test('Live TV: Channel + held goes through the channels, only the last one is tu
 });
 
 test('Live TV: a number typed replaces a zap that waits, and the other way round; a zap is dropped when the player is left', async () => {
-    const { adapter, tuned } = tv();
+    const { adapter, tuned, sessions } = tv();
     adapter.press(CH_UP);
     adapter.press(55);
     await adapter.advance(1500);
@@ -333,8 +333,11 @@ test('Live TV: a number typed replaces a zap that waits, and the other way round
     adapter.press(CH_UP);
     await adapter.advance(0);
     adapter.location.hash = '#/home';
+    const asked = sessions.count;
     await adapter.advance(300);
     assert.deepEqual(tuned(), ['c7', 'c10', 'c7']);
+    // Before anything is asked to the server
+    assert.equal(sessions.count, asked);
 });
 
 test('Live TV: a tune the server refuses leaves the previous channel the current one', async () => {
@@ -648,4 +651,46 @@ test('Live TV: a digit that waited for the server is not typed over the page the
     assert.equal(overlay(adapter), overlay(tv().adapter));
     await adapter.advance(5000);
     assert.deepEqual(tuned(), []);
+});
+
+/** The server answers each getSessions of the app when the test says so */
+function slowSessions(adapter: Adapter): (() => void)[] {
+    const api = adapter.ApiClient!;
+    const getSessions = api.getSessions!.bind(api);
+    const answers: (() => void)[] = [];
+    api.getSessions = async (options) => {
+        const sessions = await getSessions(options);
+        await new Promise<void>((resolve) => { answers.push(resolve); });
+        return sessions;
+    };
+    return answers;
+}
+
+test('Live TV: two channels tuned on a slow server, only the last one is asked, whatever the order of the answers', async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+        const { adapter, tuned } = tv();
+        await zap(adapter, CH_UP);
+        assert.deepEqual(tuned(), ['c51']);
+        const answers = slowSessions(adapter);
+        await zap(adapter, CH_UP);
+        await zap(adapter, CH_UP);
+        assert.equal(answers.length, 2);
+        for (const index of order) {
+            answers[index]!();
+            await adapter.advance(0);
+        }
+        assert.deepEqual(tuned(), ['c51', 'c10']);
+    }
+});
+
+test('Live TV: the player left while the server is waited for: the channel does not start over the page', async () => {
+    const { adapter, tuned } = tv();
+    await zap(adapter, CH_UP);
+    const answers = slowSessions(adapter);
+    await zap(adapter, CH_UP);
+    adapter.location.hash = '#/home';
+    answers[0]!();
+    await adapter.advance(0);
+    assert.deepEqual(tuned(), ['c51']);
+    assert.deepEqual(logged(adapter, 'warn'), []);
 });

@@ -24,7 +24,7 @@ const MAX_COMMENT = 65535;
 // Keep in step with the release job of maintain.yml
 const SIGNATURE = /(^|\/)(author-signature|signature[0-9]*)[.]xml$|[.](p12|pfx|cer|crt|pem|key)$/i;
 
-interface ZipEntry { name: string; data(): Buffer }
+export interface ZipEntry { name: string; data(): Buffer }
 
 function readEntries(zip: Buffer): ZipEntry[] {
     let end = zip.length - END_SIZE;

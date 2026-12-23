@@ -11,6 +11,9 @@
  *                                                          default), its provenance checked (gh CLI),
  *                                                          signed here: the releases are unsigned
  *
+ *   TV_IP=192.168.1.50 npm run deploy -- --previous        put back the app installed before the current one
+ *                                                          (Jellyfin.previous.wgt); again, the current one
+ *
  * Without a WGT, the adapter (src/) is compiled into www/tizen.js first. npm run deploy reads a .env
  * file when there is one (not committed, see .env.example):
  *   TV_IP=192.168.1.50
@@ -24,14 +27,14 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildAdapter } from './adapter.ts';
 import { checkBuiltApp, webOrigin } from './build.ts';
 import { runMain, UserError } from './errors.ts';
 import { DEFAULT_STAGE_DIR, stage, STAGE_MARKER } from './stage.ts';
-import { signatureFiles, wgtEntries } from './wgt.ts';
+import { signatureFiles, wgtEntries, wgtFiles, type ZipEntry } from './wgt.ts';
 
 // The repository root: paths do not depend on the current directory
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -100,12 +103,14 @@ async function run(command: string, args: string[], cwd = ROOT): Promise<string>
 export interface DeployOptions {
     debug: boolean;
     logs: boolean;
+    /** --previous: the app installed before the current one */
+    previous?: true;
     /** --release: a tag, or 'latest' */
     release?: string;
     wgt?: string;
 }
 
-const FLAGS = new Set(['--debug', '--logs']);
+const FLAGS = new Set(['--debug', '--logs', '--previous']);
 
 export function parseArgs(args: readonly string[]): DeployOptions {
     const release = args.find((arg) => arg === '--release' || arg.startsWith('--release='));
@@ -113,10 +118,13 @@ export function parseArgs(args: readonly string[]): DeployOptions {
     if (unknown) throw new UserError(`Unknown option ${unknown}`);
     const wgt = args.find((arg) => !arg.startsWith('--'));
     if (release && wgt) throw new UserError('--release downloads the WGT: give no WGT with it');
+    const previous = args.includes('--previous');
+    if (previous && (release ?? wgt)) throw new UserError('--previous installs the WGT kept here: give no other one with it');
     const logs = args.includes('--logs');
     return {
         debug: logs || args.includes('--debug'),
         logs,
+        ...(previous ? { previous } : {}),
         ...(release === undefined ? {} : { release: release.slice('--release='.length) || 'latest' }),
         ...(wgt === undefined ? {} : { wgt })
     };
@@ -199,10 +207,43 @@ export async function downloadRelease(tag: string, dir: string, tool: Tool = run
     return signedWgt(wgt, dir, tool);
 }
 
+// The WGT on the TV and the one it replaced, both signed: kept here for --previous
+const INSTALLED_NAME = 'Jellyfin.installed.wgt';
+const PREVIOUS_NAME = 'Jellyfin.previous.wgt';
+
+/** The WGT to go back to, copied into dir: the installation of it moves the kept ones */
+export async function previousWgt(dir: string, root = ROOT): Promise<string> {
+    const previous = path.join(root, PREVIOUS_NAME);
+    if (!existsSync(previous)) throw new UserError(`No ${PREVIOUS_NAME}: it is kept from the second installation on. An older build: gh run download <run id> -n Jellyfin-wgt, then npm run deploy -- Jellyfin.wgt`);
+    const copy = path.join(dir, WGT_NAME);
+    await copyFile(previous, copy);
+    return copy;
+}
+
+/** Whether two WGT hold the same app: each packaging signs it again */
+function sameApp(a: Buffer, b: Buffer): boolean {
+    const files = (wgt: Buffer): Map<string, ZipEntry> => new Map(wgtFiles(wgt).filter(({ name }) => signatureFiles([name]).length === 0).map((entry) => [entry.name, entry]));
+    const others = files(b);
+    const own = files(a);
+    return own.size === others.size && [...own].every(([name, entry]) => others.get(name)?.data().equals(entry.data()));
+}
+
+/** Keeps the WGT just installed, and the one it replaced (not the same app installed again) */
+export async function keepInstalled(wgt: string, root = ROOT): Promise<void> {
+    const installed = path.join(root, INSTALLED_NAME);
+    const content = await readFile(wgt);
+    if (existsSync(installed)) {
+        if (sameApp(content, await readFile(installed))) return;
+        await rename(installed, path.join(root, PREVIOUS_NAME));
+    }
+    await writeFile(installed, content);
+}
+
 /** Builds the adapter, stages the app and packages it: returns the WGT path */
 async function packageApp(): Promise<string> {
     // www/ (npm run build) holds the jellyfin-web part, the adapter is the one of src/ as it is now
-    await checkBuiltApp(path.join(ROOT, 'www'), await webOrigin());
+    const origin = await webOrigin();
+    await checkBuiltApp(path.join(ROOT, 'www'), process.env.JELLYFIN_WEB_SKIP_VERSION_CHECK === '1' ? { build: origin.build } : origin);
     await writeFile(path.join(ROOT, 'www', 'tizen.js'), await buildAdapter(ROOT));
 
     // tizen build-web is broken in Tizen Studio 6.x: stage the files as it did
@@ -226,7 +267,7 @@ async function main(): Promise<void> {
     const appId = /<tizen:application\s[^>]*\bid="([^"]+)"/.exec(await readFile(path.join(ROOT, 'config.xml'), 'utf8'))?.[1];
     if (!appId) throw new UserError('No <tizen:application id="..."> in config.xml');
 
-    const { debug, logs, release, wgt: wgtArg } = parseArgs(process.argv.slice(2));
+    const { debug, logs, previous, release, wgt: wgtArg } = parseArgs(process.argv.slice(2));
     // A given WGT is relative to the directory the command was typed in (npm runs from the root)
     const given = wgtArg && path.resolve(process.env.INIT_CWD || process.cwd(), wgtArg);
     if (given && !existsSync(given)) throw new UserError(`${given} not found`);
@@ -234,9 +275,14 @@ async function main(): Promise<void> {
     const serial = ip.includes(':') ? ip : `${ip}:26101`;
     const dir = await mkdtemp(path.join(tmpdir(), 'jellyfin-tizen-'));
     try {
-        const wgt = release ? await downloadRelease(release, dir) : given ? await signedWgt(given, dir) : await packageApp();
+        let wgt: string;
+        if (previous) wgt = await previousWgt(dir);
+        else if (release) wgt = await downloadRelease(release, dir);
+        else wgt = given ? await signedWgt(given, dir) : await packageApp();
         await run(sdb, ['connect', serial]);
         await run(tizenCli, ['install', '-n', path.basename(wgt), '-s', serial, '--', path.dirname(wgt)]);
+        // Installed: not a failure when the disk is full, only no way back
+        await keepInstalled(wgt).catch((error: unknown) => console.warn(`Cannot keep the installed WGT: ${(error as Error).message}`));
     } finally {
         // A signed copy holds the certificate of the user: not left behind
         await rm(dir, { recursive: true, force: true });

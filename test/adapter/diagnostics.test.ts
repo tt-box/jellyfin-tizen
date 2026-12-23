@@ -98,6 +98,7 @@ test('the header gives the app, the TV and its versions, and the number of lines
         'Sent: ' + new Date(EPOCH).toISOString(),
         'TV model: QE75QN90F, firmware: T-PTMFDEUC-1234.5',
         'Tizen 10.0, Chromium 130.0.6723.58',
+        'APIs of the TV missing: network, tvinfo, voiceinteraction',
         // The elements when the log was sent: the dialog is open
         `Page: ${adapter.document.querySelectorAll('*').length} elements, 0 blurhash canvases (0 removed)`,
         'Keys over 16 ms: none, long animation frames: 0, JS heap: ?',
@@ -110,6 +111,22 @@ test('a TV that cannot tell its model or firmware: question marks', async () => 
     const server = signIn(adapter);
     const document = await send(adapter, server);
     assert.match(document, /\nTV model: \?, firmware: \?\n/);
+    assert.match(document, /\nAPIs of the TV missing: network, productinfo, tvinfo, voiceinteraction\n/);
+});
+
+test('the APIs an update of the TV removed are in the header', async () => {
+    const adapter = loadAdapter(TIZEN_10, { html: MENU, tvaudiocontrol: false, appcommon: false });
+    const server = signIn(adapter);
+    assert.match(await send(adapter, server), /\nAPIs of the TV missing: appcommon, network, tvinfo, voiceinteraction, tvaudiocontrol\n/);
+});
+
+test('a huge message is cut before the search for secrets: it does not freeze the app', async () => {
+    const adapter = load();
+    const server = signIn(adapter);
+    adapter.evaluate("console.warn('a.'.repeat(80000)); console.warn('x'.repeat(9000) + ' token=abcdef ' + 'y'.repeat(9000))");
+    const kept = lines(await send(adapter, server));
+    assert.deepEqual(kept.map((line) => line.length), [2031, 2031].map(() => kept[0]!.length));
+    assert.ok(kept[0]!.length < 2100);
 });
 
 test('the uncaught errors and the unhandled rejections are kept, a failed response by its status', async () => {

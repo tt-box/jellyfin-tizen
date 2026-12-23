@@ -21,8 +21,8 @@ interface MediaSegment {
     EndTicks: number;
 }
 
-// The segments of each item (normalized id), fetched once: empty while fetched, or when the server
-// has none
+// The segments of each item (normalized id), fetched once: empty while fetched, or when the
+// server has none
 const segmentCache = new Map<string, MediaSegment[]>();
 
 // After a failure (network, server error), the segments of the item played are asked again after
@@ -59,7 +59,16 @@ function parseSegments(answer: unknown): MediaSegment[] {
         && Number.isFinite(item.StartTicks) && Number.isFinite(item.EndTicks));
 }
 
-// Asked once per item, again after a failure: GET /MediaSegments/<id>
+// The items the server has no segments for: forgotten at the next playback, it may have found some since
+const itemsWithoutSegments = new Set<string>();
+
+function onSegmentLoadStart(e: Event): void {
+    if (!(e.target instanceof HTMLVideoElement)) return;
+    for (const itemId of itemsWithoutSegments) segmentCache.delete(itemId);
+    itemsWithoutSegments.clear();
+}
+
+// Asked once per item, again after a failure or at a later playback without any: GET /MediaSegments/<id>
 function loadSegments(itemId: string): void {
     const api = window.ApiClient;
     // Signed out: asked again at the next position
@@ -68,11 +77,15 @@ function loadSegments(itemId: string): void {
     answerInTime(api.ajax({ type: 'GET', url: api.getUrl('MediaSegments/' + itemId), dataType: 'json' })).then((answer) => {
         const segments = parseSegments(answer);
         segmentCache.set(itemId, segments);
+        if (segments.length === 0) itemsWithoutSegments.add(itemId);
         debugLog('[tizen] segments of ' + itemId + ': ' + segments.map((segment) => segment.Type).join(', '));
     }, (error: unknown) => {
         debugLog('[tizen] no segments for ' + itemId, error);
-        // A server without segments, or without this item: not asked again
-        if ((error as { status?: unknown } | null)?.status === 404) return;
+        // A server without segments, or without this item: not asked again during this playback
+        if ((error as { status?: unknown } | null)?.status === 404) {
+            itemsWithoutSegments.add(itemId);
+            return;
+        }
         const delay = segmentRetryDelays.get(itemId) ?? SEGMENT_RETRY_DELAY;
         segmentRetryDelays.set(itemId, Math.min(delay * 2, SEGMENT_MAX_RETRY_DELAY));
         // Asked again at the next position of the player after it
@@ -137,5 +150,6 @@ function onSegmentKeyDown(e: KeyboardEvent): void {
 function installSegments(): void {
     // Media events do not bubble: caught in the capture phase
     document.addEventListener('timeupdate', onSegmentTimeUpdate, true);
+    document.addEventListener('loadstart', onSegmentLoadStart, true);
     window.addEventListener('keydown', onSegmentKeyDown, true);
 }

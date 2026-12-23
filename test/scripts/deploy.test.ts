@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { downloadRelease, failed, formatConsoleMessage, parseArgs, signedWgt, subcommand, type Tool } from '../../scripts/deploy.ts';
+import { downloadRelease, failed, formatConsoleMessage, keepInstalled, parseArgs, previousWgt, signedWgt, subcommand, type Tool } from '../../scripts/deploy.ts';
 import { UserError } from '../../scripts/errors.ts';
 import { makeZip } from '../helpers/zip.ts';
 
@@ -31,6 +31,9 @@ test('the options: a WGT, --debug, --logs (debug too), --release with or without
     assert.deepEqual(parseArgs(['--release']), { debug: false, logs: false, release: 'latest' });
     assert.deepEqual(parseArgs(['--release=v12.4.3', '--logs']), { debug: true, logs: true, release: 'v12.4.3' });
     assert.throws(() => parseArgs(['--release', 'app.wgt']), /give no WGT/);
+    assert.deepEqual(parseArgs(['--previous']), { debug: false, logs: false, previous: true });
+    assert.throws(() => parseArgs(['--previous', 'app.wgt']), /give no other one/);
+    assert.throws(() => parseArgs(['--previous', '--release']), /give no other one/);
     assert.throws(() => parseArgs(['--verbose']), /Unknown option --verbose/);
 });
 
@@ -112,4 +115,27 @@ test('a WGT that tizen left unsigned is not installed', () => inDir(async (dir) 
     const wgt = path.join(dir, 'Jellyfin.wgt');
     writeFileSync(wgt, makeZip(APP));
     await assert.rejects(signedWgt(wgt, dir, fakeTools({ signature: [] }).tool), /no signed/);
+}));
+
+test('the app installed before is kept, and put back by --previous, again and again', () => inDir(async (root) => {
+    const names = ['config.xml', 'www/tizen.js', 'author-signature.xml'];
+    const wgt = (code: string, signature = 'a'): string => {
+        const file = path.join(root, 'Jellyfin.wgt');
+        writeFileSync(file, makeZip(names, undefined, { 'config.xml': 'x', 'www/tizen.js': code, 'author-signature.xml': signature }));
+        return file;
+    };
+    const kept = (name: string): string => readFileSync(path.join(root, name)).toString('latin1');
+    await keepInstalled(wgt('one'), root);
+    assert.equal(existsSync(path.join(root, 'Jellyfin.previous.wgt')), false);
+    await assert.rejects(previousWgt(root, root), (error) => error instanceof UserError && error.message.includes('gh run download'));
+
+    await keepInstalled(wgt('two'), root);
+    // The same app, signed again: not the previous one
+    await keepInstalled(wgt('two', 'b'), root);
+    assert.ok(kept('Jellyfin.previous.wgt').includes('one'));
+    assert.ok(kept('Jellyfin.installed.wgt').includes('two'));
+
+    await inDir(async (dir) => keepInstalled(await previousWgt(dir, root), root));
+    assert.ok(kept('Jellyfin.previous.wgt').includes('two'));
+    assert.ok(kept('Jellyfin.installed.wgt').includes('one'));
 }));

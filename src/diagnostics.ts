@@ -5,6 +5,8 @@
 const DIAGNOSTIC_MAX_LINES = 300;
 // One huge message (a page of HTML, a big object) is cut, it does not fill the log alone
 const DIAGNOSTIC_MAX_LINE = 2000;
+// What is searched for secrets, before the cut above: the time it takes grows faster than the text
+const DIAGNOSTIC_MAX_REDACTED = 10000;
 
 const diagnosticLines: string[] = [];
 // Lines dropped because the log was full: said in its header
@@ -63,7 +65,7 @@ function recordDiagnostic(level: string, values: readonly unknown[]): void {
     if (diagnosticRecording) return;
     diagnosticRecording = true;
     try {
-        let text = redactDiagnostic(values.map(formatDiagnostic).join(' '));
+        let text = redactDiagnostic(values.map(formatDiagnostic).join(' ').slice(0, DIAGNOSTIC_MAX_REDACTED));
         if (text.length > DIAGNOSTIC_MAX_LINE) text = text.slice(0, DIAGNOSTIC_MAX_LINE) + '…';
         diagnosticLines.push(`${new Date().toISOString()} ${level} ${text}`);
         if (diagnosticLines.length > DIAGNOSTIC_MAX_LINES) {
@@ -96,6 +98,18 @@ function onDiagnosticRejection(e: PromiseRejectionEvent): void {
     recordDiagnostic('unhandled rejection', [e.reason]);
 }
 
+// What uses them only stops when an update of the TV removes one: said in the log
+const SAMSUNG_APIS = ['appcommon', 'avinfo', 'network', 'productinfo', 'tvinfo', 'voiceinteraction'];
+const TIZEN_APIS = ['tvaudiocontrol', 'tvinputdevice'];
+
+function missingApis(): string[] {
+    const missing = (apis: unknown, names: string[]): string[] => names.filter((name) => !(apis as Record<string, unknown> | undefined)?.[name]);
+    return [
+        ...missing(typeof webapis === 'undefined' ? undefined : webapis, SAMSUNG_APIS),
+        ...missing(typeof tizen === 'undefined' ? undefined : tizen, TIZEN_APIS)
+    ];
+}
+
 // The document sent to the server: the app and the TV first, then the lines, oldest first
 function diagnosticDocument(): string {
     const userAgent = (pattern: RegExp): string => pattern.exec(navigator.userAgent)?.[1] ?? '?';
@@ -105,6 +119,7 @@ function diagnosticDocument(): string {
         `Sent: ${new Date().toISOString()}`,
         `TV model: ${getModel() ?? '?'}, firmware: ${firmware || '?'}`,
         `Tizen ${userAgent(/Tizen (\d+(?:\.\d+)?)/)}, Chromium ${userAgent(/\b(\d+\.\d+\.\d+\.\d+)\b/)}`,
+        `APIs of the TV missing: ${missingApis().join(', ') || 'none'}`,
         `Page: ${pageStats(texts('en').about)}`,
         responsivenessLine(),
         `Lines: ${diagnosticLines.length}${diagnosticDropped ? `, ${diagnosticDropped} older ones dropped` : ''}`,

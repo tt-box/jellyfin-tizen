@@ -165,7 +165,15 @@ export function dependencyCycles(code: Map<string, string>): string[][] {
     return [...new Map(groups.filter((group) => group.length > 1).map((group) => [group.join(' '), group])).values()];
 }
 
-test('the parts depend on each other one way: no other cycle than these', () => {
+test('every option of src/options.ts is in the Tizen dialog, once', () => {
+    const block = (name: string): string => new RegExp(`const ${name}\\b[^]*?\\n};`).exec(parts.get('options')!)![0];
+    const options = ['TOGGLES', 'CHOICES'].flatMap((name) => [...block(name).matchAll(/^ {4}(\w+): /gm)].map(([, option]) => option!));
+    const shown = [...parts.get('settings')!.matchAll(/names: \[([^\]]*)\]/g)].flatMap(([, names]) => [...names!.matchAll(/'(\w+)'/g)].map(([, option]) => option!));
+    assert.ok(options.length >= 15);
+    assert.deepEqual(shown.toSorted(), options.toSorted());
+});
+
+test('the parts depend on each other one way at run time: no other cycle than these', () => {
     assert.deepEqual(dependencyCycles(new Map([['a', 'const x = () => y();'], ['b', 'const y = () => z();'], ['c', 'const z = () => x();'], ['d', 'const w = x;']])), [['a', 'b', 'c']]);
     // core reads one option at the start; the screen saver and the trailers tell each other what plays
     assert.deepEqual(dependencyCycles(parts), [['core', 'options'], ['screensaver', 'youtube']]);

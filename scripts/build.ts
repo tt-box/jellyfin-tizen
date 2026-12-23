@@ -10,7 +10,7 @@
  *
  * Environment (npm run build reads a .env file when there is one, see .env.example):
  *   JELLYFIN_WEB_DIR                  jellyfin-web dist, relative to the repository root (default: ../jellyfin-web/dist)
- *   JELLYFIN_WEB_SKIP_VERSION_CHECK   1 to build a dist whose version differs from .jellyfin-web-version
+ *   JELLYFIN_WEB_SKIP_VERSION_CHECK   1 to build a dist whose version differs from .jellyfin-web-version, and to deploy it
  *
  * Runs directly with Node.js (native TypeScript type stripping).
  */
@@ -153,19 +153,17 @@ export function findWebVersion(code: string): string | null {
     return null;
 }
 
-/** major.minor of a version or tag (v12.4, 12.4.0 -> 12.4), or null */
-export function majorMinor(version: string): string | null {
-    return /^v?(\d+\.\d+)(?:\.|$)/.exec(version.trim())?.[1] ?? null;
-}
+/** A version or tag without its v, with its patch (v12.4 -> 12.4.0) */
+const fullVersion = (version: string): string => version.trim().replace(/^v/, '').replace(/^(\d+\.\d+)$/, '$1.0');
 
-/** Throws when the dist version (main bundle code) is not the expected major.minor (.jellyfin-web-version) */
+/** Throws when the dist version (main bundle code) is not the expected one (.jellyfin-web-version), patch included */
 export function checkWebVersion(bundle: string, expected: string): string {
     const version = findWebVersion(bundle);
     if (!version) {
         throw new UserError('No jellyfin-web version in the main bundle: check WEB_VERSION_PATTERNS in scripts/build.ts'
             + ' (JELLYFIN_WEB_SKIP_VERSION_CHECK=1 to build anyway)');
     }
-    if (majorMinor(version) !== majorMinor(expected)) {
+    if (fullVersion(version) !== fullVersion(expected)) {
         throw new UserError(`jellyfin-web dist is ${version}, .jellyfin-web-version is ${expected.trim()}: `
             + 'build the matching jellyfin-web or set JELLYFIN_WEB_SKIP_VERSION_CHECK=1');
     }
@@ -281,7 +279,7 @@ export async function replaceDir(newDir: string, outDir: string, ops: SwapOps = 
 
 /** What www/ is built from, the adapter aside: a www/ of another origin is not the app of this checkout */
 export interface WebOrigin {
-    /** .jellyfin-web-version */
+    /** .jellyfin-web-version, which the build checked; the version found in the dist and "(not checked)" when it did not */
     web: string;
     /** Hash of this script and of jellyfin-web.build.json */
     build: string;
@@ -320,7 +318,12 @@ export async function build(webDir: string, outDir: string, options: BuildOption
     // Checked before writing anything
     const index = transformIndex(html);
 
-    if (options.expectedVersion !== undefined) {
+    let {origin} = options;
+    if (options.expectedVersion === undefined) {
+        // Not the one of the checkout: www/ says what it holds
+        const code = origin && await readFile(path.join(webDir, mainBundle(html)), 'utf8').catch(() => '');
+        if (origin) origin = { ...origin, web: `${findWebVersion(code ?? '') ?? 'unknown'} (not checked)` };
+    } else {
         const bundle = path.join(webDir, mainBundle(html));
         if (!existsSync(bundle)) throw new UserError(`${bundle} not found: the jellyfin-web dist is incomplete`);
         const code = await readFile(bundle, 'utf8');
@@ -343,7 +346,7 @@ export async function build(webDir: string, outDir: string, options: BuildOption
         });
         await writeFile(path.join(tmpDir, 'index.html'), index);
         await fixWorkerGlue(tmpDir);
-        if (options.origin) await writeFile(path.join(tmpDir, ORIGIN_FILE), JSON.stringify(options.origin) + '\n');
+        if (origin) await writeFile(path.join(tmpDir, ORIGIN_FILE), JSON.stringify(origin) + '\n');
         if (options.adapter !== undefined) await writeFile(path.join(tmpDir, 'tizen.js'), options.adapter);
 
         await replaceDir(tmpDir, outDir, options.swapOps);
@@ -353,8 +356,8 @@ export async function build(webDir: string, outDir: string, options: BuildOption
     }
 }
 
-/** Checks the jellyfin-web of a built app (www/) as the build does: one of another version or build is refused */
-export async function checkBuiltApp(outDir: string, expected: WebOrigin): Promise<void> {
+/** Checks the jellyfin-web of a built app (www/) as the build does: one of another version (any when none is expected) or build is refused */
+export async function checkBuiltApp(outDir: string, expected: Omit<WebOrigin, 'web'> & Partial<WebOrigin>): Promise<void> {
     const name = path.basename(outDir);
     const html = await readFile(path.join(outDir, 'index.html'), 'utf8').catch((error: NodeJS.ErrnoException) => {
         throw error.code === 'ENOENT' ? new UserError(`${name}/ is not built: run npm run www:fetch (the one the CI built) or npm run build`) : error;
@@ -362,8 +365,8 @@ export async function checkBuiltApp(outDir: string, expected: WebOrigin): Promis
     checkWebTarget(await readFile(path.join(outDir, mainBundle(html)), 'utf8'));
 
     const origin = await readFile(path.join(outDir, ORIGIN_FILE), 'utf8').then((text) => JSON.parse(text) as Partial<WebOrigin>).catch((): Partial<WebOrigin> => ({}));
-    if (origin.web !== expected.web || origin.build !== expected.build) {
-        throw new UserError(`${name}/ is not the one of this checkout (Jellyfin Web ${origin.web ?? 'unknown'}, build ${origin.build ?? 'unknown'}; expected ${expected.web}, ${expected.build}): `
+    if ((expected.web !== undefined && origin.web !== expected.web) || origin.build !== expected.build) {
+        throw new UserError(`${name}/ is not the one of this checkout (Jellyfin Web ${origin.web ?? 'unknown'}, build ${origin.build ?? 'unknown'}; expected ${expected.web ?? 'any'}, ${expected.build}): `
             + 'run npm run www:fetch once the CI has built it, or npm run build');
     }
 }

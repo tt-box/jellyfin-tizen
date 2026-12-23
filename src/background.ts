@@ -192,6 +192,11 @@ function cancelRestarts(): void {
     restartGeneration++;
 }
 
+// The server did not answer, or did not deliver the command: worth another try at the next Play
+class RestartFailedError extends Error {
+    override name = 'RestartFailedError';
+}
+
 // Plays the item again from a position, with the same media source and streams, through the
 // remote control API of the server (what "Resume" does)
 async function restartServerStream(media: HTMLMediaElement, position: number): Promise<RestartOutcome> {
@@ -271,7 +276,7 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
     }
 
     if (givenUp) return givenUp;
-    throw new Error('Restart failed', { cause: lastError });
+    throw new RestartFailedError('Restart failed', { cause: lastError });
 }
 
 let hiddenAt = 0;
@@ -301,8 +306,10 @@ interface DueRestart {
     position: number;
     // currentTime at the return: a later move is a seek of the user
     returnedAt: number;
-    // false: paused by the user before the hide, restarted at the next play only
+    // false: paused by the user before the hide, or its restart failed: restarted at the next play only
     playing: boolean;
+    // Play pressed while a restart ran: restartGeneration then
+    pressed?: number;
 }
 const dueRestarts = new WeakMap<HTMLMediaElement, DueRestart>();
 // A restart that takes longer (a network slow to come back) says so
@@ -315,35 +322,46 @@ function getDueRestart(media: HTMLMediaElement): DueRestart | undefined {
     return due?.src === media.currentSrc ? due : undefined;
 }
 
-// Given up because the app is hidden again, the restart stays due for the next return
+// Given up because the app is hidden again, the restart stays due for the next return; failed, for the
+// next Play: the server may be back then
 function restartDueStream(media: HTMLMediaElement, due: DueRestart): void {
     // The server stopped the stream: Tizen reloads it from its beginning while the clock keeps the
     // old position, so only a new playback at that position plays the right part
     media.pause();
     if (restarting.has(media)) {
         // Play pressed meanwhile: it is not ignored
+        due.pressed = restartGeneration;
         showToast(texts().background.waiting);
         return;
     }
     restarting.add(media);
     const waiting = setTimeout(() => showToast(texts().background.waiting), RESTART_MESSAGE_DELAY);
+    let again = false;
 
     restartServerStream(media, due.position).then((outcome) => {
         if (outcome === 'hidden' || outcome === 'replaced') {
             console.log('Restart given up for now: ' + (outcome === 'hidden' ? 'the app is hidden again' : 'a channel is tuned'));
+            // Play pressed since that channel, which the server refused: this restart sent nothing for it
+            again = outcome === 'replaced' && due.pressed === restartGeneration;
             return;
         }
         dueRestarts.delete(media);
         if (outcome === 'restarted') showToast(restartMessage(due.position));
         else console.log('Restart given up: the playback changed meanwhile');
     }, (error: unknown) => {
-        dueRestarts.delete(media);
         console.warn('Cannot restart the playback', error);
-        showToast(texts().background.failed);
+        if (error instanceof RestartFailedError) {
+            // Left paused: the stopped stream would play another part than its position
+            due.playing = false;
+            showToast(texts().background.failed);
+            return;
+        }
+        dueRestarts.delete(media);
         resumeMedia(media);
     }).finally(() => {
         clearTimeout(waiting);
         restarting.delete(media);
+        if (again && !document.hidden && getDueRestart(media) === due) restartDueStream(media, due);
     });
 }
 
