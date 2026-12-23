@@ -93,7 +93,10 @@ let channelLeftTimer = 0;
 function onChannelPageChange(): void {
     clearTimeout(channelLeftTimer);
     if (isVideoPage() || !playerItem?.tunedAt) return;
-    channelLeftTimer = setTimeout(() => { playerItem = undefined; }, CHANNEL_LEFT_DELAY);
+    // Back in the player meanwhile: jellyfin-web goes to it without a hashchange event
+    channelLeftTimer = setTimeout(() => {
+        if (!isVideoPage()) playerItem = undefined;
+    }, CHANNEL_LEFT_DELAY);
 }
 
 // A request for a key of the remote without an answer (a dead connection) is given up after this, the
@@ -188,7 +191,11 @@ function showChannelOverlay(text: string): void {
     channelOverlayTimer = setTimeout(hideChannelOverlay, CHANNEL_OVERLAY_DURATION);
 }
 
-// Played through the remote control API of the server, as a channel chosen on a phone
+// Back from a standby, the server may accept a command it cannot deliver yet
+const CHANNEL_ATTEMPTS = 3;
+
+// Played through the remote control API of the server, as a channel chosen on a phone. One command at a
+// time (waitForPlayer): of the channels asked while another one loads, only the last is played
 async function tuneChannel(api: JellyfinApiClient, channel: LiveTvChannel): Promise<void> {
     const id = normalizeId(channel.Id);
     const previous = playerItem;
@@ -200,15 +207,32 @@ async function tuneChannel(api: JellyfinApiClient, channel: LiveTvChannel): Prom
     showChannelOverlay(label);
     debugLog('[tizen] channels: tuning ' + label);
     try {
-        const session = await getOwnSession(api);
-        // Too late, on a slow server: another channel is tuned or another item plays since, or the player is left
-        if (playerItem !== tuned) return;
-        if (!isVideoPage()) {
-            playerItem = undefined;
-            return;
+        for (let attempt = 1; attempt <= CHANNEL_ATTEMPTS; attempt++) {
+            const session = await getOwnSession(api);
+            await waitForPlayer(() => {
+                // Still to load, however long the one before takes
+                tuned.tunedAt = Date.now();
+                return playerItem === tuned && isVideoPage();
+            });
+            // Too late, on a slow server: another channel is tuned or another item plays since, or the player is left
+            if (playerItem !== tuned) return;
+            if (!isVideoPage()) {
+                playerItem = undefined;
+                return;
+            }
+            if (!session) throw new Error('No session for this device');
+            const media = getPlayerVideo() ?? document.querySelector('video');
+            tuned.loaded = false;
+            const play = async (): Promise<unknown> => playOnSession(api, session, { itemIds: id });
+            if (!media) {
+                await play();
+                return;
+            }
+            const { outcome } = await sendAndWaitForNewSource(media, media.currentSrc, play);
+            if (outcome !== 'undelivered' || playerItem !== tuned || document.hidden) return;
+            console.warn('The command of the channel was not delivered');
         }
-        if (!session) throw new Error('No session for this device');
-        await playOnSession(api, session, { itemIds: id });
+        throw new Error('The channel was not delivered to the app');
     } catch (error) {
         // Refused: the previous channel still plays (unless another one was tuned meanwhile)
         if (playerItem === tuned) playerItem = previous;
@@ -228,7 +252,10 @@ function scheduleTune(delay: number, tune: () => Promise<void>): void {
         zapTarget = undefined;
         // The player left meanwhile: nothing to tune
         if (!isVideoPage() || (!getPlayerVideo() && !isChannelLoading())) return;
-        tune().catch((error: unknown) => console.warn('Cannot change the channel', error));
+        tune().catch((error: unknown) => {
+            console.warn('Cannot change the channel', error);
+            if (isVideoPage()) showToast(texts().channels.failed);
+        });
     }, delay);
 }
 

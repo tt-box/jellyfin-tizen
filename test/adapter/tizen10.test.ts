@@ -77,7 +77,7 @@ test('smoke test: load, init, links, profile and keys', async () => {
     assert.deepEqual(logged(adapter, 'error'), []);
     assert.deepEqual(profile, TIZEN_PROFILE);
     assert.deepEqual(options, { enableSsaRender: true, maxVideoWidth: 4096 });
-    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 4096, height: 2160 });
 
     adapter.NativeShell.openUrl('https://jellyfin.org/?api_key=secret');
     adapter.NativeShell.openUrl('ftp://jellyfin.org/');

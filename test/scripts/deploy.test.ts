@@ -138,4 +138,13 @@ test('the app installed before is kept, and put back by --previous, again and ag
     await inDir(async (dir) => keepInstalled(await previousWgt(dir, root), root));
     assert.ok(kept('Jellyfin.previous.wgt').includes('two'));
     assert.ok(kept('Jellyfin.installed.wgt').includes('one'));
+
+    // A copy cut short does not block the next ones, nor becomes the app to go back to
+    writeFileSync(path.join(root, 'Jellyfin.installed.wgt'), 'cut');
+    await keepInstalled(wgt('three'), root);
+    assert.ok(kept('Jellyfin.previous.wgt').includes('two'));
+    await keepInstalled(wgt('four'), root);
+    assert.ok(kept('Jellyfin.previous.wgt').includes('three'));
+    assert.ok(kept('Jellyfin.installed.wgt').includes('four'));
+    assert.equal(existsSync(path.join(root, 'Jellyfin.new.wgt')), false);
 }));

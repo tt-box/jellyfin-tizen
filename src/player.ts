@@ -24,6 +24,13 @@ const isMediaPlaying = (): boolean => getPlayingMedias().length > 0;
 // top of the others (what it is from the start of a playback until its page is there)
 const isThemeVideo = (media: HTMLMediaElement): boolean => !isVideoPage() && !!media.closest('.videoPlayerContainer:not(.videoPlayerContainer-onTop)');
 
+// A button of the player: none when jellyfin-web hides it (nothing to choose). jellyfin-web keeps its last
+// three pages in the document, in turn: a player left may come before the one on the screen
+function getPlayerButton(selector: string): HTMLElement | undefined {
+    const button = [...document.querySelectorAll<HTMLElement>(selector)].find((element) => !element.closest('.mainAnimatedPage.hide'));
+    return button?.classList.contains('hide') ? undefined : button;
+}
+
 // The position, kept in the media: a seek of the video element, which jellyfin-web follows
 function seekTo(video: HTMLVideoElement, seconds: number): boolean {
     const end = Number.isFinite(video.duration) ? video.duration : Infinity;

@@ -107,6 +107,21 @@ test('a draft release that cannot be made leaves no tag: its number and its note
     assert.ok(!removed(made));
 });
 
+// --- Maintain: the issue of a failure
+
+const NOTIFY = stepScript('maintain.yml', 'Report the result');
+
+test('a run that works closes the issue of the failure, unless it kept the version of Jellyfin Web', () => {
+    for (const [kept, closed] of [['false', true], ['true', false]] as const) {
+        const result = runBash(NOTIFY, {
+            env: { FAILED: 'false', WEB_KEPT: kept, UPDATE: 'success', BUILD: 'success', PUBLISH: 'success', RELEASE: 'success', GITHUB_SERVER_URL: 'https://github.com', GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1' },
+            gh: `case "$*" in "issue list"*) echo '[{"number":7,"title":"Maintain failed"}]' ;; *) echo '{}' ;; esac`
+        });
+        assert.equal(result.status, 0, result.output);
+        assert.equal(result.gh.some((call) => call.startsWith('issue close 7')), closed, kept);
+    }
+});
+
 // --- Dependabot: what is merged without a review
 
 const MERGE = stepScript('dependabot-automerge.yml', 'Merge the green Dependabot PR');

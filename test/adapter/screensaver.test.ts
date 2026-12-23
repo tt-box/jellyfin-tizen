@@ -61,7 +61,7 @@ test('a theme video behind the page of an item leaves the screen saver to the TV
     media!.play();
     await flush();
     assert.deepEqual(adapter.calls.screenSaver, []);
-    // A playback that starts: on top of the page, before the page of the player
+    // The player of a playback made for it: on top of the page, before the page of the player
     media!.pause();
     container.classList.add('videoPlayerContainer-onTop');
     media!.play();
@@ -71,6 +71,45 @@ test('a theme video behind the page of an item leaves the screen saver to the TV
     container.classList.remove('videoPlayerContainer-onTop');
     await adapter.advance(60_000);
     assert.deepEqual(adapter.calls.screenSaver, [OFF]);
+});
+
+test('a movie started over the theme video of its page, in the same player: the screen saver is off within 5 s', async () => {
+    const adapter = loadAdapter(TIZEN_10, { hash: '#/details', medias: 1, html: '<div class="videoPlayerContainer"></div>' });
+    const [media] = adapter.medias;
+    adapter.document.querySelector('.videoPlayerContainer')!.append(adapter.document.querySelector('video') as never);
+    media!.play();
+    await adapter.advance(12_000);
+    // jellyfin-web stops the theme, keeps its player as it is, and goes to the page of the player once it plays
+    media!.empty();
+    media!.play();
+    await flush();
+    adapter.location.hash = '#/video';
+    await adapter.advance(5_000);
+    assert.deepEqual(adapter.calls.screenSaver, [OFF]);
+
+    // Turned off in the Tizen settings, or the theme alone: nothing to check once it ends
+    const theme = loadAdapter(TIZEN_10, { hash: '#/details', medias: 1, html: '<div class="videoPlayerContainer"></div>' });
+    theme.document.querySelector('.videoPlayerContainer')!.append(theme.document.querySelector('video') as never);
+    theme.medias[0]!.play();
+    await theme.advance(12_000);
+    theme.medias[0]!.pause();
+    await theme.advance(60_000);
+    assert.deepEqual(theme.calls.screenSaver, []);
+    assert.equal(theme.clock.pending, 0);
+});
+
+test('a player removed while playing (Stop) is noticed at each playback, not only the first', async () => {
+    const adapter = loadAdapter(TIZEN_10, { medias: 1 });
+    adapter.medias[0]!.play();
+    await flush();
+    adapter.medias[0]!.remove();
+    await adapter.advance(5_000);
+    const second = adapter.addMedia('video');
+    second.play();
+    await flush();
+    second.remove();
+    await adapter.advance(5_000);
+    assert.deepEqual(adapter.calls.screenSaver, [OFF, ON, OFF, ON]);
 });
 
 test('a player removed while playing (Stop) is noticed by the check every 5 s, which then stops', async () => {

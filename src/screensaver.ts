@@ -65,7 +65,8 @@ function setScreenSaver(enabled: boolean): void {
 }
 
 // Media events are lost when the player removes its element (Stop): while the screen saver
-// is off, check again periodically
+// is off, check again periodically. While a theme video plays too: jellyfin-web plays the movie in the
+// same player, whose 'playing' comes before the page of the player, as one of the theme video
 function refreshScreenSaver(): void {
     // Not blocked (Tizen settings): the screen saver of the TV is left alone, only one the adapter
     // turned off is turned on again
@@ -82,9 +83,10 @@ function refreshScreenSaver(): void {
         setScreenSaver(enabled);
     }
 
-    if (!screenSaverEnabled && !screenSaverTimer) {
+    const watching = !screenSaverEnabled || (blocking && getPlayingMedias().some(isThemeVideo));
+    if (watching && !screenSaverTimer) {
         screenSaverTimer = setInterval(refreshScreenSaver, 5000);
-    } else if (screenSaverEnabled && screenSaverTimer) {
+    } else if (!watching && screenSaverTimer) {
         clearInterval(screenSaverTimer);
         screenSaverTimer = 0;
     }

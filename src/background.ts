@@ -32,6 +32,22 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => { setTimeo
 // What came of a restart command: the new source, the player stopped without a new source, or no sign
 // of it in the app
 type CommandOutcome = 'loaded' | 'stopped' | 'undelivered';
+interface CommandResult {
+    outcome: CommandOutcome;
+    // The new source
+    src?: string;
+}
+
+// The commands sent whose outcome is not known yet
+const playerCommands = { running: 0 };
+const PLAYER_CHECK_DELAY = 200;
+
+// jellyfin-web loses, without a word, a command that comes while it asks the server for the stream of
+// another one: the next command waits for the outcome of the one before, while it is wanted. No media
+// element any more: the player ended on an error, nothing loads
+async function waitForPlayer(isWanted: () => boolean): Promise<void> {
+    while (playerCommands.running > 0 && isWanted() && document.querySelector('video, audio')) await sleep(PLAYER_CHECK_DELAY);
+}
 
 // Waits for the player (this media, or another of its kind) to load another source: not a theme
 // song, not a reload of the same source. jellyfin-web stops its player (source removed: 'emptied')
@@ -39,8 +55,9 @@ type CommandOutcome = 'loaded' | 'stopped' | 'undelivered';
 // command is known to be received, and only the wait is longer.
 // The time for its delivery starts at the answer of the server, which may come after the command
 // itself; a command that fails is not waited for, unless the player stopped for it.
-function sendAndWaitForNewSource(media: HTMLMediaElement, src: string, send: () => Promise<unknown>): Promise<CommandOutcome> {
-    return new Promise((resolve) => {
+function sendAndWaitForNewSource(media: HTMLMediaElement, src: string, send: () => Promise<unknown>): Promise<CommandResult> {
+    playerCommands.running++;
+    return new Promise<CommandResult>((resolve) => {
         let timer = 0;
         let answered = false;
         let received = false;
@@ -49,10 +66,10 @@ function sendAndWaitForNewSource(media: HTMLMediaElement, src: string, send: () 
             document.removeEventListener('loadstart', onLoad, true);
             document.removeEventListener('emptied', onEmptied, true);
         };
-        const done = (outcome: CommandOutcome): void => {
+        const done = (outcome: CommandOutcome, newSrc?: string): void => {
             stop();
             received = true;
-            resolve(outcome);
+            resolve({ outcome, src: newSrc });
         };
         const wait = (outcome: CommandOutcome, ms: number): void => {
             clearTimeout(timer);
@@ -64,7 +81,7 @@ function sendAndWaitForNewSource(media: HTMLMediaElement, src: string, send: () 
             if (target !== media && target.localName !== media.localName) return;
             // Emptied by a reload of Tizen, not by the command
             if (target.currentSrc !== src) {
-                done('loaded');
+                done('loaded', target.currentSrc);
                 return;
             }
             received = false;
@@ -89,7 +106,7 @@ function sendAndWaitForNewSource(media: HTMLMediaElement, src: string, send: () 
             // Rejected with its error
             resolve(command as Promise<never>);
         });
-    });
+    }).finally(() => { playerCommands.running--; });
 }
 
 // Back from standby, the network and the jellyfin-web websocket (the server only creates the
@@ -257,14 +274,16 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
             const state = reported ?? getSessionState(session, itemId);
             queue ??= await checkRestartQueue(api, getRestartQueue(itemId, reported), state.MediaSourceId ?? url.searchParams.get('MediaSourceId'));
             const query = buildQuery(state, queue);
-            console.log(`Restarting the playback at ${Math.round(position)} s (attempt ${attempt})`);
+            await waitForPlayer(() => !abandoned());
             givenUp = abandoned();
             if (givenUp) break;
+            console.log(`Restarting the playback at ${Math.round(position)} s (attempt ${attempt})`);
             // The server accepts the command even when it cannot deliver it to the app yet
-            const outcome = await sendAndWaitForNewSource(media, src, async () => playOnSession(api, session, query));
+            const { outcome, src: newSrc = '' } = await sendAndWaitForNewSource(media, src, async () => playOnSession(api, session, query));
             // The source of a channel tuned meanwhile
             if (generation !== restartGeneration) return 'replaced';
-            if (outcome === 'loaded') return 'restarted';
+            // Another item, played by the user before the command came: not the restart
+            if (outcome === 'loaded') return live || normalizeId(newSrc).includes(normalizeId(itemId)) ? 'restarted' : 'gone';
             if (outcome === 'stopped') return 'gone';
             console.warn('The restart command was not delivered');
         } catch (error) {

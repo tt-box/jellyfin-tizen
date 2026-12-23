@@ -41,6 +41,7 @@ jobs:
       sha: ${{ steps.push.outputs.sha }}
       changed: ${{ steps.push.outputs.changed }}
       web: ${{ steps.check.outputs.web }}
+      web_unread: ${{ steps.web.outputs.unread }}
       validate: ${{ steps.check.outputs.validate }}
     steps:
       # No token in .git/config: the push gets one for itself
@@ -81,6 +82,7 @@ jobs:
           fi
 
       - name: Update Jellyfin Web version
+        id: web
         if: ${{ !inputs.keep_web }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,6 +91,7 @@ jobs:
           # A transient API error does not fail the run (a pending release goes on): the current version is kept until the next run
           if ! latest=$(gh api repos/jellyfin/jellyfin-web/releases/latest --jq .tag_name); then
             echo "::warning::Cannot read the latest Jellyfin Web release: $current is kept"
+            echo "unread=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ -z "$latest" ] || [ "$latest" = "$current" ]; then exit 0; fi
@@ -403,6 +406,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       FAILED: ${{ contains(needs.*.result, 'failure') }}
+      # Jellyfin Web was not looked at: a success says nothing of an update that failed before
+      WEB_KEPT: ${{ inputs.keep_web || needs.update.outputs.web_unread == 'true' }}
       UPDATE: ${{ needs.update.result }}
       BUILD: ${{ needs.build.result }}
       PUBLISH: ${{ needs.publish.result }}
@@ -417,7 +422,9 @@ jobs:
             --jq ".[] | select(.title == \"$title\") | .number" 2> /dev/null | head -1 || true)
 
           if [ "$FAILED" != "true" ]; then
-            if [ -n "$existing" ]; then
+            if [ -n "$existing" ] && [ "$WEB_KEPT" = "true" ]; then
+              echo "Issue #$existing stays open: this run kept the version of Jellyfin Web"
+            elif [ -n "$existing" ]; then
               gh issue close "$existing" -R "$GITHUB_REPOSITORY" --comment "Run $run succeeded." || true
             fi
             exit 0

@@ -31,7 +31,8 @@ test('outside the player, Channel - and + move the focus 12 items on in the grid
     adapter.press(CH_UP);
     adapter.press(CH_UP);
     assert.equal(focusedId(adapter), 'card0');
-    assert.deepEqual(receivedKeys(adapter), []);
+    // The keys go on, already handled: the screen saver of jellyfin-web closes, its keyboard navigation leaves them
+    assert.deepEqual(receivedKeys(adapter), [CH_DOWN, CH_DOWN, CH_DOWN, CH_UP, CH_UP, CH_UP]);
     assert.deepEqual(dispatchedCodes(adapter), []);
 });
 
@@ -92,6 +93,8 @@ interface Tv {
     sessions: { count: number; item: PlayedItem | null };
     /** The app reports the start of the item to the server, which then says it plays it */
     report: (item: PlayedItem) => void;
+    /** What the app does on a command, the server having accepted it: by default the source of the channel loads */
+    onCommand: (id: string) => void;
 }
 
 interface PlayedItem { Id: string; Type: string }
@@ -124,7 +127,10 @@ function tv(item: PlayedItem | null = channel('c-2'), channels: FakeChannel[] = 
             return { Items: channels };
         },
         getUrl: (name, params) => 'http://thor/' + name + '?' + new URLSearchParams(params as Record<string, string>).toString(),
-        ajax: async (request) => void requests.push(request),
+        ajax: async (request) => {
+            requests.push(request);
+            result.onCommand(new URL(request.url).searchParams.get('itemIds')!);
+        },
         reportPlaybackStart: () => {}
     };
     void media.play(); // the adapter hooks the reports
@@ -140,7 +146,8 @@ function tv(item: PlayedItem | null = channel('c-2'), channels: FakeChannel[] = 
         assert.equal(url.searchParams.get('playCommand'), 'PlayNow');
         return url.searchParams.get('itemIds')!;
     });
-    return { adapter, media, tuned, requests, queries, sessions, report };
+    const result: Tv = { adapter, media, tuned, requests, queries, sessions, report, onCommand: (id) => loadSource(media, 'http://thor/live/' + id + '-' + requests.length) };
+    return result;
 }
 
 /** Channel +/- then the delay of the zap: tuned */
@@ -512,13 +519,15 @@ test('Live TV: the report of the channel of the zap before is not another item',
 test('a channel tuned is given up 3 s after the player is left, not when it comes back before', async () => {
     for (const [away, expected] of [[2999, []], [3000, ['MediaTrackNext']]] as const) {
         const { adapter, media, sessions } = tv();
+        await adapter.advance(0);
         await zap(adapter, CH_UP);
         sessions.item = { Id: 'm1', Type: 'Movie' };
         adapter.location.hash = '#/home';
         (adapter.window.dispatchEvent as (event: FakeEvent) => boolean)(new FakeEvent('hashchange'));
         await adapter.advance(away);
+        // jellyfin-web goes to its player with history.pushState: no hashchange event
         adapter.location.hash = '#/video';
-        (adapter.window.dispatchEvent as (event: FakeEvent) => boolean)(new FakeEvent('hashchange'));
+        await adapter.advance(1000);
         // Before the report of the movie
         loadSource(media, 'http://thor/movie.mkv');
         adapter.press(CH_UP);
@@ -693,4 +702,103 @@ test('Live TV: the player left while the server is waited for: the channel does 
     await adapter.advance(0);
     assert.deepEqual(tuned(), ['c51']);
     assert.deepEqual(logged(adapter, 'warn'), []);
+});
+
+// --- One command at a time: jellyfin-web loses the one that comes while it loads another ----------
+
+const FAILED = 'The channel cannot be played, try again';
+const toasts = (adapter: Adapter): string[] => [...adapter.document.querySelectorAll('.tizenToast')].map((toast) => toast.textContent?.replace(/^[^]*}/, '') ?? '');
+
+test('Live TV: channels asked while another one loads wait for its source, only the last one is played', async () => {
+    const player = tv();
+    const { adapter, media, tuned } = player;
+    // The player stops, then the tuner takes its time
+    player.onCommand = () => media.empty();
+    await zap(adapter, CH_UP);
+    await zap(adapter, CH_UP);
+    await adapter.advance(5000);
+    await zap(adapter, CH_UP);
+    assert.equal(overlay(adapter), '10 Ten');
+    // Longer than the time a channel has to load: the keys still go on from the last one asked
+    await adapter.advance(25_000);
+    await zap(adapter, CH_UP);
+    assert.equal(overlay(adapter), 'Arte');
+    assert.deepEqual(tuned(), ['c51']);
+    loadSource(media, 'http://thor/live/c51');
+    await adapter.advance(200);
+    assert.deepEqual(tuned(), ['c51', 'ca']);
+    await adapter.advance(60_000);
+    assert.deepEqual(tuned(), ['c51', 'ca']);
+});
+
+test('Live TV: the player left, or ended on an error, while a channel waits for the one before', async () => {
+    const left = tv();
+    left.onCommand = () => left.media.empty();
+    await zap(left.adapter, CH_UP);
+    await zap(left.adapter, CH_UP);
+    left.adapter.location.hash = '#/home';
+    await left.adapter.advance(200);
+    loadSource(left.media, 'http://thor/live/c51');
+    await left.adapter.advance(60_000);
+    assert.deepEqual(left.tuned(), ['c51']);
+    assert.deepEqual(toasts(left.adapter), []);
+
+    // The first channel cannot be played: jellyfin-web removes its player, the next one starts at once
+    const failed = tv();
+    failed.onCommand = () => failed.media.empty();
+    await zap(failed.adapter, CH_UP);
+    await zap(failed.adapter, CH_UP);
+    failed.media.remove();
+    await failed.adapter.advance(200);
+    assert.deepEqual(failed.tuned(), ['c51', 'c7']);
+});
+
+test('Live TV: a channel the server cannot deliver yet (back from a standby) is asked again every 8 s, 3 times', async () => {
+    const player = tv();
+    const { adapter, media, tuned, sessions } = player;
+    player.onCommand = () => {};
+    await zap(adapter, CH_UP);
+    await adapter.advance(7999);
+    assert.deepEqual(tuned(), ['c51']);
+    await adapter.advance(1);
+    assert.deepEqual(tuned(), ['c51', 'c51']);
+    // Delivered
+    loadSource(media, 'http://thor/live/c51');
+    await adapter.advance(60_000);
+    assert.deepEqual(tuned(), ['c51', 'c51']);
+    assert.deepEqual(toasts(adapter), []);
+
+    const lost = tv();
+    lost.onCommand = () => {};
+    await zap(lost.adapter, CH_UP);
+    await lost.adapter.advance(23_999);
+    assert.deepEqual(lost.tuned(), ['c51', 'c51', 'c51']);
+    assert.deepEqual(toasts(lost.adapter), []);
+    await lost.adapter.advance(1);
+    assert.deepEqual(toasts(lost.adapter), [FAILED]);
+    // The previous one is the current one again
+    await zap(lost.adapter, CH_DOWN);
+    assert.equal(lost.tuned().at(-1), 'cx');
+    assert.ok(sessions.count > 0);
+
+    // The app hidden meanwhile: not asked again in the background
+    const hidden = tv();
+    hidden.onCommand = () => {};
+    await zap(hidden.adapter, CH_UP);
+    hidden.adapter.setHidden(true);
+    await hidden.adapter.advance(60_000);
+    assert.deepEqual(hidden.tuned(), ['c51']);
+});
+
+test('Live TV: a channel the server refuses says so, in the player only', async () => {
+    for (const [hash, expected] of [['#/video', [FAILED]], ['#/home', []]] as const) {
+        const { adapter } = tv();
+        let refuse: (error: Error) => void = () => {};
+        adapter.ApiClient!.ajax = () => new Promise((_, reject) => { refuse = reject; });
+        await zap(adapter, CH_UP);
+        adapter.location.hash = hash;
+        refuse(new Error('HTTP 500'));
+        await adapter.advance(0);
+        assert.deepEqual(toasts(adapter), expected);
+    }
 });

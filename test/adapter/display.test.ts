@@ -10,12 +10,12 @@ const screenOf = async (page: Page): Promise<unknown> => {
 
 test('the UI resolution is scaled to the panel: Full HD, UHD, 8K', async () => {
     assert.deepEqual(await screenOf({ uhd: false }), { width: 1920, height: 1080 });
-    assert.deepEqual(await screenOf({}), { width: 3840, height: 2160 });
+    assert.deepEqual(await screenOf({}), { width: 4096, height: 2160 });
     assert.deepEqual(await screenOf({ is8K: true }), { width: 7680, height: 4320 });
 });
 
 test('a UI already in UHD (3840 wide) is not scaled again, 3839 is', async () => {
-    assert.deepEqual(await screenOf({ display: { resolutionWidth: 3840, resolutionHeight: 2160 } }), { width: 3840, height: 2160 });
+    assert.deepEqual(await screenOf({ display: { resolutionWidth: 3840, resolutionHeight: 2160 } }), { width: 4096, height: 2160 });
     assert.deepEqual(await screenOf({ display: { resolutionWidth: 3839, resolutionHeight: 2160 } }), { width: 7678, height: 4320 });
 });
 
@@ -47,7 +47,7 @@ test('init waits at most 2 s for the display info, a late answer is still applie
     assert.deepEqual(logged(adapter, 'warn'), ['DISPLAY info timed out']);
 
     adapter.calls.display[0]!({ resolutionWidth: 1920, resolutionHeight: 1080 });
-    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 4096, height: 2160 });
 });
 
 test('the display info is read once, however many times init is called', async () => {
@@ -82,12 +82,12 @@ const CACHE = '_tizenDisplayInfo';
 test('the display info of the last start: init does not wait for the TV, its answer updates it', async () => {
     const adapter = loadAdapter(TIZEN_10, { display: 'never', storage: { _deviceId2: 'stored', tizenDebug: 'true', [CACHE]: JSON.stringify({ resolutionWidth: 1920, resolutionHeight: 1080 }) } });
     await adapter.NativeShell.AppHost.init();
-    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 4096, height: 2160 });
     assert.ok(logged(adapter, 'log').some((message) => /^AppHost.init done \d+ ms after the start$/.test(String(message))));
 
     adapter.calls.display[0]!({ resolutionWidth: 3840, resolutionHeight: 2160 });
     assert.equal(adapter.store.get(CACHE), JSON.stringify({ resolutionWidth: 3840, resolutionHeight: 2160 }));
-    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+    assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 4096, height: 2160 });
     assert.equal(adapter.clock.pending, 0);
 });
 
@@ -100,6 +100,6 @@ test('an unreadable display cache is ignored: init waits for the TV', async () =
         assert.equal(done, false, cached);
         adapter.calls.display[0]!({ resolutionWidth: 1920, resolutionHeight: 1080 });
         await init;
-        assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 3840, height: 2160 });
+        assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 4096, height: 2160 });
     }
 });

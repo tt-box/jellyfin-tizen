@@ -172,8 +172,8 @@ function onKeyDown(e: KeyboardEvent): void {
 
     if (action && isOsdAction(action)) {
         if (!isVideoPage() || isDialogOpen() || isTextInput(target)) return;
-        const element = document.querySelector<HTMLElement>(OsdButtons[action]);
-        if (element && !element.classList.contains('hide')) {
+        const element = getPlayerButton(OsdButtons[action]);
+        if (element) {
             e.preventDefault();
             e.stopImmediatePropagation();
             if (!e.repeat) element.click();
@@ -195,7 +195,9 @@ function onKeyDown(e: KeyboardEvent): void {
     };
     if (!isDialogOpen() && handleChannelKey(e, sendPlayerKey)) {
         e.preventDefault();
-        e.stopImmediatePropagation();
+        // Out of the player, it goes on to the screen saver of jellyfin-web, which closes at any key: the
+        // keyboard navigation leaves a key already handled
+        if (isVideoPage()) e.stopImmediatePropagation();
         return;
     }
     // jellyfin-web knows it as it is (a keyboard): after the channels, whose digits it would seek with

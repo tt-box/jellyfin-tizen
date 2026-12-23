@@ -751,7 +751,7 @@ test('video resolution 1080p: the screen and the widest video are Full HD at mos
 
     // The panel by default, and back to it without restart
     const { adapter, options } = await profileFor(TIZEN_10);
-    assert.deepEqual([plain(adapter.NativeShell.AppHost.screen()), options?.maxVideoWidth], [{ width: 3840, height: 2160 }, 4096]);
+    assert.deepEqual([plain(adapter.NativeShell.AppHost.screen()), options?.maxVideoWidth], [{ width: 4096, height: 2160 }, 4096]);
     adapter.store.set('tizen.maxVideoResolution', '1080p');
     assert.deepEqual(plain(adapter.NativeShell.AppHost.screen()), { width: 1920, height: 1080 });
     let width: number | undefined;

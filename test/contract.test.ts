@@ -112,6 +112,13 @@ test('jellyfin-web still has the player buttons the colour keys click', { skip }
 test('jellyfin-web asks nothing new of NativeShell nor of the YouTube player', { skip }, () => {
     const asked = new Set([...scripts.values()].flatMap((code) => [...code.matchAll(/NativeShell\??\.((?:AppHost\??\.)?\w+)/g)].map(([, name]) => name!.replace('?', ''))));
     asked.delete('AppHost');
+    // Through a variable too: const host=window.NativeShell?.AppHost;host?.screen
+    for (const code of scripts.values()) {
+        for (const alias of code.matchAll(/\b(\w+)=window\.NativeShell\??\.AppHost[;,]/g)) {
+            const after = code.slice(alias.index + alias[0].length, alias.index + 1000);
+            for (const [, name] of after.matchAll(new RegExp(`\\b${alias[1]}\\??\\.(\\w+)`, 'g'))) asked.add('AppHost.' + name);
+        }
+    }
     assert.deepEqual([...asked].filter((name) => !NATIVE_SHELL.includes(name)), [], 'new NativeShell members: add them to src/shell.ts when the TV needs them, then to NATIVE_SHELL');
     assert.equal(YOUTUBE_PLAYER_OTHER_METHODS.filter((name) => (YOUTUBE_PLAYER_METHODS as readonly string[]).includes(name)).length, 0);
     const plugin = [...scripts].filter(([name]) => name.startsWith('youtubePlayer-plugin')).map(([, code]) => code).join('\n');

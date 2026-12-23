@@ -186,6 +186,21 @@ test('colour keys click the visible player buttons of the video player only', ()
     assert.deepEqual(clicks.slice(3), ['btnAudio']);
 });
 
+test('the buttons are the ones of the player on the screen, not of a player left before, kept hidden', () => {
+    const buttons = (id: string, hidden: string): string => `<div class="mainAnimatedPage ${hidden}" id="${id}"><button class="btnSubtitles hide"></button><button class="btnVideoOsdSettings"></button></div>`;
+    const adapter = loadAdapter(TIZEN_10, { html: buttons('old', 'hide') + buttons('shown', ''), hash: '#/video' });
+    const clicks: string[] = [];
+    for (const id of ['old', 'shown']) {
+        for (const button of adapter.document.querySelectorAll(`#${id} button`)) button.addEventListener('click', () => clicks.push(id));
+    }
+    adapter.press(405);
+    assert.deepEqual(clicks, ['shown']);
+    // No subtitles in this one, whatever the one before had
+    adapter.document.querySelector('#old .btnSubtitles')!.classList.remove('hide');
+    assert.ok(!adapter.press(403).defaultPrevented);
+    assert.deepEqual(clicks, ['shown']);
+});
+
 test('a colour key without its button on the page does nothing', () => {
     const adapter = video();
     assert.ok(!adapter.press(405).defaultPrevented);

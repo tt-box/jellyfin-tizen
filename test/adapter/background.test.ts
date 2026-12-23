@@ -1134,7 +1134,8 @@ test('Play before the channel, or none since: the previous channel is not restar
     void media.play();
     adapter.press(427);
     await adapter.advance(30_000);
-    assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), ['next']);
+    // Never delivered: asked 3 times, without the previous one
+    assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), ['next', 'next', 'next']);
 });
 
 test('a blob: source (hls.js) is warned once: no restart nor segments for it', () => {
@@ -1152,9 +1153,46 @@ test('a channel tuned while the command of the restart is on its way: its source
     assert.equal(requests.length, 1);
     adapter.press(427);
     await adapter.advance(300);
-    assert.equal(requests.length, 2);
+    // jellyfin-web would lose it if the restart is delivered: it waits for its outcome
+    assert.equal(requests.length, 1);
     media.currentSrc = NEW_STREAM;
+    media.fire('loadstart');
+    await adapter.advance(200);
+    assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), [ITEM, 'next']);
+    assert.deepEqual(toasts(adapter), []);
+});
+
+test('Play while a channel waits to be delivered: the restart comes after its last try, not beside it', async () => {
+    const { adapter, media, requests } = await zapDuringRestart();
+    await adapter.advance(4_000);
+    void media.play();
+    await adapter.advance(19_000);
+    assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), ['next', 'next', 'next']);
+    await adapter.advance(2_000);
+    assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), ['next', 'next', 'next', ITEM]);
+});
+
+test('another item played before the command of the restart comes: no message of a restart', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, deliver: false });
+    await background(adapter, media, 600_000);
+    media.currentSrc = SERVER + '/videos/00000000-b823-33bb-09cd-bb4867b36f86/master.m3u8?MediaSourceId=def';
     media.fire('loadstart');
     await flush();
     assert.deepEqual(toasts(adapter), []);
+    await adapter.advance(60_000);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(toasts(adapter), []);
+});
+
+test('the source reloaded by Tizen after the answer of the server, the command not delivered: it is sent again', async () => {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM, deliver: false });
+    await background(adapter, media, 600_000);
+    await adapter.advance(3_000);
+    media.empty();
+    media.currentSrc = SERVER_STREAM;
+    media.fire('loadstart');
+    await adapter.advance(7_999);
+    assert.equal(requests.length, 1);
+    await adapter.advance(1);
+    assert.equal(requests.length, 2);
 });

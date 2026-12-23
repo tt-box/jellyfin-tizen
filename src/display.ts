@@ -36,13 +36,17 @@ function isVideoLimitedTo1080p(): boolean {
     return readChoice('maxVideoResolution') === '1080p';
 }
 
-// The screen of AppHost.screen(): jellyfin-web caps the width of the transcoded videos with it
-// (unless its own maximum video width is set). The panel, or at most Full HD.
+// A UHD panel (not an 8K one) plays the DCI 4K videos too, 4096 wide
+const getWidestVideo = (width: number): number => (width >= 3840 && width < 7680 ? Math.max(width, 4096) : width);
+
+// The screen of AppHost.screen(): jellyfin-web caps the width of the converted videos with it, when its
+// maximum resolution is the one of the screen. The panel, or at most Full HD, with the widest video it
+// plays: a DCI 4K one is not converted for its width only.
 function getScreenSize(): { width: number; height: number } | null {
     if (!systeminfo) return null;
     const limited = isVideoLimitedTo1080p();
     return {
-        width: limited ? Math.min(systeminfo.resolutionWidth, FULL_HD_WIDTH) : systeminfo.resolutionWidth,
+        width: limited ? Math.min(systeminfo.resolutionWidth, FULL_HD_WIDTH) : getWidestVideo(systeminfo.resolutionWidth),
         height: limited ? Math.min(systeminfo.resolutionHeight, FULL_HD_HEIGHT) : systeminfo.resolutionHeight
     };
 }

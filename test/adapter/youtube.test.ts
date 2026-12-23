@@ -248,7 +248,16 @@ test('errors: 152 and 153 said by the adapter (the plugin gets 150), another unk
     for (const code of [2, 5, 100, 101, 150]) page.send({ type: 'error', data: code });
     await flush();
     assert.deepEqual(errors, [2, 5, 100, 101, 150]);
+    // It played: the plugin says nothing more
+    assert.deepEqual(toasts(adapter).at(-1), 'YouTube cannot play this trailer (error 150).');
+    await adapter.advance(10_000);
     assert.deepEqual(toasts(adapter), []);
+    // Before: the plugin says the ones it knows
+    const loading = await inPage();
+    loading.page.send({ type: 'error', data: 150 });
+    await flush();
+    assert.deepEqual(loading.errors, [150]);
+    assert.deepEqual(toasts(loading.adapter), []);
 
     page.send({ type: 'error', data: 153 });
     page.send({ type: 'error', data: 152 });
@@ -260,7 +269,7 @@ test('errors: 152 and 153 said by the adapter (the plugin gets 150), another unk
         'YouTube does not let the app play this trailer (error 152).',
         'YouTube cannot play this trailer (error 999).'
     ]);
-    assert.deepEqual(logged(adapter, 'warn'), ['[tizen] YouTube error 153', '[tizen] YouTube error 152', '[tizen] YouTube error 999']);
+    assert.deepEqual(logged(adapter, 'warn').slice(5), ['[tizen] YouTube error 153', '[tizen] YouTube error 152', '[tizen] YouTube error 999']);
 });
 
 test('an error of the page before it is ready cancels its time limit', async () => {
@@ -410,6 +419,56 @@ test('Back while the trailer loads gives it up: the plugin gets an error, the pa
     const playing = await inState(PLAYING);
     assert.ok(!playing.adapter.press(10009).defaultPrevented);
     assert.ok(playing.adapter.document.querySelector('iframe'));
+});
+
+test('the other keys while the trailer loads do not reach the page below, nor the player of the TV once it plays', async () => {
+    const { adapter, page } = await inPage({ html: CONTAINER + '<button class="card" id="play"></button>' });
+    for (const key of [13, 37, 415, 427, 403]) assert.ok(adapter.press(key).defaultPrevented, String(key));
+    assert.deepEqual(adapter.calls.keydowns, []);
+    page.send(PLAYING);
+    await flush();
+    assert.ok(!adapter.press(13).defaultPrevented);
+    // Played with the app on the screen: not paused
+    assert.deepEqual(commands(page), ['playVideo']);
+});
+
+test('another video that plays while the trailer loads: the trailer is dropped, without an error for the video', async () => {
+    const played = await inPage({ medias: 1, hash: '#/details' });
+    const { adapter } = played;
+    const [media] = adapter.medias;
+    // The theme video of the page
+    media!.fire('timeupdate');
+    assert.ok(adapter.document.querySelector('iframe'));
+    adapter.location.hash = '#/video';
+    media!.fire('timeupdate');
+    assert.equal(adapter.document.querySelector('.youtubePlayerContainer'), null);
+    await adapter.advance(60_000);
+    assert.deepEqual([played.errors, toasts(adapter)], [[], []]);
+
+    const playing = await inState(PLAYING, { medias: 1, hash: '#/video' });
+    playing.adapter.medias[0]!.fire('timeupdate');
+    assert.ok(playing.adapter.document.querySelector('iframe'));
+});
+
+test('a trailer ready that does not play in 30 s is given up, the time in the background not counted', async () => {
+    const played = await inPage();
+    await played.adapter.advance(29_999);
+    assert.deepEqual(played.errors, []);
+    await played.adapter.advance(1);
+    assert.deepEqual(played.errors, [5]);
+    assert.deepEqual(toasts(played.adapter), [UNAVAILABLE]);
+
+    const hidden = await inPage();
+    hidden.adapter.setHidden(true);
+    await hidden.adapter.advance(50_000);
+    hidden.adapter.setHidden(false);
+    assert.deepEqual(hidden.errors, []);
+    await hidden.adapter.advance(10_000);
+    assert.deepEqual(hidden.errors, [5]);
+
+    const playing = await inState(PLAYING);
+    await playing.adapter.advance(60_000);
+    assert.deepEqual(playing.errors, []);
 });
 
 test('voice control drives a trailer that plays: its keys, its position', async () => {

@@ -68,8 +68,8 @@ const seekBy = (sign: 1 | -1) => (offset: unknown): boolean => {
 
 // A button of the player, when it shows it: false when hidden (nothing to choose) or missing
 function clickPlayerButton(selector: string): boolean {
-    const button = document.querySelector<HTMLElement>(selector);
-    if (!button || button.classList.contains('hide')) return false;
+    const button = getPlayerButton(selector);
+    if (!button) return false;
     button.click();
     return true;
 }

@@ -214,7 +214,7 @@ const PREVIOUS_NAME = 'Jellyfin.previous.wgt';
 /** The WGT to go back to, copied into dir: the installation of it moves the kept ones */
 export async function previousWgt(dir: string, root = ROOT): Promise<string> {
     const previous = path.join(root, PREVIOUS_NAME);
-    if (!existsSync(previous)) throw new UserError(`No ${PREVIOUS_NAME}: it is kept from the second installation on. An older build: gh run download <run id> -n Jellyfin-wgt, then npm run deploy -- Jellyfin.wgt`);
+    if (!existsSync(previous)) throw new UserError(`No ${PREVIOUS_NAME}: it is kept from the second installation on. An older build: gh run download <run id> -n Jellyfin-wgt -D <new directory>, then npm run deploy -- <new directory>/Jellyfin.wgt`);
     const copy = path.join(dir, WGT_NAME);
     await copyFile(previous, copy);
     return copy;
@@ -228,15 +228,27 @@ function sameApp(a: Buffer, b: Buffer): boolean {
     return own.size === others.size && [...own].every(([name, entry]) => others.get(name)?.data().equals(entry.data()));
 }
 
-/** Keeps the WGT just installed, and the one it replaced (not the same app installed again) */
+/**
+ * Keeps the WGT just installed, and the one it replaced (not the same app installed again). Written
+ * beside, then renamed: a copy cut short (disk full, Ctrl+C) never takes the place of a whole one.
+ */
 export async function keepInstalled(wgt: string, root = ROOT): Promise<void> {
     const installed = path.join(root, INSTALLED_NAME);
     const content = await readFile(wgt);
-    if (existsSync(installed)) {
-        if (sameApp(content, await readFile(installed))) return;
-        await rename(installed, path.join(root, PREVIOUS_NAME));
+    let replaced = existsSync(installed);
+    if (replaced) {
+        try {
+            if (sameApp(content, await readFile(installed))) return;
+        } catch (error) {
+            // Not an app to go back to: replaced, the previous one stays
+            console.warn(`${INSTALLED_NAME} cannot be read, it is replaced: ${(error as Error).message}`);
+            replaced = false;
+        }
     }
-    await writeFile(installed, content);
+    const written = path.join(root, 'Jellyfin.new.wgt');
+    await writeFile(written, content);
+    if (replaced) await rename(installed, path.join(root, PREVIOUS_NAME));
+    await rename(written, installed);
 }
 
 /** Builds the adapter, stages the app and packages it: returns the WGT path */
@@ -285,7 +297,9 @@ async function main(): Promise<void> {
         await keepInstalled(wgt).catch((error: unknown) => console.warn(`Cannot keep the installed WGT: ${(error as Error).message}`));
     } finally {
         // A signed copy holds the certificate of the user: not left behind
-        await rm(dir, { recursive: true, force: true });
+        // (an antivirus or Tizen may still hold it for a moment)
+        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+            .catch((error: unknown) => console.warn(`Remove ${dir}, it has a signed copy of the app: ${(error as Error).message}`));
     }
 
     if (!debug) {

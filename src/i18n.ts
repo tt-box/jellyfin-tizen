@@ -163,7 +163,9 @@ const TEXTS_EN = {
     },
     channels: {
         // A channel number typed that the server does not have
-        none: (number: string): string => 'No channel ' + number
+        none: (number: string): string => 'No channel ' + number,
+        // The server refused it, or did not deliver it to the app
+        failed: 'The channel cannot be played, try again'
     },
     stats: {
         title: 'Playback statistics',
@@ -331,7 +333,8 @@ const TEXTS_FR: Texts = {
         message: (skip) => skip + ' : touche verte'
     },
     channels: {
-        none: (number) => 'Aucune chaîne ' + number
+        none: (number) => 'Aucune chaîne ' + number,
+        failed: 'La chaîne ne peut pas être lue, réessayez'
     },
     stats: {
         title: 'Statistiques de lecture',

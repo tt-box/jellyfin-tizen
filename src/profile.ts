@@ -31,7 +31,7 @@ function getMaxVideoWidth(): number | undefined {
     const width = systeminfo?.resolutionWidth ?? 1920 * getPanelScale();
     if (isVideoLimitedTo1080p()) return Math.min(width, FULL_HD_WIDTH);
     if (width >= 7680) return undefined; // 8K panel: no limit
-    return width >= 3840 ? 4096 : width;
+    return getWidestVideo(width);
 }
 
 // HEVC Main10 is decoded by UHD Samsung TVs, but canPlayType does not always report it:

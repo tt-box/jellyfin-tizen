@@ -23,6 +23,8 @@ const YOUTUBE_LAUNCH_TIMEOUT = 3000;
 const YOUTUBE_CONNECT_TIMEOUT = 6000;
 const YOUTUBE_ATTEMPT_TIMEOUT = 1500;
 const YOUTUBE_READY_TIMEOUT = 15000;
+// Once ready, the time to play (a slow network): YouTube may wait for ever without an error
+const YOUTUBE_START_TIMEOUT = 30000;
 
 // A video id of YouTube (the page checks it too)
 const YOUTUBE_VIDEO_ID = /^[\w-]{11}$/;
@@ -220,7 +222,10 @@ class YouTubeBridge implements YouTubePlayer {
     // The state for the plugin, the screen saver and the background (a trailer that ends its loading,
     // or that Tizen plays, while the app is hidden)
     #stateChanged(state: number): void {
-        if (state === YOUTUBE_PLAYING) this.started = true;
+        if (state === YOUTUBE_PLAYING) {
+            this.started = true;
+            clearTimeout(this.#readyTimer);
+        }
         this.#options.events?.onStateChange?.({ target: this, data: state });
         if (this.#destroyed) return;
         if (state === YOUTUBE_PLAYING && document.hidden) this.#pauseHidden();
@@ -276,6 +281,14 @@ class YouTubeBridge implements YouTubePlayer {
         this.#readyTimer = setTimeout(() => this.#unavailable('not ready in ' + YOUTUBE_READY_TIMEOUT + ' ms'), YOUTUBE_READY_TIMEOUT);
     }
 
+    // Hidden, the trailer is paused: its time starts again at the return
+    #waitForStart(): void {
+        this.#readyTimer = setTimeout(() => {
+            if (document.hidden) this.#waitForStart();
+            else this.#unavailable('not playing in ' + YOUTUBE_START_TIMEOUT + ' ms');
+        }, YOUTUBE_START_TIMEOUT);
+    }
+
     // Loads the page once: its port when it answers the init, null after ms
     #load(frame: HTMLIFrameElement, videoId: string, ms: number): Promise<MessagePort | null> {
         return new Promise((resolve) => {
@@ -312,6 +325,7 @@ class YouTubeBridge implements YouTubePlayer {
         if (message.type === 'ready' && !this.#ready) {
             this.#ready = true;
             clearTimeout(this.#readyTimer);
+            this.#waitForStart();
             events?.onReady?.({ target: this });
         } else if (message.type === 'state' && typeof message.data === 'number') {
             this.#stateChanged(message.data);
@@ -331,14 +345,16 @@ class YouTubeBridge implements YouTubePlayer {
         this.cancel();
     }
 
-    // An error of YouTube: a code the plugin does not know is said here, the plugin gets the nearest one
+    // An error of YouTube: a code the plugin does not know is said here, the plugin gets the nearest one.
+    // Any code once it played: the plugin shows nothing more then
     #error(data: unknown): void {
         let code = Number(data);
-        if (!YOUTUBE_KNOWN_ERRORS.has(code)) {
+        const known = YOUTUBE_KNOWN_ERRORS.has(code);
+        if (!known || this.started) {
             console.warn('[tizen] YouTube error ' + String(data));
             const embed = YOUTUBE_EMBED_ERRORS.has(code);
             showToast(embed ? texts().youtube.refused(code) : texts().youtube.failed(String(data)));
-            code = YOUTUBE_PLAYBACK_ERROR;
+            if (!known) code = YOUTUBE_PLAYBACK_ERROR;
             if (embed) code = YOUTUBE_DENIED;
         }
         // Never started: the plugin gives up its player without its destroy()
@@ -362,13 +378,24 @@ class YouTubeBridge implements YouTubePlayer {
     }
 }
 
-// Back while a trailer loads: jellyfin-web would leave the page and the trailer start all the same
+// The keys while a trailer loads, over the page: the page below would get them, and could play a movie
+// beside it. Back gives it up: jellyfin-web would leave the page and the trailer start all the same
 function onTrailerKeyDown(e: KeyboardEvent): void {
-    if (!e.isTrusted || e.keyCode !== KEY_BACK || !youtubeTrailer || youtubeTrailer.started || isDialogOpen()) return;
+    if (!e.isTrusted || !youtubeTrailer || youtubeTrailer.started || isDialogOpen()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (e.keyCode !== KEY_BACK) return;
     debugLog('[tizen] YouTube trailer given up: Back');
     youtubeTrailer.cancel();
+}
+
+// Another video plays while the trailer loads (asked from a phone): jellyfin-web does not know the trailer
+// yet, and would leave both playing. Without an error for the plugin, which would end the video
+function onVideoTime(e: Event): void {
+    if (!youtubeTrailer || youtubeTrailer.started || !(e.target instanceof HTMLVideoElement) || !isVideoPage()) return;
+    debugLog('[tizen] YouTube trailer given up: another video plays');
+    youtubeTrailer.destroy();
+    document.querySelector('.youtubePlayerContainer')?.remove();
 }
 
 function onTrailerVisibilityChange(): void {
@@ -379,6 +406,7 @@ function onTrailerVisibilityChange(): void {
 function installYouTube(): void {
     window.addEventListener('keydown', onTrailerKeyDown, true);
     document.addEventListener('visibilitychange', onTrailerVisibilityChange);
+    document.addEventListener('timeupdate', onVideoTime, true);
     // Before the plugin looks for it: it loads the script of YouTube only when there is none
     window.YT = {
         Player: YouTubeBridge,

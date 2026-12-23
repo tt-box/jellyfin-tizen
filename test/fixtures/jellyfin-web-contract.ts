@@ -31,7 +31,8 @@ export const YOUTUBE_PLAYER_OTHER_METHODS: readonly string[] = ['loadVideoById',
 
 /** What jellyfin-web asks of window.NativeShell: the members src/shell.ts gives, and the ones it leaves out (jellyfin-web tests them first) */
 export const NATIVE_SHELL: readonly string[] = [
-    ...['init', 'appName', 'appVersion', 'deviceId', 'deviceName', 'exit', 'getDefaultLayout', 'getDeviceProfile', 'supports'].map((name) => 'AppHost.' + name),
+    // screen: called through a variable
+    ...['init', 'screen', 'appName', 'appVersion', 'deviceId', 'deviceName', 'exit', 'getDefaultLayout', 'getDeviceProfile', 'supports'].map((name) => 'AppHost.' + name),
     'enableFullscreen', 'disableFullscreen', 'getPlugins', 'openUrl', 'downloadFile', 'downloadFiles', 'findServers', 'updateMediaSession', 'hideMediaSession', 'updateVolumeLevel',
     'onLocalUserSignedIn', 'onLocalUserSignedOut', 'openClientSettings', 'openDownloadManager', 'selectServer'
 ];
@@ -77,8 +78,13 @@ export const CONTRACT: readonly ContractEntry[] = [
     // Remote keys (src/keys.ts)
     { what: 'the subtitle button of the player opens its menu', files: VIDEO_PLAYER, needle: '.querySelector(".btnSubtitles").addEventListener("click"' },
     { what: 'the subtitle button is shown when there are subtitles', files: VIDEO_PLAYER, needle: /subtitleTracks\(\w+\)\.length\?\(\w+\.querySelector\("\.btnSubtitles"\)\.classList\.remove\("hide"\)/ },
+    // The pages kept in the document (getPlayerButton of src/player.ts)
+    { what: 'jellyfin-web keeps three pages in the document, .mainAnimatedPage, hidden with the class hide', files: MAIN, needle: />=3&&\(\w+=0\)[^]{0,1500}?\.classList\.add\("mainAnimatedPage"\)/ },
+    { what: 'the keyboard navigation leaves a key already handled', files: MAIN, needle: /window\.addEventListener\("keydown",\(?(?:function\(\w\)|\w=>|\(\w\)=>)\{if\(\w\.defaultPrevented\)return/ },
+    { what: 'the screen saver of jellyfin-web closes at any key that reaches the window', files: MAIN, needle: /\.hideOnKey&&window\.addEventListener\("keydown",\w+,!0\)/ },
     // Theme videos (src/player.ts)
-    { what: 'the video of a playback is on top of the page until the page of the player, a theme video is not', files: ANY, needle: /\.fullscreen\?\w+(?:\.\w+)*\.showVideoOsd\(\)\.then\(this\.onNavigatedToOsd\):[^]{0,120}?classList\.remove\("videoPlayerContainer-onTop"\)/ },
+    { what: 'a playback started over a theme video keeps its player, without videoPlayerContainer-onTop', files: ANY, needle: /createMediaElement\(\w+\)\{const \w+=document\.querySelector\("\.videoPlayerContainer"\);if\(\w+\)\{(?:(?!videoPlayerContainer-onTop)[^]){0,500}?return [^]{0,80}?Promise\.resolve\(\w+\)\}/ },
+    { what: 'the player made for a playback is on top of the page until the page of the player, the one of a theme video is not', files: ANY, needle: /\.fullscreen\?\w+(?:\.\w+)*\.showVideoOsd\(\)\.then\(this\.onNavigatedToOsd\):[^]{0,120}?classList\.remove\("videoPlayerContainer-onTop"\)/ },
     { what: 'keydown: the KeyboardEvent.code fallback for unknown key codes', files: MAIN, needle: /\[(\w)\.keyCode\]\|\|\1\.code/ },
     { what: 'the key code Pause pauses', files: MAIN, needle: /case"Pause":\w+(?:\.\w+)*\.handleCommand\("pause"\)/ },
     { what: 'key name Find (search)', files: MAIN, needle: 'case"Find":' },
@@ -106,7 +112,7 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'getDeviceProfile asks NativeShell at each call (each playback): the settings apply to the next one', files: MAIN, needle: /getDeviceProfile[\s\S]{0,250}?window\.NativeShell\.AppHost\.getDeviceProfile\(/ },
     { what: 'appHost.screen() is NativeShell.AppHost.screen()', files: MAIN, needle: /\.screen\?\w+=\w+\.screen\(\)|\?\.screen\(\)/ },
     { what: 'the screen gives maxAllowedWidth, its widest side', files: MAIN, needle: /maxAllowedWidth=Math\.max\(\w\.width,\w\.height\)/ },
-    { what: 'without a maximum video width of the user, the screen caps the width of the transcoded videos', files: MAIN, needle: /\.screen\(\)[^;]{0,60}maxAllowedWidth/ },
+    { what: 'with the resolution of the screen as the maximum of the user, the screen caps the width of the converted videos', files: MAIN, needle: /\.screen\(\)[^;]{0,60}maxAllowedWidth/ },
     { what: 'the profile builder names HEVC "hevc" in its codec lists', files: MAIN, needle: '.push("hevc")' },
     { what: 'the profile builder names HEVC "hevc" in its codec profiles', files: MAIN, needle: 'Codec:"hevc"' },
 
@@ -169,6 +175,8 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'the green of the subtitle settings of a TV', files: ANY, needle: '<option value="#008000">${SubtitleGreen}</option>' },
 
     { what: 'a new playback stops the current player before it asks the server for the stream', files: MAIN, needle: /_playNextAfterEnded=!1,[\s\S]{0,300}?\.stop\(!1\)[\s\S]{0,1500}?Promise\.all\(\[(\w),\w\.getDeviceProfile\(/ },
+    { what: 'a stopped player has no stream until the next one is known: a second command then is lost, waitForPlayer', files: MAIN, needle: /\.stop\(!1\)[^]{0,120}?\.streamInfo=null/ },
+    { what: 'the player has its stream before it loads the source (loadstart): the next command works from then on', files: MAIN, needle: /\.streamInfo=(\w+),\w+\.play\(\1\)\.then/ },
     { what: 'a stopped video player removes its source (emptied)', files: ANY, needle: /\.src="",\w\.innerHTML="",\w\.removeAttribute\("src"\)/ },
 
     // Volume commands of the remote control apps (src/volume.ts)
