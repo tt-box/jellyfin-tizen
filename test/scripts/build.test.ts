@@ -5,7 +5,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parseHTML } from 'linkedom';
 import { rename, rm } from 'node:fs/promises';
-import { build, checkBuiltApp, checkWebTarget, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, parseBuildSettings, replaceDir, stripBareCoreJsImports, type SwapOps, transformIndex, UserError } from '../../scripts/build.ts';
+import { build, checkBuiltApp as checkOrigin, checkWebTarget, checkWebVersion, CSP, findWebVersion, isUnusedAsset, majorMinor, parseBuildSettings, replaceDir, stripBareCoreJsImports, type SwapOps, transformIndex, UserError, type WebOrigin, webOrigin } from '../../scripts/build.ts';
+
+const ORIGIN: WebOrigin = { web: 'v12.4', build: 'abc' };
+const checkBuiltApp = (dir: string, expected = ORIGIN): Promise<void> => checkOrigin(dir, expected);
 
 const INDEX = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Jellyfin</title></head>
 <body><script src="serviceworker.js"></script><script src="main.jellyfin.bundle.js"></script></body></html>`;
@@ -333,11 +336,37 @@ test('a jellyfin-web built for old browsers is refused, by the build and in a ww
         const dist = makeDist(root);
         const out = path.join(root, 'www');
         await assert.rejects(checkBuiltApp(out), (error) => error instanceof UserError && error.message.includes('www/ is not built'));
-        await build(dist, out, { expectedVersion: 'v12.4' });
+        await build(dist, out, { expectedVersion: 'v12.4', origin: ORIGIN });
         await checkBuiltApp(out);
+        for (const other of [{ web: 'v12.5', build: 'abc' }, { web: 'v12.4', build: 'def' }]) {
+            await assert.rejects(checkBuiltApp(out, other), (error) => error instanceof UserError && error.message.includes('not the one of this checkout'));
+        }
         for (const dir of [dist, out]) writeFileSync(path.join(dir, 'main.jellyfin.bundle.js'), 'n.AppHost.getDeviceProfile(a,"12.4.0");');
         await assert.rejects(checkBuiltApp(out), old);
         await assert.rejects(build(dist, out, { expectedVersion: 'v12.4' }), old);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('the origin of www/: the Jellyfin Web version and a hash of the build, whatever the line ends; one without it is refused', async () => {
+    const root = tmp();
+    try {
+        mkdirSync(path.join(root, 'scripts'));
+        const files = { '.jellyfin-web-version': 'v12.4\n', 'scripts/build.ts': 'a\nb\n', 'jellyfin-web.build.json': '{}\n' };
+        const origin = (ends: string): Promise<WebOrigin> => {
+            for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text.replaceAll('\n', ends));
+            return webOrigin(root);
+        };
+        const lf = await origin('\n');
+        assert.equal(lf.web, 'v12.4');
+        assert.deepEqual(await origin('\r\n'), lf);
+        files['scripts/build.ts'] += 'c';
+        assert.notEqual((await origin('\n')).build, lf.build);
+
+        const out = path.join(root, 'www');
+        await build(makeDist(root), out, { expectedVersion: 'v12.4' });
+        await assert.rejects(checkBuiltApp(out), /not the one of this checkout/);
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

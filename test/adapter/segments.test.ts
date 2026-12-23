@@ -322,3 +322,18 @@ test('Green held does not skip the segment that follows; pressed again, it does'
     adapter.press(KEY_GREEN, { repeat: true });
     assert.deepEqual(media.seeks, [60, 120]);
 });
+
+test('a server that never answers: the segments are asked again', async () => {
+    const { adapter, media, requests } = player();
+    adapter.ApiClient!.ajax = (request) => {
+        requests.push(request);
+        return new Promise(() => {});
+    };
+    await playAt(adapter, media, 1);
+    await adapter.advance(19_999);
+    await playAt(adapter, media, 21);
+    assert.equal(requests.length, 1);
+    await adapter.advance(1);
+    await playAt(adapter, media, 22);
+    assert.equal(requests.length, 2);
+});

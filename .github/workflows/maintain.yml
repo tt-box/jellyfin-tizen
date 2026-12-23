@@ -2,7 +2,7 @@ name: Maintain
 
 on:
   schedule:
-    - cron: '17 4 * * *'
+    - cron: '43 4 * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -24,8 +24,6 @@ env:
     src service tsconfig.json config.xml icon.png index.html scripts/build.ts scripts/adapter.ts scripts/stage.ts
     scripts/errors.ts
     .jellyfin-web-version jellyfin-web.build.json .node-version
-  # Context of the commit status written on a commit built by this workflow (see the publish job and build.yml)
-  BUILT_STATUS: Maintain / build
 
 jobs:
   update:
@@ -40,51 +38,50 @@ jobs:
       changed: ${{ steps.push.outputs.changed }}
       web: ${{ steps.check.outputs.web }}
       validate: ${{ steps.check.outputs.validate }}
-      upstream: ${{ steps.sync.outputs.upstream }}
-    # Upstream code is merged in this job and pushed with PUSH_TOKEN (maybe SYNC_TOKEN): no
-    # repository code runs here, before or after the merge. The merge, the version and the pushes
-    # only use git (no hooks), gh, jq and perl, and the scripts of master copied before the merge.
     steps:
-      # No token in .git/config: the pushes get theirs from git-push.sh (PUSH_TOKEN), for that
-      # command only
+      # No token in .git/config: the push gets one for itself
       - uses: actions/checkout@v7
         with:
           ref: master
           fetch-depth: 0
           persist-credentials: false
 
-      # The merge rewrites the working tree: the scripts that merge and push run from this copy of
-      # master, never from the merged tree
-      - name: Copy the CI scripts
-        run: |
-          mkdir -p "$RUNNER_TEMP/ci"
-          cp .github/scripts/sync-upstream.sh .github/scripts/git-push.sh "$RUNNER_TEMP/ci/"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
 
       - name: Configure git
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # No hook runs in this job (commit, merge, push), whatever ends up in .git/hooks
-          git config core.hooksPath /dev/null
 
-      # Never blocks the Jellyfin Web update: conflicts and changes to port are reported as issues
-      - name: Sync with upstream
-        id: sync
+      # The project this app comes from is not merged: its new commits are reported once, in an issue,
+      # to be ported by hand when they are worth it. Never blocks the Jellyfin Web update.
+      - name: Report the new commits of the original project
         env:
-          PUSH_BRANCH: maintain/next
-          # Optional SYNC_TOKEN (Contents + Workflows write) lets upstream merges touching .github/workflows be pushed
-          PUSH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
-          HAS_SYNC_TOKEN: ${{ secrets.SYNC_TOKEN != '' }}
           GH_TOKEN: ${{ github.token }}
-        run: bash "$RUNNER_TEMP/ci/sync-upstream.sh"
+          SOURCE: jellyfin/jellyfin-tizen
+        run: |
+          if ! latest=$(gh api "repos/$SOURCE/commits/master" --jq .sha); then
+            echo "::warning::Cannot read the latest commit of $SOURCE"
+            exit 0
+          fi
+          # Already in the history of this app
+          if git cat-file -e "$latest^{commit}" 2> /dev/null; then exit 0; fi
+          title="$SOURCE: new commits up to ${latest:0:7}"
+          known=$(gh issue list -R "$GITHUB_REPOSITORY" --state all --limit 200 --search "\"new commits up to\" in:title" --json title \
+            --jq "[.[] | select(.title == \"$title\")] | length" || echo unknown)
+          if [ "$known" = "0" ]; then
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" \
+              --body "See https://github.com/$SOURCE/commits/master and port what is worth it, then close this issue." || true
+          fi
 
       - name: Update Jellyfin Web version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           current=$(tr -d '[:space:]' < .jellyfin-web-version)
-          # A transient API error does not fail the run (the upstream sync and a pending release go
-          # on): the current version is kept until the next run
+          # A transient API error does not fail the run (a pending release goes on): the current version is kept until the next run
           if ! latest=$(gh api repos/jellyfin/jellyfin-web/releases/latest --jq .tag_name); then
             echo "::warning::Cannot read the latest Jellyfin Web release: $current is kept"
             exit 0
@@ -169,43 +166,24 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Last tag: ${last:-none}, release needed: $release ($version), to validate on a TV: $validate" >> "$GITHUB_STEP_SUMMARY"
 
-      # What npm run version:set (scripts/set-version.ts) does, without running repository code
-      # (maybe just merged from upstream) before the push: keep both in step
       - name: Set the release version
         if: steps.check.outputs.release == 'true'
         env:
           VERSION: ${{ steps.check.outputs.version }}
         run: |
-          # Tizen accepts x.y.z with x, y <= 255 and z <= 65535
-          if ! [[ "$VERSION" =~ ^([0-9]+)[.]([0-9]+)[.]([0-9]+)$ ]] || [ "${BASH_REMATCH[1]}" -gt 255 ] \
-             || [ "${BASH_REMATCH[2]}" -gt 255 ] || [ "${BASH_REMATCH[3]}" -gt 65535 ]; then
-            echo "::error::Invalid version \"$VERSION\": expected x.y.z (x, y <= 255, z <= 65535)"
-            exit 1
-          fi
-          tmp="$RUNNER_TEMP/version"
-          mkdir -p "$tmp"
-          # First <widget ... version="..."> only, as setConfigVersion
-          perl -0777 -pe 's/(<widget\s[^>]*?\bversion=")[^"]*(")/$1$ENV{VERSION}$2/ or die "No <widget version=\"...\"> found in config.xml\n"' \
-            config.xml > "$tmp/config.xml"
-          jq --arg v "$VERSION" '.version = $v' package.json > "$tmp/package.json"
-          jq --arg v "$VERSION" '.version = $v | if .packages[""] then .packages[""].version = $v else . end' \
-            package-lock.json > "$tmp/package-lock.json"
-          mv "$tmp/config.xml" config.xml
-          mv "$tmp/package.json" package.json
-          mv "$tmp/package-lock.json" package-lock.json
+          node scripts/set-version.ts "$VERSION"
           git diff --quiet || git commit -qam "Release $VERSION"
 
-      # master only moves to a commit that was built: see the publish job. The token is only in
-      # this step and the sync one, which both run the scripts copied before the merge.
+      # master only moves to a commit that was built: see the publish job
       - name: Push to maintain/next
         id: push
         env:
-          PUSH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           changed=false
           if [ "$(git rev-list --count origin/master..HEAD)" -gt 0 ]; then
-            # An explicit URL: the remotes of .git/config are not used with the token
-            bash "$RUNNER_TEMP/ci/git-push.sh" -q -f "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/maintain/next
+            gh auth setup-git
+            git push -q -f "https://github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/maintain/next
             changed=true
           fi
           {
@@ -217,14 +195,14 @@ jobs:
     needs: update
     if: needs.update.outputs.changed == 'true' || needs.update.outputs.release == 'true'
     uses: ./.github/workflows/build.yml
-    # A called workflow gets no more than these: build.yml's gate job reads the commit statuses
+    # A called workflow gets no more than these
     permissions:
       contents: read
-      statuses: read
+      actions: read
     with:
       ref: ${{ needs.update.outputs.sha }}
 
-  # Fast-forwards master to the built commit: a Jellyfin Web or upstream update that breaks the
+  # Fast-forwards master to the built commit: a Jellyfin Web update that breaks the
   # build stays on maintain/next
   publish:
     needs: [update, build]
@@ -232,25 +210,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      statuses: write
     env:
-      # The default token may not update master with upstream changes to .github/workflows
-      GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+      GH_TOKEN: ${{ github.token }}
       SHA: ${{ needs.update.outputs.sha }}
     steps:
-      # With SYNC_TOKEN (a PAT) the fast-forward below is a push that starts build.yml on master:
-      # this status, written before it, tells build.yml that the commit was already built
-      # here, so that run skips its jobs instead of building the same commit again. Without it
-      # (the default token) the fast-forward starts no workflow. A missing status only costs a build.
-      - name: Mark the commit as built
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=success -f context="$BUILT_STATUS" \
-            -f description="Built by Maintain" \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null \
-            || echo "::warning::Cannot write the $BUILT_STATUS status: master will be built again"
-
       - name: Fast-forward master
         run: |
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/master" -f sha="$SHA" -F force=false > /dev/null
@@ -300,7 +263,6 @@ jobs:
 
       - name: Create or update the draft release
         env:
-          UPSTREAM: ${{ needs.update.outputs.upstream }}
           VALIDATE: ${{ needs.update.outputs.validate }}
         run: |
           repo="$GITHUB_REPOSITORY"
@@ -378,9 +340,6 @@ jobs:
             cp "repo/docs/releases/$VERSION.md" "$body"
           else
             header="Jellyfin Web [$WEB](https://github.com/jellyfin/jellyfin-web/releases/tag/$WEB)"
-            if [ -n "$UPSTREAM" ]; then
-              header="$header, jellyfin-tizen upstream [${UPSTREAM:0:7}](https://github.com/jellyfin/jellyfin-tizen/commit/$UPSTREAM)"
-            fi
             # Maintain pushes its commits directly (no pull request): the notes list the commits that
             # touch the app since the latest published release (the last 50 for the first one), but
             # the version bumps of this workflow
@@ -460,7 +419,7 @@ jobs:
 
           # What the failure left behind depends on the job that failed
           if [ "$UPDATE" = "failure" ]; then
-            what="The update job failed (upstream sync, Jellyfin Web version or push to \`maintain/next\`): master and the releases are unchanged."
+            what="The update job failed (Jellyfin Web version or push to \`maintain/next\`): master and the releases are unchanged."
           elif [ "$BUILD" = "failure" ]; then
             what="The build failed: master was not moved, the changes stay on \`maintain/next\` until a run builds them."
           elif [ "$PUBLISH" = "failure" ]; then
@@ -482,7 +441,7 @@ jobs:
           echo "::error::Run $run failed. $what"
           if [ -n "$existing" ]; then
             # The same failure every night is reported once: a comment only when the latest post of
-            # the issue cites another failed job or step (as open_issue_once in sync-upstream.sh)
+            # the issue cites another failed job or step
             latest=$(gh issue view "$existing" -R "$GITHUB_REPOSITORY" --json body,comments \
               --jq 'if (.comments | length) > 0 then .comments[-1].body else .body end' 2> /dev/null || true)
             if grep -qF -- "$marker" <<< "$latest"; then

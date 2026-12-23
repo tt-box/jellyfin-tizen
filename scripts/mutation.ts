@@ -6,8 +6,9 @@
  * adapter tests on it (node --test test/adapter, TIZEN_ADAPTER=<copy>): a mutant must make them
  * fail. It fails itself, listing them, when mutants survive, or when a needle is no longer found.
  *
- * Not part of npm test: it runs the adapter tests once per mutant (about a minute in all). Run it
- * after a change of src/ or of the adapter tests, and add a mutant with every behaviour that a
+ * Not part of npm test, nor of the CI: a renamed variable does not fail the build. It takes several
+ * minutes (the tests of the part first, all the others only when they miss the mutant): run it, with a
+ * filter or whole, after a change of src/ or of the adapter tests, and add a mutant with every behaviour that a
  * plausible slip would break silently.
  *
  * Usage: node scripts/mutation.ts [filter] (only the mutants whose part or reason has filter)
@@ -104,7 +105,18 @@ async function main(): Promise<void> {
     const adapter = await readFile(path.join(ROOT, 'www', 'tizen.js'), 'utf8').catch(() => {
         throw new UserError('www/tizen.js is missing: run npm run adapter first');
     });
-    const mutated = mutants.map((mutant) => applyMutant(adapter, mutant));
+    // All the needles to update at once, not one run for each
+    const stale: string[] = [];
+    const mutated = mutants.map((mutant) => {
+        try {
+            return applyMutant(adapter, mutant);
+        } catch (error) {
+            if (!(error instanceof UserError)) throw error;
+            stale.push(error.message);
+            return '';
+        }
+    });
+    if (stale.length > 0) throw new UserError(stale.join('\n'));
     const testDir = path.join(ROOT, 'test', 'adapter');
     const testFiles = (await readdir(testDir)).filter((name) => name.endsWith('.test.ts')).toSorted().map((name) => path.join(testDir, name));
 
@@ -119,7 +131,9 @@ async function main(): Promise<void> {
         const survived = await pool(mutants.map((mutant, index) => async () => {
             const file = path.join(dir, `mutant-${index + 1}.js`);
             await writeFile(file, mutated[index]!);
-            const passed = await testsPass(file, testFiles);
+            const own = testFiles.filter((name) => path.basename(name) === mutant.part + '.test.ts');
+            const others = testFiles.filter((name) => !own.includes(name));
+            const passed = (own.length === 0 || await testsPass(file, own)) && await testsPass(file, others);
             console.info(`${passed ? 'SURVIVED' : 'killed  '} ${index + 1}. src/${mutant.part}.ts: ${mutant.why}`);
             return passed;
         }), limit);

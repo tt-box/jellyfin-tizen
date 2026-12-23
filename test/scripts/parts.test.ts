@@ -144,3 +144,29 @@ test('no part uses at load a value of a later part', () => {
             .map(([used]) => 'src/' + part + '.ts: ' + name + ' uses ' + used + ' of src/' + order[declaredIn.get(used)!] + '.ts')));
     assert.deepEqual(early, []);
 });
+
+/** The groups of parts that depend on each other, directly or not, at any time */
+export function dependencyCycles(code: Map<string, string>): string[][] {
+    const names = [...code].map(([part, text]) => [part, declarations(text).map(({ name }) => name)] as const);
+    const dependencies = new Map([...code].map(([part, text]) => [part, names.filter(([other, declared]) => other !== part && declared.some((name) => uses(text, name) > 0)).map(([other]) => other)]));
+    const reach = (from: string): Set<string> => {
+        const seen = new Set<string>();
+        const next = [from];
+        for (let part = next.pop(); part !== undefined; part = next.pop()) {
+            for (const used of dependencies.get(part) ?? []) {
+                if (!seen.has(used)) next.push(used);
+                seen.add(used);
+            }
+        }
+        return seen;
+    };
+    const reached = new Map([...code.keys()].map((part) => [part, reach(part)]));
+    const groups = [...code.keys()].map((part) => [...code.keys()].filter((other) => reached.get(part)!.has(other) && reached.get(other)!.has(part)).toSorted());
+    return [...new Map(groups.filter((group) => group.length > 1).map((group) => [group.join(' '), group])).values()];
+}
+
+test('the parts depend on each other one way: no other cycle than these', () => {
+    assert.deepEqual(dependencyCycles(new Map([['a', 'const x = () => y();'], ['b', 'const y = () => z();'], ['c', 'const z = () => x();'], ['d', 'const w = x;']])), [['a', 'b', 'c']]);
+    // core reads one option at the start; the screen saver and the trailers tell each other what plays
+    assert.deepEqual(dependencyCycles(parts), [['core', 'options'], ['screensaver', 'youtube']]);
+});

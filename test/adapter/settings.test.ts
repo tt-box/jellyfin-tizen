@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Adapter, background, type DeviceProfile, type DomElement, FakeEvent, flush, loadAdapter, logged, type Page, plain, playback, POSITION, receivedKeys, RESTART, sampleProfile, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
+import { type Adapter, background, BUILD_COMMIT, type DeviceProfile, type DomElement, FakeEvent, flush, loadAdapter, logged, type Page, plain, playback, POSITION, receivedKeys, RESTART, sampleProfile, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
 import { profileFor, TIZEN_PROFILE } from '../helpers/profile.ts';
 
 // The Settings page of jellyfin-web 12.4 (React, user/settings) as it renders on a TV
@@ -451,7 +451,7 @@ test('About: app, Tizen and Chromium versions, model, panel, HDR and a short dev
     adapter.click(entries(adapter)[0]!);
     const rows = about(adapter);
     assert.deepEqual(rows.slice(0, 12), [
-        ['App version', '12.4.3'],
+        ['App version', `12.4.3 (${BUILD_COMMIT})`],
         ['Tizen', '10.0'],
         ['Chromium', '130.0.6723.58'],
         ['TV model', 'QE75QN90F'],

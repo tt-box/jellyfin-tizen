@@ -18,14 +18,7 @@ function getVoiceInteraction(): VoiceInteraction | undefined {
     return typeof webapis === 'undefined' ? undefined : webapis?.voiceinteraction;
 }
 
-// The video of the player of jellyfin-web, when it plays one: once stopped, currentSrc keeps its last
-// source and only networkState tells there is none
-function getPlayerVideo(): HTMLVideoElement | undefined {
-    if (!isVideoPage()) return undefined;
-    return [...document.querySelectorAll('video')].find((video) => !!video.currentSrc && video.networkState !== HTMLMediaElement.NETWORK_EMPTY);
-}
-
-function sendPlayerKey(key: string): boolean {
+function sendVoiceKey(key: string): boolean {
     (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { code: key, key, bubbles: true, cancelable: true }));
     return true;
 }
@@ -66,13 +59,6 @@ function parseSeconds(value: unknown): number | undefined {
     return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
 }
 
-// The position, kept in the media: a seek of the video element, which jellyfin-web follows
-function seekTo(video: HTMLVideoElement, seconds: number): boolean {
-    const end = Number.isFinite(video.duration) ? video.duration : Infinity;
-    video.currentTime = Math.min(Math.max(0, seconds), end);
-    return true;
-}
-
 const seekBy = (sign: 1 | -1) => (offset: unknown): boolean => {
     const seconds = parseSeconds(offset);
     const player = getVoicePlayer();
@@ -92,7 +78,7 @@ function clickPlayerButton(selector: string): boolean {
 // session of the app (SetSubtitleStreamIndex), which jellyfin-web applies as from a remote: its
 // subtitle menu, clicked while the assistant shows, leaves no subtitles on the TV
 async function setSubtitles(api: JellyfinApiClient, on: boolean): Promise<void> {
-    const [session] = await api.getSessions({ deviceId: api.deviceId() });
+    const session = await getOwnSession(api);
     if (!session) throw new Error('No session for this device');
     // Already on: the track the user chose is kept
     if (on && (session.PlayState?.SubtitleStreamIndex ?? -1) >= 0) return;
@@ -103,12 +89,12 @@ async function setSubtitles(api: JellyfinApiClient, on: boolean): Promise<void> 
         return;
     }
     debugLog('[tizen] voice: subtitle track ' + index);
-    await api.ajax({
+    await answerInTime(api.ajax({
         type: 'POST',
         url: api.getUrl('Sessions/' + session.Id + '/Command'),
         data: JSON.stringify({ Name: 'SetSubtitleStreamIndex', Arguments: { Index: String(index) } }),
         contentType: 'application/json'
-    });
+    }));
 }
 
 function chooseSubtitles(on: boolean): boolean {
@@ -162,16 +148,16 @@ function openCard(card: HTMLElement | undefined): boolean {
 // The callbacks of the assistant: true when the app handled the command
 function voiceCallbacks(): Record<string, (...args: unknown[]) => unknown> {
     const commands: Record<string, (...args: unknown[]) => boolean> = {
-        onplay: onPlayer(() => sendPlayerKey(VOICE_KEYS.play)),
-        onpause: onPlayer(() => sendPlayerKey(VOICE_KEYS.pause)),
-        onstop: onPlayer(() => sendPlayerKey(VOICE_KEYS.stop)),
-        onexit: onPlayer(() => sendPlayerKey(VOICE_KEYS.stop)),
-        onfastforward: onPlayer(() => sendPlayerKey(VOICE_KEYS.fastForward)),
-        onrewind: onPlayer(() => sendPlayerKey(VOICE_KEYS.rewind)),
+        onplay: onPlayer(() => sendVoiceKey(VOICE_KEYS.play)),
+        onpause: onPlayer(() => sendVoiceKey(VOICE_KEYS.pause)),
+        onstop: onPlayer(() => sendVoiceKey(VOICE_KEYS.stop)),
+        onexit: onPlayer(() => sendVoiceKey(VOICE_KEYS.stop)),
+        onfastforward: onPlayer(() => sendVoiceKey(VOICE_KEYS.fastForward)),
+        onrewind: onPlayer(() => sendVoiceKey(VOICE_KEYS.rewind)),
         // From the start, played: "start over" on a paused video means to watch it
         onrestart: onPlayer((player) => {
             player.seek(0);
-            if (player.paused) sendPlayerKey(VOICE_KEYS.play);
+            if (player.paused) sendVoiceKey(VOICE_KEYS.play);
             return true;
         }),
         onskipforward: seekBy(1),
@@ -258,4 +244,3 @@ function installVoice(): void {
         console.warn('Voice control not available', error);
     }
 }
-

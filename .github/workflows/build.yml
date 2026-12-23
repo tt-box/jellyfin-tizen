@@ -27,40 +27,12 @@ env:
   ACTIONLINT_VERSION: 1.7.12
 
 jobs:
-  # Maintain builds maintain/next, then fast-forwards master to it. With a SYNC_TOKEN (a
-  # PAT) that fast-forward is a push, which starts this workflow on the very commit Maintain just
-  # built: Maintain marks such a commit with a "Maintain / build" success status before moving
-  # master (its publish job), and the push run then skips its jobs. Only a push is checked; the
-  # status can only be written with write access to the repository.
-  gate:
+  # Workflow and shell checks (actionlint runs shellcheck on the run: blocks)
+  lint:
     runs-on: ubuntu-latest
     permissions:
-      statuses: read
-    outputs:
-      built: ${{ steps.status.outputs.built }}
-    steps:
-      - name: Already built by Maintain?
-        id: status
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # Keep in step with BUILT_STATUS in maintain.yml
-          CONTEXT: Maintain / build
-        run: |
-          # An API error builds the commit again: never a reason to skip
-          built=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/statuses" --paginate \
-            --jq "[.[] | select(.context == \"$CONTEXT\" and .state == \"success\")] | length > 0" 2> /dev/null \
-            | grep -qx true && echo true || echo false)
-          echo "built=$built" >> "$GITHUB_OUTPUT"
-          if [ "$built" = "true" ]; then
-            echo "Commit ${GITHUB_SHA:0:7} already built by Maintain: build skipped" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-  # Workflow and shell script checks (actionlint runs shellcheck on the run: blocks too)
-  lint:
-    needs: gate
-    if: needs.gate.outputs.built != 'true'
-    runs-on: ubuntu-latest
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,17 +42,25 @@ jobs:
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" --workdir /repo "rhysd/actionlint:$ACTIONLINT_VERSION" -color
 
-      - name: shellcheck
-        run: shellcheck .github/scripts/*.sh
-
       # Oxlint, strict and type-aware (.oxlintrc.json): src/, scripts/ and test/
       - name: oxlint
         run: npm ci --no-audit --ignore-scripts && npm run lint
 
+      # Maintain cannot report a daily run that never starts: said here, at each push
+      - name: Is Maintain still running every day?
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh run list -R "$GITHUB_REPOSITORY" --workflow maintain.yml --event schedule --limit 1 \
+            --json createdAt --jq '.[0].createdAt // "never"' || echo unknown)
+          if [ "$last" = "unknown" ]; then exit 0; fi
+          if [ "$last" = "never" ] || [ "$(date -d "$last" +%s)" -lt "$(date -d '3 days ago' +%s)" ]; then
+            echo "::warning::No scheduled run of Maintain in the last 3 days (last: $last): Jellyfin Web is not followed. See Actions > Maintain."
+          fi
+
   # Builds the app and its unsigned WGT without any secret: npm runs third-party install scripts here
   web:
-    needs: gate
-    if: needs.gate.outputs.built != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

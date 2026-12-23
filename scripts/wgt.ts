@@ -10,6 +10,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { runMain, UserError } from './errors.ts';
 
 const END_OF_DIRECTORY = 0x06054B50;
@@ -23,13 +24,15 @@ const MAX_COMMENT = 65535;
 // Keep in step with the release job of maintain.yml
 const SIGNATURE = /(^|\/)(author-signature|signature[0-9]*)[.]xml$|[.](p12|pfx|cer|crt|pem|key)$/i;
 
-function readEntries(zip: Buffer): string[] {
+interface ZipEntry { name: string; data(): Buffer }
+
+function readEntries(zip: Buffer): ZipEntry[] {
     let end = zip.length - END_SIZE;
     const first = Math.max(0, end - MAX_COMMENT);
     while (end >= first && zip.readUInt32LE(end) !== END_OF_DIRECTORY) end--;
     if (end < first) throw new RangeError('no zip directory');
 
-    const names: string[] = [];
+    const entries: ZipEntry[] = [];
     const count = zip.readUInt16LE(end + 10);
     let offset = zip.readUInt32LE(end + 16);
     for (let i = 0; i < count; i++) {
@@ -42,27 +45,38 @@ function readEntries(zip: Buffer): string[] {
             || zip.toString('utf8', local + 30, local + 30 + zip.readUInt16LE(local + 26)) !== name) {
             throw new RangeError(`two names for ${name}`);
         }
-        names.push(name);
+        const [method, size] = [zip.readUInt16LE(offset + 10), zip.readUInt32LE(offset + 20)];
+        entries.push({ name, data: () => {
+            const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+            const data = zip.subarray(start, start + size);
+            return method === 0 ? data : inflateRawSync(data);
+        } });
         offset += 46 + length + zip.readUInt16LE(offset + 30) + zip.readUInt16LE(offset + 32);
     }
-    return names;
+    return entries;
 }
 
 /** The names in a WGT: a UserError when it is not a zip, or when a name would be unzipped outside its directory */
 export function wgtEntries(zip: Buffer): string[] {
-    let names: string[];
+    return wgtFiles(zip).map(({ name }) => name);
+}
+
+/** The same, with their contents */
+export function wgtFiles(zip: Buffer): ZipEntry[] {
+    let entries: ZipEntry[];
     try {
-        names = readEntries(zip);
+        entries = readEntries(zip);
     } catch (error) {
         // Also the reads of Buffer out of its range: a truncated file
         if (!(error instanceof RangeError)) throw error;
         throw new UserError(`Not a valid WGT: ${error.message}`);
     }
     // The tizen CLI unzips the WGT to sign it: no absolute path, drive, backslash or parent directory
+    const names = entries.map(({ name }) => name);
     const unsafe = names.find((name) => /^\/|[\\:\0]|(^|\/)[.][.](\/|$)/.test(name));
     if (unsafe !== undefined) throw new UserError(`Unsafe path in the WGT: ${JSON.stringify(unsafe)}`);
     if (!names.includes('config.xml')) throw new UserError('Not a valid WGT: no config.xml');
-    return names;
+    return entries;
 }
 
 /** The signature and certificate files among the names of a WGT */

@@ -35,9 +35,6 @@ const segmentRetryDelays = new Map<string, number>();
 // The segment the message was shown for ('' outside a segment): shown again when entered again
 let announcedSegment = '';
 
-// The id of an item: a version of a movie is one, the media source of a live stream is not
-const ITEM_ID = /^[\da-f]{32}$/;
-
 // The item of a stream of the server (/Videos/<id>/stream..., /videos/<id>/master.m3u8): the version
 // played (its media source, the parameter in either case) of a movie that has several, as jellyfin-web
 function getSegmentItemId(video: HTMLVideoElement): string | undefined {
@@ -68,7 +65,7 @@ function loadSegments(itemId: string): void {
     // Signed out: asked again at the next position
     if (!api || segmentCache.has(itemId)) return;
     segmentCache.set(itemId, []);
-    api.ajax({ type: 'GET', url: api.getUrl('MediaSegments/' + itemId), dataType: 'json' }).then((answer) => {
+    answerInTime(api.ajax({ type: 'GET', url: api.getUrl('MediaSegments/' + itemId), dataType: 'json' })).then((answer) => {
         const segments = parseSegments(answer);
         segmentCache.set(itemId, segments);
         debugLog('[tizen] segments of ' + itemId + ': ' + segments.map((segment) => segment.Type).join(', '));

@@ -26,6 +26,9 @@ export const TIZEN_10 = 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 10.0) AppleWebKit/5
 /** The built adapter; TIZEN_ADAPTER=<file> runs the tests on another build of it */
 export const ADAPTER = process.env.TIZEN_ADAPTER ? pathToFileURL(process.env.TIZEN_ADAPTER) : new URL('../../www/tizen.js', import.meta.url);
 
+/** The commit the adapter was built from, as it shows it */
+export const BUILD_COMMIT = /const BUILD_COMMIT = "([^"]+)"/.exec(readFileSync(ADAPTER, 'utf8'))?.[1] ?? '';
+
 /** Why a built adapter would test an older adapter than its sources (missing, or older than one), or '' */
 export function staleAdapter(adapter: URL, srcDir: URL): string {
     const built = statSync(adapter, { throwIfNoEntry: false });
@@ -896,7 +899,7 @@ export interface FakeMediaStream {
     Type?: string; Index?: number; IsDefault?: boolean; Codec?: string | null; Width?: number | null; Height?: number | null; BitRate?: number | null; VideoRangeType?: string | null;
 }
 
-export interface PlaybackReport { ItemId?: string; MediaSourceId?: string; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null; VolumeLevel?: number; IsMuted?: boolean; IsPaused?: boolean; PlaylistItemId?: string | undefined; NowPlayingQueue?: { Id: string; PlaylistItemId: string; ServerId?: string }[] }
+export interface PlaybackReport { ItemId?: string; LiveStreamId?: string | undefined; MediaSourceId?: string; AudioStreamIndex?: number | null; SubtitleStreamIndex?: number | null; VolumeLevel?: number; IsMuted?: boolean; IsPaused?: boolean; PlaylistItemId?: string | undefined; NowPlayingQueue?: { Id: string; PlaylistItemId: string; ServerId?: string }[] }
 
 // --- The page and the TV --------------------------------------------------------------------------
 

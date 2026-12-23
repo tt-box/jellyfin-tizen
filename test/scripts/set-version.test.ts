@@ -75,19 +75,3 @@ test('nothing is written when a file cannot be updated', async () => {
         rmSync(root, { recursive: true, force: true });
     }
 });
-
-// The Maintain workflow sets the version without running repository code: same rules as here
-test('the Maintain workflow sets the version as set-version.ts does', () => {
-    const root = path.resolve(import.meta.dirname, '../..');
-    const script = readFileSync(path.join(root, 'scripts/set-version.ts'), 'utf8');
-    const workflow = readFileSync(path.join(root, '.github/workflows/maintain.yml'), 'utf8');
-
-    const widget = /const pattern = \/(.+)\/;/.exec(script)?.[1];
-    assert.ok(widget, 'widget pattern of setConfigVersion');
-    assert.ok(workflow.includes("perl -0777 -pe 's/" + widget + "/"), 'same widget pattern in maintain.yml');
-    assert.match(script, /major <= 255 && minor <= 255 && patch <= 65535/);
-    assert.match(workflow, /"\$\{BASH_REMATCH\[1\]\}" -gt 255 \]/);
-    assert.match(workflow, /"\$\{BASH_REMATCH\[2\]\}" -gt 255 \]/);
-    assert.match(workflow, /"\$\{BASH_REMATCH\[3\]\}" -gt 65535 \]/);
-    for (const field of ["'.version = $v'", '.packages[""].version = $v']) assert.ok(workflow.includes(field), field);
-});

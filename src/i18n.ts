@@ -145,6 +145,8 @@ const TEXTS_EN = {
     },
     background: {
         // "Playback restarted at 1:02:03": the new stream starts after a few seconds of loading
+        waiting: 'Restarting the playback, waiting for the server…',
+        failed: 'The server does not answer: the playback could not be restarted',
         restarted: (position: string): string => 'Playback restarted at ' + position
     },
     segments: {
@@ -185,7 +187,8 @@ const TEXTS_EN = {
         // The errors of YouTube jellyfin-web does not know: 152 and 153 refuse the embedded player
         // (153: the app is not identified), any other one is a failure
         refused: (code: number): string => `YouTube does not let the app play this trailer (error ${code}).`,
-        failed: (code: string): string => `YouTube cannot play this trailer (error ${code}).`
+        failed: (code: string): string => `YouTube cannot play this trailer (error ${code}).`,
+        unavailable: 'The player of the YouTube trailers did not start.'
     }
 };
 
@@ -313,6 +316,8 @@ const TEXTS_FR: Texts = {
         pageStats: (elements, canvases, removed) => `${elements} élément${elements > 1 ? 's' : ''}, ${canvases} canevas blurhash (${removed} retiré${removed > 1 ? 's' : ''})`
     },
     background: {
+        waiting: 'Relance de la lecture, en attente du serveur…',
+        failed: "Le serveur ne répond pas : la lecture n'a pas pu être relancée",
         restarted: (position) => 'Lecture relancée à ' + position
     },
     segments: {
@@ -346,7 +351,8 @@ const TEXTS_FR: Texts = {
     },
     youtube: {
         refused: (code) => `YouTube ne laisse pas l'application lire cette bande-annonce (erreur ${code}).`,
-        failed: (code) => `YouTube ne peut pas lire cette bande-annonce (erreur ${code}).`
+        failed: (code) => `YouTube ne peut pas lire cette bande-annonce (erreur ${code}).`,
+        unavailable: "Le lecteur des bandes-annonces YouTube n'a pas démarré."
     }
 };
 

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { applyMutant } from '../../scripts/mutation.ts';
 import { MUTANTS } from '../fixtures/mutants.ts';
@@ -18,8 +17,8 @@ test('a mutant whose code is not in its part once is refused', () => {
     assert.throws(() => applyMutant(ADAPTER, { part: 'c', find: 'x', replace: '', why: 'no part' }), /no part src\/c\.ts/);
 });
 
-test('every mutant of test/fixtures/mutants.ts applies to www/tizen.js, and changes it', () => {
-    const adapter = readFileSync(new URL('../../www/tizen.js', import.meta.url), 'utf8');
-    for (const mutant of MUTANTS) assert.notEqual(applyMutant(adapter, mutant), adapter, mutant.why);
-    assert.equal(new Set(MUTANTS.map((mutant) => mutant.part + mutant.find + mutant.replace)).size, MUTANTS.length, 'no mutant twice');
+// Whether each one is still in www/tizen.js is checked by npm run test:mutation only
+test('no mutant twice, none that changes nothing', () => {
+    for (const mutant of MUTANTS) assert.notEqual(mutant.find, mutant.replace, mutant.why);
+    assert.equal(new Set(MUTANTS.map((mutant) => mutant.part + mutant.find + mutant.replace)).size, MUTANTS.length);
 });

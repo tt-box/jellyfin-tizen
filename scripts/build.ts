@@ -14,6 +14,7 @@
  *
  * Runs directly with Node.js (native TypeScript type stripping).
  */
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -278,9 +279,28 @@ export async function replaceDir(newDir: string, outDir: string, ops: SwapOps = 
     }
 }
 
+/** What www/ is built from, the adapter aside: a www/ of another origin is not the app of this checkout */
+export interface WebOrigin {
+    /** .jellyfin-web-version */
+    web: string;
+    /** Hash of this script and of jellyfin-web.build.json */
+    build: string;
+}
+
+const ORIGIN_FILE = 'build.json';
+
+/** The origin a www/ built from this checkout has (whatever the line ends of the checkout) */
+export async function webOrigin(root = ROOT): Promise<WebOrigin> {
+    const [version = '', ...inputs] = await Promise.all(['.jellyfin-web-version', 'scripts/build.ts', 'jellyfin-web.build.json']
+        .map(async (name) => (await readFile(path.join(root, name), 'utf8')).replaceAll('\r\n', '\n')));
+    return { web: version.trim(), build: createHash('sha256').update(inputs.join('\0')).digest('hex').slice(0, 12) };
+}
+
 export interface BuildOptions {
     /** Expected jellyfin-web version or tag (.jellyfin-web-version); no check when missing */
     expectedVersion?: string;
+    /** What the output is built from, written as build.json for checkBuiltApp() */
+    origin?: WebOrigin;
     /** The adapter script, written as tizen.js before the output is replaced */
     adapter?: string;
     /** File system operations of the final swap (tests) */
@@ -323,6 +343,7 @@ export async function build(webDir: string, outDir: string, options: BuildOption
         });
         await writeFile(path.join(tmpDir, 'index.html'), index);
         await fixWorkerGlue(tmpDir);
+        if (options.origin) await writeFile(path.join(tmpDir, ORIGIN_FILE), JSON.stringify(options.origin) + '\n');
         if (options.adapter !== undefined) await writeFile(path.join(tmpDir, 'tizen.js'), options.adapter);
 
         await replaceDir(tmpDir, outDir, options.swapOps);
@@ -332,12 +353,19 @@ export async function build(webDir: string, outDir: string, options: BuildOption
     }
 }
 
-/** Checks the jellyfin-web of a built app (www/) as the build does: one left by an older build is refused */
-export async function checkBuiltApp(outDir: string): Promise<void> {
+/** Checks the jellyfin-web of a built app (www/) as the build does: one of another version or build is refused */
+export async function checkBuiltApp(outDir: string, expected: WebOrigin): Promise<void> {
+    const name = path.basename(outDir);
     const html = await readFile(path.join(outDir, 'index.html'), 'utf8').catch((error: NodeJS.ErrnoException) => {
-        throw error.code === 'ENOENT' ? new UserError(`${path.basename(outDir)}/ is not built: run npm run build first`) : error;
+        throw error.code === 'ENOENT' ? new UserError(`${name}/ is not built: run npm run www:fetch (the one the CI built) or npm run build`) : error;
     });
     checkWebTarget(await readFile(path.join(outDir, mainBundle(html)), 'utf8'));
+
+    const origin = await readFile(path.join(outDir, ORIGIN_FILE), 'utf8').then((text) => JSON.parse(text) as Partial<WebOrigin>).catch((): Partial<WebOrigin> => ({}));
+    if (origin.web !== expected.web || origin.build !== expected.build) {
+        throw new UserError(`${name}/ is not the one of this checkout (Jellyfin Web ${origin.web ?? 'unknown'}, build ${origin.build ?? 'unknown'}; expected ${expected.web}, ${expected.build}): `
+            + 'run npm run www:fetch once the CI has built it, or npm run build');
+    }
 }
 
 /** Total size and file count of a directory */
@@ -367,6 +395,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
 
         await build(webDir, outDir, {
             expectedVersion: skipVersionCheck ? undefined : await readFile(path.join(ROOT, '.jellyfin-web-version'), 'utf8'),
+            origin: await webOrigin(),
             adapter
         });
         // Watch it across jellyfin-web updates: the app is installed on the TV storage

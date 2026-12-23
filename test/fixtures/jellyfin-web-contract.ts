@@ -105,7 +105,13 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'a loaded image has no data-src anymore, and the class lazy-image-fadein or lazy-image-fadein-fast', files: ANY, needle: /\.removeAttribute\("data-src"\),[^;]{0,60}\.classList\.add\("lazy-image-fadein-fast"\):\w\.classList\.add\("lazy-image-fadein"\)/ },
     { what: 'an unloaded image has its data-src again, and no fade-in class', files: ANY, needle: /\.setAttribute\("data-src",\w\),\w\.classList\.remove\("lazy-image-fadein-fast","lazy-image-fadein"\)/ },
 
+    // Digits of the player (src/keys.ts), and the media keys of the voice control (src/voice.ts)
+    { what: 'a digit seeks to its tenth of the video', files: VIDEO_PLAYER, needle: /\.startsWith\("Digit"\)[^]{0,200}?\.seekPercent\(10\*\w,/ },
+    ...Object.entries({ MediaPlay: 'play', MediaStop: 'stop', MediaRewind: 'rewind', MediaFastForward: 'fastforward' })
+        .map(([key, command]) => ({ what: 'the key ' + key + ' is the command ' + command, files: MAIN, needle: new RegExp(`case"${key}":\\w+(?:\\.\\w+)?\\.handleCommand\\("${command}"\\)`) })),
+
     // Voice control (src/voice.ts), with the chapter buttons above
+    { what: 'the texts of a card have the class cardText', files: ANY, needle: /"cardText cardTextCentered":"cardText"/ },
     { what: 'the previous track button goes to the previous item', files: VIDEO_PLAYER, needle: /\.btnPreviousTrack"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.previousTrack\(\w+\)\}/ },
     { what: 'the next track button goes to the next item', files: VIDEO_PLAYER, needle: /\.btnNextTrack"\)\.addEventListener\("click",\(?function\(\)\{\w+\.\w+\.nextTrack\(\w+\)\}/ },
     { what: 'the track buttons are hidden with one item in the queue', files: VIDEO_PLAYER, needle: /\.length>1(?:&&|\)\{)[^;]{0,80}\.btnPreviousTrack"\)[^;]{0,60}\.btnNextTrack"\)[,;]\w+\.classList\.remove\("hide"\)/ },
@@ -120,6 +126,18 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'the playback manager reports the progress', files: MAIN, needle: /,"reportPlaybackProgress"[,)]/ },
     { what: 'ApiClient.reportPlaybackStart', files: ANY, needle: 'key:"reportPlaybackStart"' },
     { what: 'ApiClient.reportPlaybackProgress', files: ANY, needle: 'key:"reportPlaybackProgress"' },
+    { what: 'window.ApiClient is the client of the current server', files: MAIN, needle: /window\.ApiClient=\w/ },
+    { what: 'ApiClient.ajax takes the request', files: ANY, needle: /key:"ajax",value:function\((\w),(\w)\)\{return \1\?this\.fetch\(\1,\2\)/ },
+    { what: 'ApiClient.getUrl takes the name, then the query', files: ANY, needle: /key:"getUrl",value:function\((\w),(\w),\w\)\{if\(!\1\)/ },
+    { what: 'ApiClient.deviceId', files: ANY, needle: 'key:"deviceId",value:function(){return this._deviceId}' },
+    { what: 'ApiClient.serverAddress', files: ANY, needle: 'key:"serverAddress",value:function(' },
+    { what: 'ApiClient.accessToken, null when signed out', files: ANY, needle: /key:"accessToken",value:function\(\)\{return this\._loggedIn\?[^}]{0,60}:null\}/ },
+    { what: 'a playback report is the PlayState, with the ItemId', files: MAIN, needle: /Object\.assign\(\{\},(\w)\.PlayState\);\w\.ItemId=\1\.NowPlayingItem\.Id/ },
+    { what: 'the PlayState has the LiveStreamId and the PlaylistItemId', files: MAIN, needle: /PlayState\.LiveStreamId=\w\.LiveStreamId\)[^]{0,120}?PlayState\.PlaylistItemId=/ },
+    { what: 'the reported queue has the Id and PlaylistItemId of its items, a ServerId for another server only', files: MAIN, needle: /\.NowPlayingQueue=[^]{0,300}?\{Id:(\w)\.Id,PlaylistItemId:\1\.PlaylistItemId\};return \1\.ServerId!==/ },
+    { what: 'a Play command gives its ids, position, media source, streams and index to play()', files: MAIN, needle: /\.play\(\{ids:(\w)\.ItemIds,startPositionTicks:\1\.StartPositionTicks,mediaSourceId:\1\.MediaSourceId,audioStreamIndex:\1\.AudioStreamIndex,subtitleStreamIndex:\1\.SubtitleStreamIndex,startIndex:\1\.StartIndex/ },
+    { what: 'startIndex counts the items the server returned, before their parts are added', files: MAIN, needle: /\b(\w)\.startIndex\)\{let (\w)=0;for\(let (\w)=0;\3<\1\.startIndex;\3\+\+\)\2\+=\w\[\3\]\.length;\1\.startIndex=\2\}/ },
+    { what: 'the items of a Play command are asked without the virtual ones', files: MAIN, needle: /\.ExcludeLocationTypes="Virtual",\w\.EnableTotalRecordCount=!1,\w\.CollapseBoxSetItems=!1/ },
     { what: 'ApiClient.getSessions', files: ANY, needle: 'key:"getSessions"' },
     { what: 'ApiClient.getItems takes the user, then the query', files: ANY, needle: /key:"getItems",value:function\((\w),(\w)\)\{[^}]*"Users\/"\.concat\(\1,"\/Items"\),\2\)/ },
     { what: 'ApiClient.getAdditionalVideoParts takes the user, then the item', files: ANY, needle: /key:"getAdditionalVideoParts",value:function\(\w,(\w)\)\{.{0,120}"Videos\/"\.concat\(\1,"\/AdditionalParts"\)/ },
@@ -141,6 +159,7 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'volumeUp is ignored for such a player: the adapter applies it to the TV', files: MAIN, needle: /\.volumeUp=function\(\w\)\{\(\w=\w\|\|\w\._currentPlayer\)&&!\w+\(\w\)&&\w\.volumeUp/ },
     { what: 'setMute is not: the adapter keeps the mute commands it applies from jellyfin-web', files: MAIN, needle: /setMute(?:",value:function\(\w\)\{var \w=arguments\.length>1&&void 0!==arguments\[1\]\?arguments\[1\]:|\(\w,\w=)this\._currentPlayer(?:;|\)\{)\w&&\w\.setMute\(\w\)\}/ },
     { what: 'a message of the server has a MessageId, the same on each socket (jellyfin-apiclient skips the copies)', files: ANY, needle: /(\w)=\w\.MessageId;if\(\1\)\{if\(\w\[\1\]\)return;/ },
+    { what: 'the video player follows the volumechange of its element (a report)', files: ANY, needle: /\.addEventListener\("volumechange",this\.onVolumeChange\)/ },
     { what: 'the playback reports carry VolumeLevel and IsMuted of the player', files: MAIN, needle: /PlayState\.VolumeLevel=\w\.getVolume\(\),\w\.PlayState\.IsMuted=\w\.isMuted\(\)/ },
 
     // Tizen entry of the Settings menu (src/settings.ts)
@@ -155,9 +174,9 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'emby-checkbox markup: .checkboxLabel then .checkboxOutline with the checked and unchecked icons', files: MAIN, needle: '\'<span class="material-icons checkboxIcon checkboxIcon-checked \'' },
     { what: 'the keyboard navigation listens to keydown on the window (bubble phase), the dialog keys are stopped before', files: MAIN, needle: /window\.addEventListener\("keydown",/ },
 
-    // YouTube trailers (src/youtube.ts): the plugin calls window.onYouTubeIframeAPIReady, whose YT.Player becomes the bridge
+    // YouTube trailers (src/youtube.ts): the plugin uses the window.YT of the adapter
     { what: 'the YouTube plugin sets window.onYouTubeIframeAPIReady, and calls it itself when YT is already there', files: YOUTUBE, needle: /window\.onYouTubeIframeAPIReady=function\(\)\{[^]*?window\.YT\W{0,3}window\.onYouTubeIframeAPIReady\(\)/ },
-    { what: 'otherwise the YouTube plugin loads the iframe API of YouTube, which calls it', files: YOUTUBE, needle: '"https://www.youtube.com/iframe_api"' },
+    { what: 'the YouTube plugin loads the script of YouTube only without a window.YT', files: YOUTUBE, needle: /window\.YT\)window\.onYouTubeIframeAPIReady\(\);else\{[^]{0,120}?"https:\/\/www\.youtube\.com\/iframe_api"/ },
     { what: 'the YouTube plugin creates new YT.Player("player") with a video id and the onReady, onStateChange and onError events', files: YOUTUBE, needle: /new YT\.Player\("player",\{[^]{0,200}?videoId:[^]{0,200}?events:\{onReady:[^]{0,300}?onStateChange:[^]{0,400}?onError:/ },
     { what: 'its onReady plays the video of the target of the event (the bridge)', files: YOUTUBE, needle: /\.target\.playVideo\(\)/ },
     { what: 'its onError knows 2, 5, 100, 101 and 150 only, any other code is ErrorDefault', files: YOUTUBE, needle: /\{2:"YoutubeBadRequest",5:"YoutubePlaybackError",100:"YoutubeNotFound",101:"YoutubeDenied",150:"YoutubeDenied"\}[^]*?\[\w+\.data\]\|\|"ErrorDefault"/ },

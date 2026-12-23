@@ -23,6 +23,7 @@ const INSTALLS: [name: string, install: () => void][] = [
     ['keys', installKeys],
     ['channels', installChannels],
     ['screensaver', installScreensaver],
+    ['reports', installReports],
     ['background', installBackground],
     ['blurhash', installBlurhash],
     ['captions', installCaptions],

@@ -28,7 +28,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildAdapter } from './adapter.ts';
-import { checkBuiltApp } from './build.ts';
+import { checkBuiltApp, webOrigin } from './build.ts';
 import { runMain, UserError } from './errors.ts';
 import { DEFAULT_STAGE_DIR, stage, STAGE_MARKER } from './stage.ts';
 import { signatureFiles, wgtEntries } from './wgt.ts';
@@ -202,7 +202,7 @@ export async function downloadRelease(tag: string, dir: string, tool: Tool = run
 /** Builds the adapter, stages the app and packages it: returns the WGT path */
 async function packageApp(): Promise<string> {
     // www/ (npm run build) holds the jellyfin-web part, the adapter is the one of src/ as it is now
-    await checkBuiltApp(path.join(ROOT, 'www'));
+    await checkBuiltApp(path.join(ROOT, 'www'), await webOrigin());
     await writeFile(path.join(ROOT, 'www', 'tizen.js'), await buildAdapter(ROOT));
 
     // tizen build-web is broken in Tizen Studio 6.x: stage the files as it did

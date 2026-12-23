@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { type Adapter, type AjaxRequest, type DomElement, type DomTarget, EPOCH, FakeEvent, flush, loadAdapter, logged, type Page, SERVER, TIZEN_10 } from '../helpers/adapter.ts';
+import { type Adapter, type AjaxRequest, BUILD_COMMIT, type DomElement, type DomTarget, EPOCH, FakeEvent, flush, loadAdapter, logged, type Page, SERVER, TIZEN_10 } from '../helpers/adapter.ts';
 
 // The Settings page of jellyfin-web, with its list of preferences (see settings.test.ts)
 const MENU = '<div id="myPreferencesMenuPage"><div class="verticalSection">'
@@ -94,7 +94,7 @@ test('the header gives the app, the TV and its versions, and the number of lines
     adapter.evaluate("console.warn('one')");
     const [header] = (await send(adapter, server)).split('\n\n');
     assert.deepEqual(header!.split('\n'), [
-        'Jellyfin for Tizen 12.4.3: diagnostic log',
+        `Jellyfin for Tizen 12.4.3 (${BUILD_COMMIT}): diagnostic log`,
         'Sent: ' + new Date(EPOCH).toISOString(),
         'TV model: QE75QN90F, firmware: T-PTMFDEUC-1234.5',
         'Tizen 10.0, Chromium 130.0.6723.58',
@@ -404,4 +404,18 @@ test('no private data: the user and password of a URL, a password of several wor
     assert.deepEqual(lines(document).map((line) => line.slice(25)), [
         'warn Cannot reach https://…@media.example/web/?… now', 'warn ws://…@thor:8096', 'warn Password: …\nnext line', 'warn Pw=…', 'warn mail bob@example.com http://thor/a@b'
     ]);
+});
+
+test('a server that never answers: the log can be sent again after 30 s', async () => {
+    const adapter = load();
+    const server = signIn(adapter);
+    server.answer = () => new Promise(() => {});
+    await send(adapter, server);
+    await adapter.advance(29_999);
+    adapter.press(KEY_ENTER);
+    assert.equal(server.requests.length, 1);
+    await adapter.advance(1);
+    assert.match(text(adapter, '.tizenSettingsStatus'), /30000 ms/);
+    adapter.press(KEY_ENTER);
+    assert.equal(server.requests.length, 2);
 });

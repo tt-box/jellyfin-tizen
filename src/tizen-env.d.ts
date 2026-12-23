@@ -1,6 +1,9 @@
 // Minimal typings for the Tizen / Samsung web APIs used by the adapter (src/),
 // and for the jellyfin-web NativeShell contract it implements
 
+/** The commit of the build, written by scripts/adapter.ts */
+declare const BUILD_COMMIT: string;
+
 /** An item on the screen for the voice assistant: its title said to select it, its position */
 interface VoiceContentItem {
     positionX: number;
@@ -200,6 +203,8 @@ interface PlaybackReport {
     IsMuted?: boolean;
     /** The entry of the queue that plays */
     PlaylistItemId?: string | null;
+    /** Of a stream opened by the server: a Live TV channel */
+    LiveStreamId?: string | null;
     /** The queue, in the order it plays: in some reports only (the start, a change of the queue) */
     NowPlayingQueue?: QueueEntry[];
 }
@@ -333,8 +338,6 @@ type YouTubePlayerConstructor = new (element: string | HTMLElement, options?: Yo
 interface Window {
     NativeShell: NativeShell;
     ApiClient?: JellyfinApiClient;
-    /** The iframe API of YouTube, once loaded */
-    YT?: { Player: YouTubePlayerConstructor };
-    /** Called by the iframe API of YouTube once loaded (and by the plugin when it is already there) */
-    onYouTubeIframeAPIReady?: () => void;
+    /** The iframe API of YouTube as its plugin of jellyfin-web uses it: the one of the adapter (src/youtube.ts) */
+    YT?: { Player: YouTubePlayerConstructor; PlayerState: Record<'ENDED' | 'PLAYING' | 'PAUSED' | 'BUFFERING', number> };
 }

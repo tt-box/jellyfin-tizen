@@ -113,7 +113,7 @@ function getKnownItem(src: string): PlayerItem | undefined {
 async function getPlayerItem(api: JellyfinApiClient, src: string): Promise<PlayerItem | undefined> {
     const known = getKnownItem(src);
     if (known) return known;
-    const [session] = await answerInTime(api.getSessions({ deviceId: api.deviceId() }), CHANNEL_REQUEST_TIMEOUT);
+    const session = await getOwnSession(api, CHANNEL_REQUEST_TIMEOUT);
     const playing = session?.NowPlayingItem;
     if (!playing?.Id) return undefined;
     const item: PlayerItem = { src, id: normalizeId(playing.Id), live: playing.Type === 'TvChannel' };
@@ -194,13 +194,15 @@ async function tuneChannel(api: JellyfinApiClient, channel: LiveTvChannel): Prom
     const previous = playerItem;
     const tuned: PlayerItem = { id, live: true, tunedAt: Date.now() };
     playerItem = tuned;
+    // One command to the player: the restart of the previous channel after a standby would come back to it
+    cancelRestarts();
     const label = channelLabel(channel);
     showChannelOverlay(label);
     debugLog('[tizen] channels: tuning ' + label);
     try {
-        const [session] = await answerInTime(api.getSessions({ deviceId: api.deviceId() }));
+        const session = await getOwnSession(api);
         if (!session) throw new Error('No session for this device');
-        await answerInTime(api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, { playCommand: 'PlayNow', itemIds: id }) }));
+        await playOnSession(api, session, { itemIds: id });
     } catch (error) {
         // Refused: the previous channel still plays (unless another one was tuned meanwhile)
         if (playerItem === tuned) playerItem = previous;
@@ -279,8 +281,12 @@ function queueLiveKey(src: string, step: number, digit: string | undefined, repe
     channelKeys = channelKeys.then(async () => {
         if (pressedAt < channelFailedAt) return;
         const live = await getLiveItem(src);
-        // Another video: the key of the player, as before
-        if (!live) sendPlayerKey();
+        // The player left while the server was asked, or a dialog opened: the key was for the video
+        if (!isVideoPage() || isDialogOpen()) return;
+        // Another video: the key of the player, as before, unless it plays the next one since
+        if (!live) {
+            if ((getPlayerVideo()?.currentSrc ?? '') === src) sendPlayerKey();
+        }
         else if (digit === undefined) await zapChannel(live.api, live.item, step);
         // A digit held is typed once
         else if (!repeat) typeChannelDigit(live.api, live.item, digit);
@@ -288,6 +294,11 @@ function queueLiveKey(src: string, step: number, digit: string | undefined, repe
         channelFailedAt = Date.now();
         console.warn('Cannot change the channel', error);
     });
+}
+
+// Not a channel, as reported for this source: no stream opened on a tuner, and a known end
+function isRecorded(video: HTMLVideoElement | undefined): boolean {
+    return !!video && getReportedId() !== undefined && !lastReport.LiveStreamId && Number.isFinite(video.duration);
 }
 
 // Called by src/keys.ts for the keys of the page (no dialog, no text field): true when handled
@@ -299,10 +310,11 @@ function handleChannelKey(e: KeyboardEvent, sendPlayerKey: () => void): boolean 
     // Channel + is the previous page, as the up of a list
     if (!isVideoPage()) return !!step && pageFocus(-step * PAGE_STEP);
 
-    const src = getPlayerVideo()?.currentSrc ?? '';
+    const video = getPlayerVideo();
+    const src = video?.currentSrc ?? '';
     const known = getKnownItem(src);
     // No video (unless a channel tuned loads), or known to be another one: at once, as before
-    if (known ? !known.live : !src) return false;
+    if (known ? !known.live : !src || isRecorded(video)) return false;
     queueLiveKey(src, step, digit, e.repeat, sendPlayerKey);
     return true;
 }

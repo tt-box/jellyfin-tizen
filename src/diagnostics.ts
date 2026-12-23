@@ -101,7 +101,7 @@ function diagnosticDocument(): string {
     const userAgent = (pattern: RegExp): string => pattern.exec(navigator.userAgent)?.[1] ?? '?';
     const firmware = getProductInfo((productinfo) => productinfo.getFirmware?.());
     return [
-        `${AppInfo.appName} ${AppInfo.appVersion}: diagnostic log`,
+        `${AppInfo.appName} ${AppInfo.appVersion} (${BUILD_COMMIT}): diagnostic log`,
         `Sent: ${new Date().toISOString()}`,
         `TV model: ${getModel() ?? '?'}, firmware: ${firmware || '?'}`,
         `Tizen ${userAgent(/Tizen (\d+(?:\.\d+)?)/)}, Chromium ${userAgent(/\b(\d+\.\d+\.\d+\.\d+)\b/)}`,
@@ -124,6 +124,9 @@ class DiagnosticSendError extends Error {
     }
 }
 
+// The log is up to 600 kB: more time than for a request
+const DIAGNOSTIC_SEND_TIMEOUT = 30000;
+
 // Sends the log as a text document (POST /ClientLog/Document of the server): the server writes
 // it in its log directory and answers its file name. Through window.ApiClient, which signs the
 // request with the token of the signed-in user (the endpoint needs it)
@@ -131,13 +134,13 @@ async function sendDiagnosticLog(): Promise<string> {
     const api = window.ApiClient;
     if (!api?.accessToken?.()) throw new DiagnosticSendError('signedOut', 'Not signed in');
     try {
-        const answer = await api.ajax({
+        const answer = await answerInTime(api.ajax({
             type: 'POST',
             url: api.getUrl('ClientLog/Document'),
             data: diagnosticDocument(),
             contentType: 'text/plain',
             dataType: 'json'
-        }) as { FileName?: string; fileName?: string } | null;
+        }), DIAGNOSTIC_SEND_TIMEOUT) as { FileName?: string; fileName?: string } | null;
         return answer?.FileName ?? answer?.fileName ?? '';
     } catch (error) {
         // jellyfin-apiclient rejects with the response: 403 when the server does not take client

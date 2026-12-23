@@ -18,15 +18,28 @@ import path from 'node:path';
 import { runMain, UserError } from './errors.ts';
 
 /** Order of the parts: declarations only, main (the startup) last as it uses all the others */
-export const PARTS = ['core', 'device', 'display', 'profile', 'links', 'shell', 'keys', 'channels', 'screensaver', 'volume', 'network', 'captions', 'voice', 'segments', 'stats', 'background', 'youtube', 'blurhash', 'diagnostics', 'settings', 'i18n', 'main'];
+export const PARTS = ['core', 'options', 'keycodes', 'server', 'player', 'ui', 'device', 'display', 'profile', 'links', 'shell', 'keys', 'channels', 'screensaver', 'volume', 'network', 'captions', 'voice', 'segments', 'stats', 'reports', 'background', 'youtube', 'blurhash', 'diagnostics', 'settings', 'i18n', 'main'];
 
 // The repository root
 const ROOT = path.resolve(import.meta.dirname, '..');
 
 const USE_STRICT = /^\s*"use strict";\s*/;
 
+const UNKNOWN_COMMIT = 'unknown';
+
+/** The commit of a repository, with a + when a tracked file has changed since; "unknown" out of git */
+export function buildCommit(root: string): string {
+    const git = (...args: string[]): string | undefined => {
+        const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+        return result.status === 0 ? result.stdout.trim() : undefined;
+    };
+    const commit = git('rev-parse', 'HEAD')?.slice(0, 7);
+    if (!commit) return UNKNOWN_COMMIT;
+    return commit + (git('status', '--porcelain', '--untracked-files=no') ? '+' : '');
+}
+
 /** Concatenates the compiled parts (name → code) into the adapter script */
-export function bundle(parts: Map<string, string>): string {
+export function bundle(parts: Map<string, string>, commit = UNKNOWN_COMMIT): string {
     const names = [...parts.keys()];
     const missing = PARTS.filter((name) => !parts.has(name));
     const unknown = names.filter((name) => !PARTS.includes(name));
@@ -46,13 +59,16 @@ if (window.NativeShell) {
     return;
 }
 
+// Of the build: shown in About and in the diagnostic log
+const BUILD_COMMIT = ${JSON.stringify(commit)};
+
 ${body}
 })();
 `;
 }
 
 /** Reads the compiled PARTS of a directory, then bundles them: a missing part is a UserError */
-export async function bundleCompiled(compiledDir: string): Promise<string> {
+export async function bundleCompiled(compiledDir: string, commit?: string): Promise<string> {
     const parts = new Map<string, string>();
     const missing: string[] = [];
 
@@ -69,7 +85,7 @@ export async function bundleCompiled(compiledDir: string): Promise<string> {
     if (missing.length > 0) {
         throw new UserError(`Adapter parts missing in .adapter/ (${missing.join(', ')}): run tsc first (npm run adapter)`);
     }
-    return bundle(parts);
+    return bundle(parts, commit);
 }
 
 /** Compiles src/ with the local TypeScript into a fresh .adapter/, then returns the bundled adapter */
@@ -83,13 +99,13 @@ export async function buildAdapter(root = ROOT): Promise<string> {
     if (result.error) throw new UserError(`Cannot run tsc: ${result.error.message}. Run npm ci first.`);
     if (result.status !== 0) throw new UserError('tsc failed: fix the errors above (src/)');
 
-    return bundleCompiled(compiledDir);
+    return bundleCompiled(compiledDir, buildCommit(root));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     await runMain(async () => {
         // In the current directory: npm runs it from the repository root
-        const code = await bundleCompiled(path.resolve('.adapter'));
+        const code = await bundleCompiled(path.resolve('.adapter'), buildCommit(process.cwd()));
         // www/ is not in a fresh clone
         await mkdir(path.resolve('www'), { recursive: true });
         await writeFile(path.resolve('www', 'tizen.js'), code);

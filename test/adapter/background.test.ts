@@ -867,6 +867,8 @@ test('a server that never answers: each request fails after 10 s, then the playb
     await adapter.advance(7 * 12_500);
     assert.equal(asked, 8);
     assert.equal(media.paused, false);
+    // Its message gone
+    await adapter.advance(5_000);
     assert.equal(adapter.clock.pending <= 1, true);
 });
 
@@ -981,4 +983,102 @@ test('a command that fails once the player stopped for it is not sent again', as
     await background(reloaded.adapter, reloaded.media, 600_000);
     await reloaded.adapter.advance(5_500);
     assert.equal(reloaded.requests.length, 2);
+});
+
+// --- What the user sees and does while a restart runs -------------------------------------------------
+
+const toasts = (adapter: Playback['adapter']): string[] => [...adapter.document.querySelectorAll('.tizenToast')].map((toast) => toast.textContent?.replace(/^[^]*}/, '') ?? '');
+const WAITING = 'Restarting the playback, waiting for the server…';
+
+test('a restart that takes 5 s says so, again when Play is pressed, and says when it failed', async () => {
+    const { adapter, media } = playback({ src: SERVER_STREAM });
+    adapter.ApiClient!.getSessions = () => Promise.reject(new Error('offline'));
+    await background(adapter, media, 600_000);
+    await adapter.advance(4_999);
+    assert.deepEqual(toasts(adapter), []);
+    await adapter.advance(1);
+    assert.deepEqual(toasts(adapter), [WAITING]);
+    await adapter.advance(5_000);
+    assert.deepEqual(toasts(adapter), []);
+    void media.play();
+    assert.equal(media.paused, true);
+    assert.deepEqual(toasts(adapter), [WAITING]);
+    await adapter.advance(10_000);
+    assert.deepEqual(toasts(adapter), ['The server does not answer: the playback could not be restarted']);
+    assert.equal(media.paused, false);
+});
+
+/** A channel converted by the server, whose restart waits for the session; Channel + then tunes the next one */
+async function zapDuringRestart(refused = false): Promise<Playback> {
+    const live = { Id: 'session1', NowPlayingItem: { Id: ITEM, Type: 'TvChannel' } };
+    const played = playback({ src: SERVER_STREAM, duration: Infinity, deliver: false, sessions: [[], [live]] });
+    const { adapter, media, requests } = played;
+    const api = adapter.ApiClient!;
+    api.getLiveTvChannels = async () => ({ Items: [{ Id: ITEM, ChannelNumber: '1' }, { Id: 'next', ChannelNumber: '2' }] });
+    if (refused) {
+        api.ajax = async (request) => {
+            requests.push(request.url);
+            throw new Error('refused');
+        };
+    }
+    await background(adapter, media, 600_000);
+    adapter.press(427);
+    await adapter.advance(300);
+    return played;
+}
+
+test('a restart done in less than 5 s does not say that it waits', async () => {
+    const { adapter, media } = playback({ src: SERVER_STREAM });
+    await background(adapter, media, 600_000);
+    await adapter.advance(5_000);
+    assert.deepEqual(toasts(adapter), []);
+});
+
+test('a player stopped, without a pause, before the hide is not resumed', async () => {
+    const adapter = loadAdapter(TIZEN_10, { medias: 1 });
+    const [media] = adapter.medias;
+    void media!.play();
+    await flush();
+    media!.paused = true;
+    media!.fire('emptied');
+    adapter.setHidden(true);
+    await adapter.advance(10_000);
+    adapter.setHidden(false);
+    await flush();
+    assert.equal(media!.paused, true);
+});
+
+test('a channel tuned during a restart is the only command: the previous channel does not come back', async () => {
+    const { adapter, media, requests } = await zapDuringRestart();
+    assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), ['next']);
+    await adapter.advance(3_000);
+    media.currentSrc = NEW_STREAM;
+    media.fire('loadstart');
+    await adapter.advance(60_000);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(toasts(adapter), []);
+});
+
+test('a channel the server refused during a restart: Play restarts the previous one', async () => {
+    const { adapter, media, requests } = await zapDuringRestart(true);
+    await adapter.advance(10_000);
+    assert.equal(requests.length, 1);
+    void media.play();
+    await adapter.advance(100);
+    assert.deepEqual(requests.map((url) => /itemIds=(\w+)/.exec(url)?.[1]), ['next', ITEM]);
+});
+
+test('a channel tuned while the command of the restart is on its way: its source is not a restart', async () => {
+    const played = playback({ src: SERVER_STREAM, duration: Infinity, deliver: false, sessions: [[{ Id: 'session1' }], [{ Id: 'session1', NowPlayingItem: { Id: ITEM, Type: 'TvChannel' } }]] });
+    const { adapter, media, requests } = played;
+    adapter.ApiClient!.getLiveTvChannels = async () => ({ Items: [{ Id: ITEM, ChannelNumber: '1' }, { Id: 'next', ChannelNumber: '2' }] });
+    await background(adapter, media, 600_000);
+    assert.equal(requests.length, 1);
+    adapter.press(427);
+    await adapter.advance(300);
+    assert.equal(requests.length, 2);
+    media.currentSrc = NEW_STREAM;
+    media.fire('loadstart');
+    await flush();
+    assert.deepEqual(toasts(adapter), []);
 });

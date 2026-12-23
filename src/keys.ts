@@ -17,8 +17,8 @@ function takeExitAskedByBack(): boolean {
     return asked;
 }
 
-// Keys delivered to the app instead of the TV
-const Keys = [
+// REMOTE_KEYS delivered to the app instead of the TV
+const REMOTE_KEYS = [
     'MediaPlay',
     'MediaPause',
     'MediaPlayPause',
@@ -46,12 +46,12 @@ const Keys = [
 function getRegisteredKeys(input: NonNullable<typeof tizen.tvinputdevice>): string[] {
     try {
         const supported = input.getSupportedKeys?.();
-        if (!supported) return Keys;
+        if (!supported) return REMOTE_KEYS;
         const names = new Set(supported.map((key) => key.name));
-        return Keys.filter((key) => names.has(key));
+        return REMOTE_KEYS.filter((key) => names.has(key));
     } catch (error) {
         console.warn('getSupportedKeys failed', error);
-        return Keys;
+        return REMOTE_KEYS;
     }
 }
 
@@ -82,28 +82,6 @@ function registerKeys(): void {
 
     registerEach();
 }
-
-const KEY_PAUSE = 19;
-const KEY_CHANNEL_UP = 427;
-const KEY_CHANNEL_DOWN = 428;
-const KEY_DIGIT_0 = 48;
-const KEY_IME_DONE = 65376;
-const KEY_IME_CANCEL = 65385;
-const KEY_BACK = 10009;
-const KEY_RED = 403;
-const KEY_GREEN = 404;
-const KEY_YELLOW = 405;
-const KEY_BLUE = 406;
-const KEY_INFO = 457;
-const KEY_CAPTION = 10221;
-const KEY_MTS = 10195;
-const KEY_SEARCH = 10225;
-const KEY_TOOLS = 10135;
-
-// Actions of the remote keys jellyfin-web has no use for: the colour keys have the one of the Tizen
-// settings (src/settings.ts), CC and MTS always the subtitles and the audio track
-type OsdAction = 'subtitles' | 'audio' | 'settings' | 'previousChapter' | 'nextChapter';
-type ColourKeyAction = OsdAction | 'osd' | 'search' | 'none';
 
 // Video player buttons of the actions (hidden by jellyfin-web when there is nothing to choose)
 const OsdButtons: Record<OsdAction, string> = {
@@ -153,18 +131,9 @@ const KeyCodes: Record<number, string> = {
     ...Object.fromEntries(Array.from({ length: 10 }, (_, digit) => [KEY_DIGIT_0 + digit, `Digit${digit}`]))
 };
 
-
 function isTextInput(element: Element | null): element is HTMLInputElement | HTMLTextAreaElement {
     return element instanceof HTMLTextAreaElement
         || (element instanceof HTMLInputElement && !['button', 'checkbox', 'radio', 'range', 'submit'].includes(element.type));
-}
-
-function isVideoPage(): boolean {
-    return location.hash.replace(/^#/, '').split('?')[0] === '/video';
-}
-
-function isDialogOpen(): boolean {
-    return !!document.querySelector('.dialogContainer .dialog.opened');
 }
 
 // The actions (Info, colour keys, CC, MTS, Search, Tools) run once per press: the repeats of a held

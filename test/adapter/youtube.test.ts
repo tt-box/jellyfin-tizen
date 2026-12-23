@@ -1,8 +1,8 @@
 /**
  * YouTube trailers (src/youtube.ts): the youtubePlayer plugin of jellyfin-web gets a bridge as
  * YT.Player, which shows the player page of the web service (service/service.js) in an iframe and
- * drives it through a MessagePort; the player of YouTube when the service or its page fails in
- * time; the error codes the plugin does not know said in a message of the adapter.
+ * drives it through a MessagePort; a playback error when the service or its page fails in time; the
+ * error codes the plugin does not know said in a message of the adapter.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -43,45 +43,6 @@ interface Bridge {
     destroy(): void;
 }
 
-/** A player of the iframe API of YouTube in the page of the app (the fallback): its calls */
-class YouTubePlayer implements Bridge {
-    readonly element: unknown;
-    readonly options: PlayerOptions;
-    readonly calls: string[] = [];
-
-    constructor(element: unknown, options: PlayerOptions) {
-        this.element = element;
-        this.options = options;
-    }
-
-    playVideo(): void { this.calls.push('playVideo'); }
-    pauseVideo(): void { this.calls.push('pauseVideo'); }
-    stopVideo(): void { this.calls.push('stopVideo'); }
-    seekTo(seconds: number, allowSeekAhead?: boolean): void { this.calls.push(`seekTo ${seconds} ${allowSeekAhead}`); }
-    getCurrentTime(): number { return 12; }
-    getDuration(): number { return 120; }
-    getPlayerState(): number { return 2; }
-    setVolume(volume: number): void { this.calls.push('setVolume ' + volume); }
-    getVolume(): number { return 30; }
-    mute(): void { this.calls.push('mute'); }
-    unMute(): void { this.calls.push('unMute'); }
-    isMuted(): boolean { return true; }
-    setSize(width: number, height: number): void { this.calls.push(`setSize ${width} ${height}`); }
-    destroy(): void { this.calls.push('destroy'); }
-}
-
-/** The iframe API of YouTube (window.YT): the players it created */
-function youTubeApi(): { api: { Player: new (element: unknown, options: PlayerOptions) => Bridge }; players: YouTubePlayer[] } {
-    const players: YouTubePlayer[] = [];
-    const Player = class extends YouTubePlayer {
-        constructor(element: unknown, options: PlayerOptions) {
-            super(element, options);
-            players.push(this);
-        }
-    };
-    return { api: { Player }, players };
-}
-
 interface Trailer {
     adapter: Adapter;
     player: Bridge;
@@ -89,16 +50,12 @@ interface Trailer {
     ready: number;
     states: number[];
     errors: number[];
-    /** The players of YouTube created (the fallback) */
-    youtube: YouTubePlayer[];
 }
 
 /** A trailer as the plugin plays it, the iframe API already loaded: its callback, then new YT.Player */
 function trailer(page: Page = {}, { videoId = VIDEO, html = CONTAINER } = {}): Trailer {
     const adapter = loadAdapter(TIZEN_10, { html, ...page });
-    const { api, players } = youTubeApi();
-    adapter.window.YT = api;
-    const result = { adapter, ready: 0, states: [] as number[], errors: [] as number[], youtube: players } as Trailer;
+    const result = { adapter, ready: 0, states: [] as number[], errors: [] as number[] } as Trailer;
     adapter.window.onYouTubeIframeAPIReady = (): void => {
         const YT = adapter.window.YT as { Player: new (element: string, options: PlayerOptions) => Bridge };
         result.player = new YT.Player('player', {
@@ -179,7 +136,7 @@ test('the bridge has every method of YT.Player the plugin calls (test/fixtures/j
 });
 
 test('the plugin gets the bridge: the service launched once, its page in place of the element, the init to its origin only', async () => {
-    const { adapter, youtube } = trailer();
+    const { adapter } = trailer();
     await flush();
     assert.deepEqual(adapter.calls.launches, [SERVICE]);
     assert.equal(adapter.document.querySelector('div#player'), null);
@@ -194,7 +151,6 @@ test('the plugin gets the bridge: the service launched once, its page in place o
     assert.deepEqual(page.inits, [{ message: { type: 'init', videoId: VIDEO }, origin: ORIGIN }]);
     page.send({ type: 'hello' });
     await flush();
-    assert.equal(youtube.length, 0);
     assert.equal(logged(adapter, 'warn').length, 0);
 });
 
@@ -263,48 +219,9 @@ test('destroy closes the port and gives the element back to the plugin, once', a
     assert.equal(adapter.document.querySelector('iframe'), null);
 });
 
-test('a page that does not answer is loaded again every 1.5 s, the player of YouTube after 6 s', async () => {
-    const { adapter, youtube, player } = trailer();
-    await flush();
-    const page = servicePage(adapter, false);
-    const frame = page.frame as DomElement & { setAttribute(name: string, value: string): void };
-    let loads = 1;
-    const setAttribute = frame.setAttribute.bind(frame);
-    frame.setAttribute = (name: string, value: string): void => {
-        if (name === 'src') loads++;
-        setAttribute(name, value);
-    };
-    page.load();
-    await adapter.advance(1499);
-    assert.equal(loads, 1);
-    await adapter.advance(1);
-    assert.equal(loads, 2);
-    page.load();
-    await adapter.advance(4499);
-    assert.equal(loads, 4);
-    assert.equal(youtube.length, 0);
-    assert.equal(adapter.listenerCount(frame, 'load'), 1);
-
-    await adapter.advance(1);
-    assert.equal(loads, 4);
-    assert.equal(youtube.length, 1);
-    assert.equal(adapter.listenerCount(frame, 'load'), 0);
-    // Each load got its own port; the element is back, given to the player of YouTube
-    assert.equal(page.inits.length, 2);
-    assert.equal(adapter.document.querySelector('iframe'), null);
-    const element = adapter.document.querySelector('.youtubePlayerContainer > div#player');
-    assert.equal(youtube[0]!.element, element);
-    assert.deepEqual(logged(adapter, 'warn'), ['[tizen] YouTube player page not answering in 6000 ms: the player of YouTube instead']);
-    // Its methods come once it is ready (the plugin plays it then)
-    player.playVideo();
-    assert.deepEqual(youtube[0]!.calls, []);
-    youtube[0]!.options.events!.onReady!({ target: youtube[0]! });
-    assert.deepEqual(youtube[0]!.calls, ['playVideo']);
-});
-
 test('a load without an answer (an error page) is followed by another one, with a new port', async () => {
     const played = trailer();
-    const { adapter, youtube } = played;
+    const { adapter } = played;
     await flush();
     const page = servicePage(adapter);
     page.load();
@@ -322,88 +239,8 @@ test('a load without an answer (an error page) is followed by another one, with 
     await flush();
     page.send({ type: 'ready' });
     await flush();
-    assert.equal(youtube.length, 0);
     assert.equal(played.ready, 1);
     assert.deepEqual(page.commands, [{ command: 'playVideo' }]);
-});
-
-test('a service that fails, throws or does not answer in 3 s: the player of YouTube', async () => {
-    for (const service of ['error', 'throw'] as const) {
-        const { adapter, youtube } = trailer({ service });
-        await flush();
-        assert.equal(youtube.length, 1, service);
-        assert.equal(adapter.document.querySelector('iframe'), null);
-        assert.match(logged(adapter, 'warn')[0]!, /YouTube player service not started/);
-    }
-
-    const { adapter, youtube } = trailer({ service: 'never' });
-    await adapter.advance(2999);
-    assert.equal(youtube.length, 0);
-    assert.equal(adapter.document.querySelector('iframe'), null);
-    await adapter.advance(1);
-    assert.equal(youtube.length, 1);
-    assert.deepEqual(adapter.calls.launches, [SERVICE]);
-});
-
-test('the player of YouTube gets the options and the calls of the plugin, its events are the ones of the bridge', async () => {
-    const played = trailer({ service: 'error' });
-    await flush();
-    const { player } = played;
-    const youtube = played.youtube[0]!;
-    assert.equal(youtube.options.videoId, VIDEO);
-    assert.deepEqual([youtube.options.width, youtube.options.height, youtube.options.playerVars], [1280, 720, { controls: 0, enablejsapi: 1 }]);
-    youtube.options.events!.onReady!({ target: youtube });
-    youtube.options.events!.onStateChange!({ target: youtube, data: 1 });
-    assert.equal(played.ready, 1);
-    assert.deepEqual(played.states, [1]);
-
-    player.pauseVideo();
-    player.stopVideo();
-    player.seekTo(42, true);
-    player.setVolume(50);
-    player.mute();
-    player.unMute();
-    player.setSize(640, 360);
-    assert.deepEqual([player.getCurrentTime(), player.getDuration(), player.getPlayerState(), player.getVolume(), player.isMuted()], [12, 120, 2, 30, true]);
-    player.destroy();
-    assert.deepEqual(youtube.calls, ['playVideo', 'pauseVideo', 'stopVideo', 'seekTo 42 true', 'setVolume 50', 'mute', 'unMute', 'setSize 640 360', 'destroy']);
-});
-
-test('the page cannot load the iframe API, or its player is not ready in 15 s: the player of YouTube', async () => {
-    {
-        const played = trailer();
-        await flush();
-        const page = servicePage(played.adapter);
-        page.load();
-        page.send({ type: 'hello' });
-        await flush();
-        page.send({ type: 'unavailable' });
-        await flush();
-        assert.equal(played.youtube.length, 1);
-        // Its port closed: a late ready is not delivered
-        page.send({ type: 'ready' });
-        await flush();
-        assert.equal(played.ready, 0);
-        assert.match(logged(played.adapter, 'warn')[0]!, /cannot load the iframe API/);
-    }
-    {
-        const played = trailer();
-        await flush();
-        const page = servicePage(played.adapter);
-        page.load();
-        page.send({ type: 'hello' });
-        await flush();
-        await played.adapter.advance(14999);
-        assert.equal(played.youtube.length, 0);
-        await played.adapter.advance(1);
-        assert.equal(played.youtube.length, 1);
-        assert.match(logged(played.adapter, 'warn')[0]!, /not ready in 15000 ms/);
-    }
-    // Once ready, unavailable changes nothing
-    const { adapter, youtube, page } = await inPage();
-    page.send({ type: 'unavailable' });
-    await adapter.advance(20000);
-    assert.equal(youtube.length, 0);
 });
 
 test('errors: 152 and 153 said by the adapter (the plugin gets 150), another unknown code too (5), the known ones as they are', async () => {
@@ -426,23 +263,6 @@ test('errors: 152 and 153 said by the adapter (the plugin gets 150), another unk
     assert.deepEqual(logged(adapter, 'warn'), ['[tizen] YouTube error 153', '[tizen] YouTube error 152', '[tizen] YouTube error 999']);
 });
 
-test('the errors of the player of YouTube are said the same way, in French too', async () => {
-    const played = trailer({ service: 'error' });
-    const root = (played.adapter.document as unknown as { documentElement: DomElement }).documentElement;
-    root.setAttribute('lang', 'fr');
-    await flush();
-    const events = played.youtube[0]!.options.events!;
-    events.onStateChange!({ target: played.player, data: 1 });
-    events.onError!({ target: played.player, data: 153 });
-    events.onError!({ target: played.player, data: 7 });
-    events.onError!({ target: played.player, data: 101 });
-    assert.deepEqual(played.errors, [150, 5, 101]);
-    assert.deepEqual(toasts(played.adapter), [
-        "YouTube ne laisse pas l'application lire cette bande-annonce (erreur 153).",
-        'YouTube ne peut pas lire cette bande-annonce (erreur 7).'
-    ]);
-});
-
 test('an error of the page before it is ready cancels its time limit', async () => {
     const played = trailer();
     await flush();
@@ -453,37 +273,33 @@ test('an error of the page before it is ready cancels its time limit', async () 
     page.send({ type: 'error', data: 101 });
     await played.adapter.advance(20000);
     assert.deepEqual(played.errors, [101]);
-    assert.equal(played.youtube.length, 0);
 });
 
 test('destroyed while the service starts or the page loads: nothing more', async () => {
     {
-        const { adapter, player, youtube } = trailer({ service: 'never' });
+        const { adapter, player } = trailer({ service: 'never' });
         player.destroy();
         await adapter.advance(10000);
-        assert.equal(youtube.length, 0);
         assert.equal(adapter.document.querySelector('iframe'), null);
     }
     {
-        const { adapter, player, youtube } = trailer();
+        const { adapter, player } = trailer();
         player.destroy();
         await flush();
         assert.equal(adapter.document.querySelector('iframe'), null);
-        assert.equal(youtube.length, 0);
     }
     {
-        const { adapter, player, youtube } = trailer();
+        const { adapter, player } = trailer();
         await flush();
         const page = servicePage(adapter, false);
         page.load();
         player.destroy();
         await adapter.advance(10000);
-        assert.equal(youtube.length, 0);
         assert.equal(adapter.document.querySelector('iframe'), null);
         assert.ok(adapter.document.querySelector('div#player'));
     }
     // Destroyed while the page answers: its port is closed
-    const { adapter, player, youtube } = trailer();
+    const { adapter, player } = trailer();
     await flush();
     const page = servicePage(adapter);
     page.load();
@@ -492,64 +308,7 @@ test('destroyed while the service starts or the page loads: nothing more', async
     await flush();
     page.send({ type: 'ready' });
     await adapter.advance(20000);
-    assert.equal(youtube.length, 0);
     assert.deepEqual(page.commands, []);
-});
-
-test('a wrong video id or no element: the player of YouTube at once', async () => {
-    {
-        const { adapter, youtube } = trailer({}, { videoId: 'not-an-id' });
-        await flush();
-        assert.equal(youtube.length, 1);
-        assert.equal(adapter.document.querySelector('iframe'), null);
-    }
-    // No element: the player of YouTube is not even tried, the plugin gets a playback error
-    const { adapter, youtube, errors } = trailer({}, { html: '' });
-    await flush();
-    assert.equal(youtube.length, 0);
-    assert.deepEqual(errors, [5]);
-    assert.equal(logged(adapter, 'error').length, 1);
-});
-
-test('YT.Player is the bridge once per iframe API, the callback runs after', async () => {
-    const played = trailer({ service: 'error' });
-    const { adapter } = played;
-    await flush();
-    const YT = adapter.window.YT as { Player: unknown };
-    const bridge = YT.Player;
-    // The plugin again with the same API: still the bridge, its fallback the player of YouTube
-    (adapter.window.onYouTubeIframeAPIReady as () => void)();
-    assert.equal(YT.Player, bridge);
-    await flush();
-    assert.equal(played.youtube.length, 2);
-
-    // The iframe API loaded again: its new player becomes the fallback
-    const { api, players } = youTubeApi();
-    adapter.window.YT = api;
-    (adapter.window.onYouTubeIframeAPIReady as () => void)();
-    assert.equal(api.Player, bridge);
-    await flush();
-    assert.equal(players.length, 1);
-    assert.equal(played.youtube.length, 2);
-});
-
-test('onYouTubeIframeAPIReady is the one of the plugin: undefined until it sets a function, then launches the service again', async () => {
-    const adapter = loadAdapter(TIZEN_10, { html: CONTAINER });
-    assert.equal(adapter.window.onYouTubeIframeAPIReady, undefined);
-    adapter.window.onYouTubeIframeAPIReady = null;
-    assert.equal(adapter.window.onYouTubeIframeAPIReady, undefined);
-    // Without YT, the callback only runs the one of the plugin
-    let called = 0;
-    adapter.window.onYouTubeIframeAPIReady = (): void => void called++;
-    (adapter.window.onYouTubeIframeAPIReady as () => void)();
-    assert.equal(called, 1);
-    assert.deepEqual(adapter.calls.launches, [SERVICE]);
-    // Pending: shared; settled: launched again for the next trailer
-    adapter.window.onYouTubeIframeAPIReady = (): void => undefined;
-    assert.deepEqual(adapter.calls.launches, [SERVICE]);
-    await flush();
-    adapter.window.onYouTubeIframeAPIReady = (): void => undefined;
-    assert.deepEqual(adapter.calls.launches, [SERVICE, SERVICE]);
 });
 
 // --- Seeks, background, screen saver, Back and voice ---------------------------------------------
@@ -711,26 +470,117 @@ test('a trailer refused before it starts is over: Back is for jellyfin-web, the 
     assert.ok(playing.adapter.document.querySelector('iframe'));
 });
 
-test('the player of YouTube has no method before it is ready: Home and the media events do not fail', async () => {
-    const played = trailer({ medias: 1 });
+test('window.YT is there before the plugin looks for it: the script of YouTube is not loaded in the app', () => {
+    const { YT } = loadAdapter(TIZEN_10).window as { YT: { Player: unknown; PlayerState: object } };
+    assert.equal(typeof YT.Player, 'function');
+    assert.deepEqual(plain(YT.PlayerState), { ENDED: 0, PLAYING: 1, PAUSED: 2, BUFFERING: 3 });
+});
+
+const UNAVAILABLE = 'The player of the YouTube trailers did not start.';
+
+/** The plugin got a playback error once, its element back, and the user a message */
+function assertGivenUp({ adapter, errors, ready }: Trailer, reason: RegExp): void {
+    assert.deepEqual(errors, [5]);
+    assert.equal(ready, 0);
+    assert.deepEqual(toasts(adapter), [UNAVAILABLE]);
+    assert.equal(adapter.document.querySelector('iframe'), null);
+    assert.equal(logged(adapter, 'warn').filter((message) => reason.test(message)).length, 1);
+    // Not a trailer any more: Back is for jellyfin-web
+    assert.ok(!adapter.press(10009).defaultPrevented);
+}
+
+test('a page that does not answer is loaded again every 1.5 s, a playback error after 6 s', async () => {
+    const played = trailer();
     const { adapter } = played;
     await flush();
-    const page = servicePage(adapter);
+    const page = servicePage(adapter, false);
+    const frame = page.frame as DomElement & { setAttribute(name: string, value: string): void };
+    let loads = 1;
+    const setAttribute = frame.setAttribute.bind(frame);
+    frame.setAttribute = (name: string, value: string): void => {
+        if (name === 'src') loads++;
+        setAttribute(name, value);
+    };
     page.load();
-    page.send({ type: 'hello' });
-    await flush();
-    page.send({ type: 'status', state: 3 });
+    await adapter.advance(1499);
+    assert.equal(loads, 1);
+    await adapter.advance(1);
+    assert.equal(loads, 2);
+    page.load();
+    await adapter.advance(4499);
+    assert.equal(loads, 4);
+    assert.deepEqual(played.errors, []);
+    assert.equal(adapter.listenerCount(frame, 'load'), 1);
+    await adapter.advance(1);
+    assert.equal(loads, 4);
+    assert.equal(adapter.listenerCount(frame, 'load'), 0);
+    // Each load got its own port
+    assert.equal(page.inits.length, 2);
+    assertGivenUp(played, /no answer in 6000 ms/);
+    assert.ok(adapter.document.querySelector('.youtubePlayerContainer > div#player'));
+});
+
+test('a service that fails, throws or does not answer in 3 s: a playback error, the next trailer launches it again', async () => {
+    for (const service of ['error', 'throw'] as const) {
+        const played = trailer({ service });
+        await flush();
+        assertGivenUp(played, /the service did not start/);
+    }
+    const played = trailer({ service: 'never' });
+    await played.adapter.advance(2999);
+    assert.deepEqual(played.errors, []);
+    await played.adapter.advance(1);
+    assertGivenUp(played, /the service did not start/);
+    assert.deepEqual(played.adapter.calls.launches, [SERVICE]);
+    (played.adapter.window.onYouTubeIframeAPIReady as () => void)();
+    assert.deepEqual(played.adapter.calls.launches, [SERVICE, SERVICE]);
+});
+
+test('the page cannot load the iframe API, or its player is not ready in 15 s: a playback error', async () => {
+    for (const late of [false, true]) {
+        const played = trailer();
+        await flush();
+        const page = servicePage(played.adapter);
+        page.load();
+        page.send({ type: 'hello' });
+        await flush();
+        if (late) {
+            await played.adapter.advance(14999);
+            assert.deepEqual(played.errors, []);
+            await played.adapter.advance(1);
+        } else {
+            page.send({ type: 'unavailable' });
+            await flush();
+        }
+        // Its port closed: a late ready is not delivered
+        page.send({ type: 'ready' });
+        await flush();
+        assertGivenUp(played, late ? /not ready in 15000 ms/ : /cannot load the iframe API/);
+    }
+    // Once ready, unavailable changes nothing
+    const { adapter, page, errors } = await inPage();
     page.send({ type: 'unavailable' });
+    await adapter.advance(20000);
+    assert.deepEqual(errors, []);
+});
+
+test('a wrong video id or no element: a playback error at once, without the service', async () => {
+    for (const played of [trailer({}, { videoId: 'not-an-id' }), trailer({}, { html: '' })]) {
+        await flush();
+        assertGivenUp(played, /no element, or not a video id/);
+        assert.deepEqual(played.adapter.calls.launches, []);
+    }
+});
+
+test('the messages of YouTube in French', async () => {
+    const played = await inState(PLAYING);
+    (played.adapter.document as unknown as { documentElement: DomElement }).documentElement.setAttribute('lang', 'fr');
+    played.page.send({ type: 'error', data: 153 });
+    played.page.send({ type: 'error', data: 7 });
     await flush();
-    const youtube = played.youtube[0]!;
-    youtube.getPlayerState = (): number => { throw new TypeError('getPlayerState is not a function'); };
-    assert.equal(played.player.getPlayerState(), -1);
-    adapter.medias[0]!.fire('emptied');
-    adapter.setHidden(true);
-    adapter.setHidden(false);
-    assert.deepEqual(adapter.calls.errors, []);
-    assert.deepEqual(adapter.calls.screenSaver, []);
-    youtube.getPlayerState = (): number => 1;
-    youtube.options.events!.onReady!({ target: youtube });
-    assert.equal(played.player.getPlayerState(), 1);
+    assert.deepEqual(played.errors, [150, 5]);
+    assert.deepEqual(toasts(played.adapter), [
+        "YouTube ne laisse pas l'application lire cette bande-annonce (erreur 153).",
+        'YouTube ne peut pas lire cette bande-annonce (erreur 7).'
+    ]);
 });

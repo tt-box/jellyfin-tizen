@@ -594,3 +594,58 @@ test('Live TV: a channel list that never comes is given up after 10 s, the keys 
     await zap(adapter, CH_UP);
     assert.deepEqual(tuned(), ['c51']);
 });
+
+test('a key that waited for the server is dropped when the player was left, plays another video or shows a dialog since', async () => {
+    const leave: ((adapter: Adapter, media: FakeMedia) => void)[] = [
+        (adapter) => { adapter.location.hash = '#/home'; },
+        (_, media) => { media.currentSrc = 'http://thor/Videos/2/stream'; },
+        (adapter) => { (adapter.document as unknown as { body: { innerHTML: string } }).body.innerHTML += '<div class="dialogContainer"><div class="dialog opened"></div></div>'; }
+    ];
+    for (const change of leave) {
+        const { adapter, media } = tv(null);
+        const api = adapter.ApiClient!;
+        let answer: (sessions: []) => void = () => {};
+        api.getSessions = () => new Promise((resolve) => { answer = resolve; });
+        adapter.press(53);
+        await adapter.advance(500);
+        change(adapter, media);
+        answer([]);
+        await adapter.advance(0);
+        assert.deepEqual(dispatchedCodes(adapter), []);
+    }
+});
+
+test('a video reported without a stream of a tuner, with a known end, gets its keys at once, without the server', async () => {
+    const { adapter, media, sessions } = tv({ Id: 'movie', Type: 'Movie' });
+    media.duration = 6000;
+    adapter.press(53);
+    assert.deepEqual(dispatchedCodes(adapter), ['Digit5']);
+    assert.equal(sessions.count, 0);
+    // A stream of a tuner, or without an end: the server tells
+    for (const [LiveStreamId, duration] of [['live1', 6000], [undefined, Infinity]] as const) {
+        const live = tv();
+        live.adapter.ApiClient!.reportPlaybackStart!({ ItemId: 'c2', LiveStreamId });
+        live.media.duration = duration;
+        live.adapter.press(CH_UP);
+        await live.adapter.advance(0);
+        assert.deepEqual(dispatchedCodes(live.adapter), []);
+        assert.equal(live.sessions.count, 1);
+    }
+});
+
+test('Live TV: a digit that waited for the server is not typed over the page the player was left for', async () => {
+    const { adapter, tuned } = tv();
+    const api = adapter.ApiClient!;
+    const getSessions = api.getSessions!.bind(api);
+    api.getSessions = async (options) => {
+        await new Promise((resolve) => { (adapter.window.setTimeout as typeof setTimeout)(resolve, 500); });
+        return getSessions(options);
+    };
+    adapter.press(55);
+    await adapter.advance(400);
+    adapter.location.hash = '#/home';
+    await adapter.advance(100);
+    assert.equal(overlay(adapter), overlay(tv().adapter));
+    await adapter.advance(5000);
+    assert.deepEqual(tuned(), []);
+});

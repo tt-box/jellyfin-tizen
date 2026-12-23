@@ -20,11 +20,6 @@ function retryScreenSaver(): void {
     screenSaverRetryDelay = Math.min(screenSaverRetryDelay * 2, 60000);
 }
 
-function isMediaPlaying(): boolean {
-    return [...document.querySelectorAll<HTMLMediaElement>('video, audio')]
-        .some((media) => media.isConnected && !media.paused && !media.ended);
-}
-
 // A YouTube trailer too: its video is in an iframe (src/youtube.ts)
 const isPlaying = (): boolean => isMediaPlaying() || isTrailerPlaying();
 
