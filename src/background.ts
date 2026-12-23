@@ -113,13 +113,21 @@ type CommandOutcome = 'loaded' | 'stopped' | 'undelivered';
 // song, not a reload of the same source. jellyfin-web stops its player (source removed: 'emptied')
 // before it asks the server for the new stream, which may take long to prepare: from then on the
 // command is known to be received, and only the wait is longer.
-function waitForNewSource(media: HTMLMediaElement, src: string): Promise<CommandOutcome> {
+// The time for its delivery starts at the answer of the server, which may come after the command
+// itself; a command that fails is not waited for, unless the player stopped for it.
+function sendAndWaitForNewSource(media: HTMLMediaElement, src: string, send: () => Promise<unknown>): Promise<CommandOutcome> {
     return new Promise((resolve) => {
         let timer = 0;
-        const done = (outcome: CommandOutcome): void => {
+        let answered = false;
+        let received = false;
+        const stop = (): void => {
             clearTimeout(timer);
             document.removeEventListener('loadstart', onLoad, true);
             document.removeEventListener('emptied', onEmptied, true);
+        };
+        const done = (outcome: CommandOutcome): void => {
+            stop();
+            received = true;
             resolve(outcome);
         };
         const wait = (outcome: CommandOutcome, ms: number): void => {
@@ -131,15 +139,32 @@ function waitForNewSource(media: HTMLMediaElement, src: string): Promise<Command
             if (!(target instanceof HTMLMediaElement)) return;
             if (target !== media && target.localName !== media.localName) return;
             // Emptied by a reload of Tizen, not by the command
-            if (target.currentSrc === src) wait('undelivered', RESTART_CHECK_DELAY);
-            else done('loaded');
+            if (target.currentSrc !== src) {
+                done('loaded');
+                return;
+            }
+            received = false;
+            clearTimeout(timer);
+            if (answered) wait('undelivered', RESTART_CHECK_DELAY);
         };
         const onEmptied = (e: Event): void => {
-            if (e.target === media) wait('stopped', RESTART_LOAD_DELAY);
+            if (e.target !== media) return;
+            received = true;
+            wait('stopped', RESTART_LOAD_DELAY);
         };
-        wait('undelivered', RESTART_CHECK_DELAY);
         document.addEventListener('loadstart', onLoad, true);
         document.addEventListener('emptied', onEmptied, true);
+        const command = send();
+        command.then(() => {
+            answered = true;
+            if (!received) wait('undelivered', RESTART_CHECK_DELAY);
+        }, () => {
+            answered = true;
+            if (received) return;
+            stop();
+            // Rejected with its error
+            resolve(command as Promise<never>);
+        });
     });
 }
 
@@ -154,9 +179,9 @@ const RESTART_LOAD_DELAY = 60000;
 // A request without an answer (a connection dead since the standby) fails after this
 const RESTART_REQUEST_TIMEOUT = 10000;
 
-function answerInTime<T>(request: Promise<T>): Promise<T> {
+function answerInTime<T>(request: Promise<T>, ms = RESTART_REQUEST_TIMEOUT): Promise<T> {
     return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('No answer of the server in ' + RESTART_REQUEST_TIMEOUT + ' ms')), RESTART_REQUEST_TIMEOUT);
+        const timer = setTimeout(() => reject(new Error('No answer of the server in ' + ms + ' ms')), ms);
         void request.then(resolve, reject).finally(() => clearTimeout(timer));
     });
 }
@@ -168,7 +193,12 @@ const RESTART_QUEUE_AFTER = 80;
 
 // The queue around the item, and the index of the item in it: the item alone when it is not in the
 // last queue reported. Each item once, as jellyfin-web gets them from the server
-function getRestartQueue(itemId: string, report: PlaybackReport | undefined): { ids: string[]; index: number } {
+interface RestartQueue {
+    ids: string[];
+    index: number;
+}
+
+function getRestartQueue(itemId: string, report: PlaybackReport | undefined): RestartQueue {
     const id = normalizeId(itemId);
     const queue = lastQueue.filter((entry) => !!entry.Id && !entry.ServerId)
         .map((entry) => ({ id: normalizeId(entry.Id!), entry: entry.PlaylistItemId }));
@@ -179,6 +209,39 @@ function getRestartQueue(itemId: string, report: PlaybackReport | undefined): { 
     before.delete(id);
     const after = queue.slice(current + 1, current + 1 + RESTART_QUEUE_AFTER).map((item) => item.id);
     return { ids: [...new Set([...before, id, ...after])], index: before.size };
+}
+
+// The types jellyfin-web adds the parts of (a movie in several files), after each one it plays
+const PART_OWNERS = new Set(['Movie', 'Episode']);
+
+// jellyfin-web applies the index to the items the server still has, then adds their parts itself: the
+// items gone and the parts it adds are left out. A part played stays, without the item it is a part of.
+// The item alone when the server does not tell: never another item in its place
+async function checkRestartQueue(api: JellyfinApiClient, queue: RestartQueue, mediaSourceId: string | null | undefined): Promise<RestartQueue> {
+    if (queue.ids.length === 1) return queue;
+    const current = queue.ids[queue.index]!;
+    const alone = { ids: [current], index: 0 };
+    try {
+        if (!api.getItems || !api.getAdditionalVideoParts || !api.getCurrentUserId) throw new Error('No items in ApiClient');
+        const user = api.getCurrentUserId();
+        // As jellyfin-web asks them
+        const answer = await answerInTime(api.getItems(user, { Ids: queue.ids.join(','), Limit: queue.ids.length, ExcludeLocationTypes: 'Virtual', EnableTotalRecordCount: false, CollapseBoxSetItems: false }));
+        const items = answer.Items ?? [];
+        const kept = new Set(items.map((item) => normalizeId(item.Id)));
+        const owners = items.filter((item) => (item.PartCount ?? 0) > 1 && PART_OWNERS.has(item.Type ?? '')).map((item) => normalizeId(item.Id));
+        await Promise.all(owners.map(async (owner) => {
+            // The version played has its own parts
+            const version = owner === current ? normalizeId(mediaSourceId ?? '') : '';
+            const parts = await answerInTime(api.getAdditionalVideoParts!(user, ITEM_ID.test(version) ? version : owner));
+            const ids = (parts.Items ?? []).map((part) => normalizeId(part.Id));
+            for (const id of ids.includes(current) ? [owner] : ids) kept.delete(id);
+        }));
+        const ids = queue.ids.filter((id) => kept.has(id));
+        return kept.has(current) ? { ids, index: ids.indexOf(current) } : alone;
+    } catch (error) {
+        console.warn('Cannot check the queue: the item is restarted alone', error);
+        return alone;
+    }
 }
 
 // Streams of the server session, when it still plays this item (or does not say which)
@@ -221,16 +284,16 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
     }
 
     const reported = lastReport.ItemId === normalizeId(itemId) ? lastReport : undefined;
-    const queue = getRestartQueue(itemId, reported);
+    let queue: RestartQueue | undefined;
     // Live TV: a new tune of the channel, its media source is gone
     // (a NaN duration is only not known yet)
     const live = url.searchParams.has('LiveStreamId') || media.duration === Infinity;
 
     // Streams: the last report, else the play state of the server session, else the stream URL
-    const buildQuery = (state: PlaybackReport): Record<string, string | number> => {
-        const query: Record<string, string | number> = { playCommand: 'PlayNow', itemIds: queue.ids.join(',') };
+    const buildQuery = (state: PlaybackReport, { ids, index }: RestartQueue): Record<string, string | number> => {
+        const query: Record<string, string | number> = { playCommand: 'PlayNow', itemIds: ids.join(',') };
         // An item alone: jellyfin-web adds the next episodes itself, not with an index
-        if (queue.ids.length > 1) query.startIndex = queue.index;
+        if (ids.length > 1) query.startIndex = index;
 
         if (!live) {
             query.startPositionTicks = Math.round(position * 1e7);
@@ -261,14 +324,15 @@ async function restartServerStream(media: HTMLMediaElement, position: number): P
             const [session] = await answerInTime(api.getSessions({ deviceId: api.deviceId() }));
             if (!session) throw new Error('No session for this device yet');
 
-            const query = buildQuery(reported ?? getSessionState(session, itemId));
+            const state = reported ?? getSessionState(session, itemId);
+            queue ??= await checkRestartQueue(api, getRestartQueue(itemId, reported), state.MediaSourceId ?? url.searchParams.get('MediaSourceId'));
+            const query = buildQuery(state, queue);
             console.log(`Restarting the playback at ${Math.round(position)} s (attempt ${attempt})`);
             givenUp = abandoned();
             if (givenUp) break;
-            const answer = waitForNewSource(media, src);
-            await answerInTime(api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) }));
             // The server accepts the command even when it cannot deliver it to the app yet
-            const outcome = await answer;
+            const outcome = await sendAndWaitForNewSource(media, src, async () =>
+                answerInTime(api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, query) })));
             if (outcome === 'loaded') return 'restarted';
             if (outcome === 'stopped') return 'gone';
             console.warn('The restart command was not delivered');

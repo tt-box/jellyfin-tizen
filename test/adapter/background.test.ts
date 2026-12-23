@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { background, DIRECT_STREAM, FakeEvent, flush, isPopoverOpen, ITEM, loadAdapter, logged, NEW_STREAM, playback, type Playback, POSITION, RESTART, SERVER, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
+import { background, DIRECT_STREAM, FakeEvent, type FakeItem, flush, isPopoverOpen, ITEM, loadAdapter, logged, NEW_STREAM, playback, type Playback, POSITION, RESTART, SERVER, SERVER_STREAM, TIZEN_10 } from '../helpers/adapter.ts';
 
 // --- Short background: Tizen pauses and resumes the media itself ---------------------------------
 
@@ -879,4 +879,106 @@ test('a command that is never answered is sent again', async () => {
     await adapter.advance(12_500);
     assert.equal(sent, 2);
     assert.equal(media.currentSrc, NEW_STREAM);
+});
+
+// --- The queue checked with the server, and a slow answer ---------------------------------------------
+
+/** The queue sent when the server has these items only, with their parts */
+async function checkedQueue(queue: string[], items: FakeItem[], parts: Record<string, string[]> = {}, MediaSourceId = 'abc'): Promise<{ ids: string[]; index: string | null; asked: string[]; warnings: string[] }> {
+    const { adapter, media, requests } = playback({ src: SERVER_STREAM });
+    const api = adapter.ApiClient!;
+    const asked: string[] = [];
+    api.getItems = async () => ({ Items: items });
+    api.getAdditionalVideoParts = async (_user, id) => {
+        asked.push(id);
+        return { Items: (parts[id] ?? []).map((Id) => ({ Id })) };
+    };
+    api.reportPlaybackStart!({ ItemId: ITEM, MediaSourceId, NowPlayingQueue: queue.map((Id, i) => ({ Id, PlaylistItemId: 'p' + i })) });
+    await background(adapter, media, 600_000);
+    assert.equal(requests.length, 1);
+    const query = new URLSearchParams(requests[0]!.split('?')[1]);
+    return { ids: query.get('itemIds')!.split(','), index: query.get('startIndex'), asked, warnings: logged(adapter, 'warn') };
+}
+
+test('an item of the queue gone from the server is left out: the index is the one of the item played', async () => {
+    const queue = await checkedQueue(['a', 'b', ITEM, 'c'], [{ Id: 'c' }, { Id: 'B' }, { Id: ITEM }]);
+    assert.deepEqual([queue.ids, queue.index], [['b', ITEM, 'c'], '1']);
+    // The item played gone, or the only one left: alone
+    const gone = await checkedQueue(['a', ITEM], [{ Id: 'a' }]);
+    assert.deepEqual([gone.ids, gone.index], [[ITEM], null]);
+    const last = await checkedQueue(['a', ITEM], [{ Id: ITEM }]);
+    assert.deepEqual([last.ids, last.index], [[ITEM], null]);
+});
+
+test('the parts of a movie are left to jellyfin-web; a part played stays, without its movie', async () => {
+    const first = await checkedQueue([ITEM, 'part2', 'next'], [{ Id: ITEM, Type: 'Movie', PartCount: 2 }, { Id: 'part2', Type: 'Movie' }, { Id: 'next', Type: 'Movie', PartCount: 1 }], { [ITEM]: ['part2'] });
+    assert.deepEqual([first.ids, first.index, first.asked], [[ITEM, 'next'], '0', [ITEM]]);
+    const second = await checkedQueue(['film', ITEM, 'part3', 'next'], [{ Id: 'film', Type: 'Movie', PartCount: 3 }, { Id: ITEM }, { Id: 'part3' }, { Id: 'next' }], { film: [ITEM, 'part3'] });
+    assert.deepEqual([second.ids, second.index], [[ITEM, 'part3', 'next'], '0']);
+    // Another type: jellyfin-web adds no part
+    const other = await checkedQueue(['clip', ITEM], [{ Id: 'clip', Type: 'MusicVideo', PartCount: 2 }, { Id: ITEM }]);
+    assert.deepEqual([other.ids, other.asked], [['clip', ITEM], []]);
+    // The version played has its own parts
+    const version = 'b'.repeat(32);
+    const versions = await checkedQueue([ITEM, 'part2'], [{ Id: ITEM, Type: 'Movie', PartCount: 2 }, { Id: 'part2' }], { [version]: ['part2'] }, version);
+    assert.deepEqual([versions.ids, versions.asked], [[ITEM], [version]]);
+});
+
+test('a server that does not tell the items of the queue: the item alone', async () => {
+    for (const getItems of [undefined, (): Promise<never> => Promise.reject(new Error('500'))]) {
+        const { adapter, media, requests } = playback({ src: SERVER_STREAM });
+        adapter.ApiClient!.getItems = getItems;
+        adapter.ApiClient!.reportPlaybackProgress!({ ItemId: ITEM, MediaSourceId: 'abc', AudioStreamIndex: 1, SubtitleStreamIndex: 5, NowPlayingQueue: [{ Id: 'a', PlaylistItemId: 'p0' }, { Id: ITEM, PlaylistItemId: 'p1' }] });
+        await background(adapter, media, 600_000);
+        assert.deepEqual(requests, [RESTART]);
+        assert.deepEqual(logged(adapter, 'warn'), ['Cannot check the queue: the item is restarted alone']);
+    }
+});
+
+/** The command answered (or failed) after ms */
+function slowCommand(ms: number, onSent: (played: Playback) => void = () => {}, fail = false): Playback {
+    const played = playback({ src: SERVER_STREAM });
+    played.adapter.ApiClient!.ajax = (request) => {
+        played.requests.push(request.url);
+        onSent(played);
+        return new Promise((resolve, reject) => {
+            (played.adapter.window.setTimeout as typeof setTimeout)(() => (fail ? reject(new Error('502')) : resolve(undefined)), ms);
+        });
+    };
+    return played;
+}
+
+test('a command answered after 9 s has 8 s more to be delivered: not sent twice', async () => {
+    const { adapter, media, requests } = slowCommand(9_000);
+    await background(adapter, media, 600_000);
+    await adapter.advance(16_000);
+    assert.equal(requests.length, 1);
+    media.currentSrc = NEW_STREAM;
+    media.fire('loadstart');
+    await adapter.advance(20_000);
+    assert.equal(requests.length, 1);
+    assert.equal(adapter.document.querySelectorAll('.tizenToast').length + logged(adapter, 'warn').length, 0);
+    // Not delivered: sent again
+    const lost = slowCommand(9_000);
+    await background(lost.adapter, lost.media, 600_000);
+    await lost.adapter.advance(16_999);
+    assert.equal(lost.requests.length, 1);
+    await lost.adapter.advance(1);
+    assert.equal(lost.requests.length, 2);
+});
+
+test('a command that fails once the player stopped for it is not sent again', async () => {
+    const { adapter, media, requests } = slowCommand(3_000, (played) => played.media.fire('emptied'), true);
+    await background(adapter, media, 600_000);
+    await adapter.advance(20_000);
+    assert.equal(requests.length, 1);
+    media.currentSrc = NEW_STREAM;
+    media.fire('loadstart');
+    await adapter.advance(20_000);
+    assert.equal(requests.length, 1);
+    // The same source loaded again by Tizen: not the command
+    const reloaded = slowCommand(3_000, (played) => { played.media.fire('emptied'); played.media.fire('loadstart'); }, true);
+    await background(reloaded.adapter, reloaded.media, 600_000);
+    await reloaded.adapter.advance(5_500);
+    assert.equal(reloaded.requests.length, 2);
 });

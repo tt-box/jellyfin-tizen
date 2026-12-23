@@ -114,7 +114,7 @@ async function readStatsSession(overlay: StatsOverlay): Promise<void> {
     if (!api || overlay.reading) return;
     overlay.reading = true;
     try {
-        const [session] = await api.getSessions({ deviceId: api.deviceId() });
+        const [session] = await answerInTime(api.getSessions({ deviceId: api.deviceId() }));
         overlay.session = session;
     } catch (error) {
         debugLog('[tizen] stats: no session', error);

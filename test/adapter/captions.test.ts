@@ -46,7 +46,7 @@ test('each size, the opacities of the background and the edges', () => {
     const edges = [0, 1, 2, 3, 4].map((edge) => (appearance({ captions: { [OPACITY]: 4, [EDGE]: edge } }) as { dropShadow: string }).dropShadow);
     assert.deepEqual(edges, ['none', 'raised', 'depressed', 'uniform', '']);
     const colours = [1, 2, 3, 4, 5, 6, 7, 8].map((colour) => (appearance({ captions: { [FG]: colour, [OPACITY]: 4, [EDGE]: 9 } }) as { textColor: string }).textColor);
-    assert.deepEqual(colours, ['#ffffff', '#000000', '#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff']);
+    assert.deepEqual(colours, ['#ffffff', '#000000', '#ff0000', '#008000', '#0000ff', '#ffff00', '#ff00ff', '#00ffff']);
 });
 
 test('applied again at each playback: a user logged in since, a change of the TV settings', () => {

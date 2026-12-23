@@ -295,7 +295,10 @@ test('a page that does not answer is loaded again every 1.5 s, the player of You
     const element = adapter.document.querySelector('.youtubePlayerContainer > div#player');
     assert.equal(youtube[0]!.element, element);
     assert.deepEqual(logged(adapter, 'warn'), ['[tizen] YouTube player page not answering in 6000 ms: the player of YouTube instead']);
+    // Its methods come once it is ready (the plugin plays it then)
     player.playVideo();
+    assert.deepEqual(youtube[0]!.calls, []);
+    youtube[0]!.options.events!.onReady!({ target: youtube[0]! });
     assert.deepEqual(youtube[0]!.calls, ['playVideo']);
 });
 
@@ -404,7 +407,7 @@ test('the page cannot load the iframe API, or its player is not ready in 15 s: t
 });
 
 test('errors: 152 and 153 said by the adapter (the plugin gets 150), another unknown code too (5), the known ones as they are', async () => {
-    const { adapter, page, errors } = await inPage();
+    const { adapter, page, errors } = await inState(PLAYING);
     for (const code of [2, 5, 100, 101, 150]) page.send({ type: 'error', data: code });
     await flush();
     assert.deepEqual(errors, [2, 5, 100, 101, 150]);
@@ -429,6 +432,7 @@ test('the errors of the player of YouTube are said the same way, in French too',
     root.setAttribute('lang', 'fr');
     await flush();
     const events = played.youtube[0]!.options.events!;
+    events.onStateChange!({ target: played.player, data: 1 });
     events.onError!({ target: played.player, data: 153 });
     events.onError!({ target: played.player, data: 7 });
     events.onError!({ target: played.player, data: 101 });
@@ -687,4 +691,46 @@ test('the ports are closed: of a load without an answer, and of a trailer left',
     await flush();
     player.destroy();
     assert.deepEqual([first.otherClosed, second.otherClosed], [true, true]);
+});
+
+test('a trailer refused before it starts is over: Back is for jellyfin-web, the screen saver may start', async () => {
+    const played = await inPage();
+    const { adapter, page } = played;
+    page.send({ type: 'state', data: 3, state: 3 });
+    await flush();
+    page.send({ type: 'error', data: 153 });
+    await flush();
+    assert.deepEqual(played.errors, [150]);
+    assert.equal(adapter.document.querySelector('iframe'), null);
+    assert.deepEqual(adapter.calls.screenSaver, [0, 1]);
+    assert.ok(!adapter.press(10009).defaultPrevented);
+    // One that played is still the one of the plugin
+    const playing = await inState(PLAYING);
+    playing.page.send({ type: 'error', data: 5 });
+    await flush();
+    assert.ok(playing.adapter.document.querySelector('iframe'));
+});
+
+test('the player of YouTube has no method before it is ready: Home and the media events do not fail', async () => {
+    const played = trailer({ medias: 1 });
+    const { adapter } = played;
+    await flush();
+    const page = servicePage(adapter);
+    page.load();
+    page.send({ type: 'hello' });
+    await flush();
+    page.send({ type: 'status', state: 3 });
+    page.send({ type: 'unavailable' });
+    await flush();
+    const youtube = played.youtube[0]!;
+    youtube.getPlayerState = (): number => { throw new TypeError('getPlayerState is not a function'); };
+    assert.equal(played.player.getPlayerState(), -1);
+    adapter.medias[0]!.fire('emptied');
+    adapter.setHidden(true);
+    adapter.setHidden(false);
+    assert.deepEqual(adapter.calls.errors, []);
+    assert.deepEqual(adapter.calls.screenSaver, []);
+    youtube.getPlayerState = (): number => 1;
+    youtube.options.events!.onReady!({ target: youtube });
+    assert.equal(played.player.getPlayerState(), 1);
 });

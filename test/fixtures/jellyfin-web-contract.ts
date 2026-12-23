@@ -121,6 +121,10 @@ export const CONTRACT: readonly ContractEntry[] = [
     { what: 'ApiClient.reportPlaybackStart', files: ANY, needle: 'key:"reportPlaybackStart"' },
     { what: 'ApiClient.reportPlaybackProgress', files: ANY, needle: 'key:"reportPlaybackProgress"' },
     { what: 'ApiClient.getSessions', files: ANY, needle: 'key:"getSessions"' },
+    { what: 'ApiClient.getItems takes the user, then the query', files: ANY, needle: /key:"getItems",value:function\((\w),(\w)\)\{[^}]*"Users\/"\.concat\(\1,"\/Items"\),\2\)/ },
+    { what: 'ApiClient.getAdditionalVideoParts takes the user, then the item', files: ANY, needle: /key:"getAdditionalVideoParts",value:function\(\w,(\w)\)\{.{0,120}"Videos\/"\.concat\(\1,"\/AdditionalParts"\)/ },
+    { what: 'the parts of the movies and episodes are added by jellyfin-web, after the items of the server', files: MAIN, needle: /\.PartCount>1&&\[\w+\.\w+\.Episode,\w+\.\w+\.Movie\]\.includes\(\w+\.Type\)/ },
+    { what: 'the green of the subtitle settings of a TV', files: ANY, needle: '<option value="#008000">${SubtitleGreen}</option>' },
 
     { what: 'a new playback stops the current player before it asks the server for the stream', files: MAIN, needle: /_playNextAfterEnded=!1,[\s\S]{0,300}?\.stop\(!1\)[\s\S]{0,1500}?Promise\.all\(\[(\w),\w\.getDeviceProfile\(/ },
     { what: 'a stopped video player removes its source (emptied)', files: ANY, needle: /\.src="",\w\.innerHTML="",\w\.removeAttribute\("src"\)/ },

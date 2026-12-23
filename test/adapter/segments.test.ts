@@ -303,3 +303,22 @@ test('the next episode, in a segment that starts at the same time: its message t
     await playAt(adapter, media, 30);
     assert.equal(messages(adapter).length, 3);
 });
+
+test('Green held does not skip the segment that follows; pressed again, it does', async () => {
+    const { adapter, media } = player({}, { Items: [
+        { Type: 'Recap', StartTicks: 0, EndTicks: 60 * TICKS },
+        { Type: 'Intro', StartTicks: 60 * TICKS, EndTicks: 120 * TICKS }
+    ] });
+    await playAt(adapter, media, 30);
+    adapter.press(KEY_GREEN);
+    for (let i = 0; i < 3; i++) assert.ok(adapter.press(KEY_GREEN, { repeat: true }).defaultPrevented);
+    assert.deepEqual(media.seeks, [60]);
+    adapter.press(KEY_GREEN);
+    assert.deepEqual(media.seeks, [60, 120]);
+    // Pressed outside a segment: its repeats skip nothing when one starts
+    media.setTime(130);
+    adapter.press(KEY_GREEN);
+    media.setTime(30);
+    adapter.press(KEY_GREEN, { repeat: true });
+    assert.deepEqual(media.seeks, [60, 120]);
+});

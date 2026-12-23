@@ -96,6 +96,10 @@ function onChannelPageChange(): void {
     channelLeftTimer = setTimeout(() => { playerItem = undefined; }, CHANNEL_LEFT_DELAY);
 }
 
+// A request for a key of the remote without an answer (a dead connection) is given up after this, the
+// longer list of the channels after the default
+const CHANNEL_REQUEST_TIMEOUT = 3000;
+
 // The item of a source ('' without one), when it is known without the server
 function getKnownItem(src: string): PlayerItem | undefined {
     if (isChannelLoading()) return playerItem;
@@ -109,7 +113,7 @@ function getKnownItem(src: string): PlayerItem | undefined {
 async function getPlayerItem(api: JellyfinApiClient, src: string): Promise<PlayerItem | undefined> {
     const known = getKnownItem(src);
     if (known) return known;
-    const [session] = await api.getSessions({ deviceId: api.deviceId() });
+    const [session] = await answerInTime(api.getSessions({ deviceId: api.deviceId() }), CHANNEL_REQUEST_TIMEOUT);
     const playing = session?.NowPlayingItem;
     if (!playing?.Id) return undefined;
     const item: PlayerItem = { src, id: normalizeId(playing.Id), live: playing.Type === 'TvChannel' };
@@ -128,6 +132,7 @@ async function getLiveItem(src: string): Promise<{ api: JellyfinApiClient; item:
         return item?.live ? { api, item } : undefined;
     } catch (error) {
         console.warn('Cannot read the playing item', error);
+        channelFailedAt = Date.now();
         return undefined;
     }
 }
@@ -149,7 +154,7 @@ let channelList: { api: JellyfinApiClient; at: number; channels: LiveTvChannel[]
 async function getChannels(api: JellyfinApiClient): Promise<LiveTvChannel[]> {
     if (channelList?.api === api && Date.now() - channelList.at < CHANNEL_LIST_TTL) return channelList.channels;
     if (!api.getLiveTvChannels || !api.getCurrentUserId) throw new Error('No Live TV in ApiClient');
-    const result = await api.getLiveTvChannels({ UserId: api.getCurrentUserId(), EnableImages: false, EnableUserData: false });
+    const result = await answerInTime(api.getLiveTvChannels({ UserId: api.getCurrentUserId(), EnableImages: false, EnableUserData: false }));
     const channels = (result?.Items ?? []).toSorted(compareChannels);
     channelList = { api, at: Date.now(), channels };
     return channels;
@@ -193,9 +198,9 @@ async function tuneChannel(api: JellyfinApiClient, channel: LiveTvChannel): Prom
     showChannelOverlay(label);
     debugLog('[tizen] channels: tuning ' + label);
     try {
-        const [session] = await api.getSessions({ deviceId: api.deviceId() });
+        const [session] = await answerInTime(api.getSessions({ deviceId: api.deviceId() }));
         if (!session) throw new Error('No session for this device');
-        await api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, { playCommand: 'PlayNow', itemIds: id }) });
+        await answerInTime(api.ajax({ type: 'POST', url: api.getUrl(`Sessions/${session.Id}/Playing`, { playCommand: 'PlayNow', itemIds: id }) }));
     } catch (error) {
         // Refused: the previous channel still plays (unless another one was tuned meanwhile)
         if (playerItem === tuned) playerItem = previous;
@@ -265,16 +270,24 @@ function typeChannelDigit(api: JellyfinApiClient, item: PlayerItem, digit: strin
 // The keys of the player are handled one after the other: the item of a new source is asked to
 // the server first
 let channelKeys: Promise<void> = Promise.resolve();
+// The last request of a key that failed: the keys pressed while it was waited for are dropped, not
+// all played at once
+let channelFailedAt = 0;
 
 function queueLiveKey(src: string, step: number, digit: string | undefined, repeat: boolean, sendPlayerKey: () => void): void {
+    const pressedAt = Date.now();
     channelKeys = channelKeys.then(async () => {
+        if (pressedAt < channelFailedAt) return;
         const live = await getLiveItem(src);
         // Another video: the key of the player, as before
         if (!live) sendPlayerKey();
         else if (digit === undefined) await zapChannel(live.api, live.item, step);
         // A digit held is typed once
         else if (!repeat) typeChannelDigit(live.api, live.item, digit);
-    }).catch((error: unknown) => console.warn('Cannot change the channel', error));
+    }).catch((error: unknown) => {
+        channelFailedAt = Date.now();
+        console.warn('Cannot change the channel', error);
+    });
 }
 
 // Called by src/keys.ts for the keys of the page (no dialog, no text field): true when handled

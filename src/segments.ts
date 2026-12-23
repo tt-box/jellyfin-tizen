@@ -124,11 +124,15 @@ function onSegmentTimeUpdate(e: Event): void {
     announcedSegment = key;
 }
 
+// Green held since a skip: its repeats do nothing more (the next segment may follow)
+let segmentKeyHeld = false;
+
 // Green in a segment skips it, before the action of the Tizen settings (src/keys.ts); a dialog of
 // jellyfin-web keeps the key
 function onSegmentKeyDown(e: KeyboardEvent): void {
     if (!e.isTrusted || e.keyCode !== SEGMENT_SKIP_KEY || isDialogOpen()) return;
-    if (!skipCurrentSegment()) return;
+    if (!e.repeat) segmentKeyHeld = skipCurrentSegment();
+    if (!segmentKeyHeld) return;
     e.preventDefault();
     e.stopImmediatePropagation();
 }

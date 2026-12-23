@@ -862,12 +862,17 @@ export interface FakeApiClient {
     /** The token of the signed-in user, null when signed out */
     accessToken?(): string | null;
     getCurrentUserId?(): string;
+    getItems?(userId: string, query: Record<string, string | number | boolean>): Promise<{ Items?: FakeItem[] }>;
+    getAdditionalVideoParts?(userId: string, itemId: string): Promise<{ Items?: FakeItem[] }>;
     getLiveTvChannels?(query: Record<string, string | boolean>): Promise<{ Items?: FakeChannel[] }>;
     getUrl?(name: string, params?: Record<string, string | number>): string;
     ajax?(request: AjaxRequest): Promise<unknown>;
     reportPlaybackStart?(info: PlaybackReport): unknown;
     reportPlaybackProgress?(info: PlaybackReport): unknown;
 }
+
+/** An item of the server, as getItems gives it */
+export interface FakeItem { Id: string; Type?: string; PartCount?: number }
 
 /** A Live TV channel, as getLiveTvChannels gives it */
 export interface FakeChannel { Id: string; Name?: string; ChannelNumber?: string | null; Number?: string | null }
@@ -1642,6 +1647,10 @@ export function playback(options: PlaybackOptions = {}): Playback {
             queries.push({ ...query });
             return adapter.inRealm(sessions.shift() ?? [{ Id: 'session1' }]);
         },
+        getCurrentUserId: () => 'user',
+        // The server has every item asked, none in several files
+        getItems: async (_user, query) => ({ Items: String(query.Ids).split(',').map((Id) => ({ Id, Type: 'Episode' })) }),
+        getAdditionalVideoParts: async () => ({ Items: [] }),
         getUrl: (name, params) => name + '?' + new URLSearchParams(params as Record<string, string>).toString(),
         ajax: async (request) => {
             requests.push(request.url);

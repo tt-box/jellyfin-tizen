@@ -167,13 +167,13 @@ test('one request at a time: a slow server is not asked again meanwhile', async 
         return new Promise((resolve) => { answer = resolve; });
     };
     await open(adapter);
-    await adapter.advance(10000);
+    await adapter.advance(9000);
     assert.equal(queries.length, 1);
     assert.equal(stats(adapter).method, '—');
     answer(adapter.inRealm([TRANSCODE]));
     await flush();
     assert.equal(stats(adapter).method, 'Transcode');
-    // The next read, at its time (15 s)
+    // The next read, at its time (10 s)
     await adapter.advance(5000);
     await flush();
     assert.equal(queries.length, 2);
@@ -280,4 +280,17 @@ test('a popover that cannot show: no overlay, a warning, the player goes on', as
     // Info again tries again
     await open(adapter);
     assert.ok(overlay(adapter));
+});
+
+test('a server that never answers is asked again after 10 s', async () => {
+    const { adapter, queries } = player();
+    adapter.ApiClient!.getSessions = (query) => {
+        queries.push({ ...query });
+        return new Promise(() => {});
+    };
+    await open(adapter);
+    await adapter.advance(9000);
+    assert.equal(queries.length, 1);
+    await adapter.advance(6000);
+    assert.equal(queries.length, 2);
 });

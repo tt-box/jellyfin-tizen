@@ -253,6 +253,14 @@ interface JellyfinSession {
     TranscodingInfo?: JellyfinTranscodingInfo | null;
 }
 
+/** An item of the server (the fields the adapter reads) */
+interface JellyfinItem {
+    Id: string;
+    Type?: string;
+    /** The number of files, with the first one */
+    PartCount?: number | null;
+}
+
 /** A Live TV channel of the server (the fields the adapter reads) */
 interface LiveTvChannel {
     Id: string;
@@ -271,6 +279,10 @@ interface JellyfinApiClient {
     getCurrentUserId?(): string;
     /** GET LiveTv/Channels with the query */
     getLiveTvChannels?(query: Record<string, string | boolean>): Promise<{ Items?: LiveTvChannel[] }>;
+    /** GET Users/<id>/Items with the query */
+    getItems?(userId: string, query: Record<string, string | number | boolean>): Promise<{ Items?: JellyfinItem[] }>;
+    /** The other files of a movie or an episode in several files */
+    getAdditionalVideoParts?(userId: string, itemId: string): Promise<{ Items?: JellyfinItem[] }>;
     getUrl(name: string, params?: Record<string, string | number>): string;
     /** data: the body (a string is sent as it is); dataType 'json': resolves the parsed answer */
     ajax(request: { type: string; url: string; data?: string; contentType?: string; dataType?: 'json' | 'text' }): Promise<unknown>;

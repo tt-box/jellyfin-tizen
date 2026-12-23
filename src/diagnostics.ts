@@ -17,15 +17,20 @@ let diagnosticRecording = false;
 const SECRET_NAME = String.raw`\b(?:\w*(?:token|password|pw|secret)|api_?key)(?:\\*["'])?\s*[=:]\s*`;
 // A quoted value goes to its closing quote (same escapes), or to the end of the text
 const QUOTED_SECRET = new RegExp(String.raw`(${SECRET_NAME})(\\*["'])[^]*?(?:(?<!\\)\2|$)`, 'gi');
+// A password without quotes may have spaces: hidden to the end of the line
+const BARE_PASSWORD = /(\b\w*(?:password|pw)(?:\\*["'])?\s*[=:]\s*)[^\s"'\\][^\r\n]*/gi;
 const BARE_SECRET = new RegExp(String.raw`(${SECRET_NAME})[^\s"',;&\\]+`, 'gi');
 
-// No private data in the log: the query of a URL (api_key, tokens of the streams), the tokens and
+// No private data in the log: the query of a URL (api_key, tokens of the streams) and its
+// user:password@, the tokens and
 // passwords of a JSON text, an authorization header or a "token=..." text
 function redactDiagnostic(text: string): string {
     return text
+        .replaceAll(/(\b[a-z][\w+.-]*:\/\/)[^\s/?#"'<>]*@/gi, '$1…@')
         .replaceAll(/(\b[a-z][\w+.-]*:\/\/[^\s?#"'<>]*)\?[^\s#"'<>]*/gi, '$1?…')
         .replaceAll(/\b(bearer|authorization\W+basic)\s+[^\s"',;\\]+/gi, '$1 …')
         .replaceAll(QUOTED_SECRET, '$1$2…$2')
+        .replaceAll(BARE_PASSWORD, '$1…')
         .replaceAll(BARE_SECRET, '$1…');
 }
 

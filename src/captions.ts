@@ -19,6 +19,9 @@ const CAPTION_SIZES: Record<number, string> = { 1: 'small', 2: '', 3: 'large', 4
 const CAPTION_COLOURS: Record<number, [number, number, number]> = {
     1: [255, 255, 255], 2: [0, 0, 0], 3: [255, 0, 0], 4: [0, 255, 0], 5: [0, 0, 255], 6: [255, 255, 0], 7: [255, 0, 255], 8: [0, 255, 255]
 };
+// The colours of the text are the ones jellyfin-web lists on a TV: another green would be an empty choice
+// in its settings, saved as such
+const CAPTION_TEXT_COLOURS: Record<number, string> = { 4: '#008000' };
 // Background opacity: solid, flash (solid here), translucent, transparent, default, highly and
 // slightly translucent
 const CAPTION_OPACITIES: Record<number, number> = { 0: 1, 1: 1, 2: 0.5, 3: 0, 5: 0.25, 6: 0.75 };
@@ -50,8 +53,9 @@ function getTvSubtitleAppearance(tvinfo: TvInfo): SubtitleAppearance {
     const size = CAPTION_SIZES[read('CAPTION_FONT_SIZE_KEY')];
     if (size !== undefined) appearance.textSize = size;
 
-    const colour = CAPTION_COLOURS[read('CAPTION_FG_COLOR_KEY')];
-    if (colour) appearance.textColor = hex(colour);
+    const text = read('CAPTION_FG_COLOR_KEY');
+    const colour = CAPTION_COLOURS[text];
+    if (colour) appearance.textColor = CAPTION_TEXT_COLOURS[text] ?? hex(colour);
 
     const opacity = CAPTION_OPACITIES[read('CAPTION_BG_OPACITY_KEY')];
     if (opacity !== undefined) {

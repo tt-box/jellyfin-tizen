@@ -556,3 +556,41 @@ test('Live TV: another server has its own channels', async () => {
     assert.equal(queries.length, 2);
     assert.deepEqual(tuned(), ['c51', 'c7']);
 });
+
+test('a server that never answers: the first key goes to the player after 3 s, the ones pressed meanwhile are dropped', async () => {
+    const { adapter, sessions } = tv(null);
+    const api = adapter.ApiClient!;
+    const getSessions = api.getSessions!;
+    api.getSessions = () => new Promise(() => {});
+    adapter.press(53);
+    await adapter.advance(1000);
+    for (const key of [54, 55, CH_UP]) adapter.press(key);
+    await adapter.advance(1999);
+    assert.deepEqual(dispatchedCodes(adapter), []);
+    await adapter.advance(1);
+    assert.deepEqual(dispatchedCodes(adapter), ['Digit5']);
+    await adapter.advance(20_000);
+    assert.deepEqual(dispatchedCodes(adapter), ['Digit5']);
+    // The server is back: the next key works
+    api.getSessions = getSessions;
+    adapter.press(CH_UP);
+    await adapter.advance(0);
+    assert.deepEqual(dispatchedCodes(adapter), ['Digit5', 'MediaTrackNext']);
+    assert.equal(sessions.count, 1);
+});
+
+test('Live TV: a channel list that never comes is given up after 10 s, the keys pressed meanwhile are dropped', async () => {
+    const { adapter, tuned } = tv();
+    const api = adapter.ApiClient!;
+    const getLiveTvChannels = api.getLiveTvChannels!;
+    api.getLiveTvChannels = () => new Promise(() => {});
+    adapter.press(CH_UP);
+    await adapter.advance(5000);
+    adapter.press(CH_UP);
+    api.getLiveTvChannels = getLiveTvChannels;
+    await adapter.advance(10_000);
+    assert.deepEqual(tuned(), []);
+    assert.deepEqual(logged(adapter, 'warn'), ['Cannot change the channel']);
+    await zap(adapter, CH_UP);
+    assert.deepEqual(tuned(), ['c51']);
+});

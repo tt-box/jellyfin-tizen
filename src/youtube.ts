@@ -111,6 +111,8 @@ class YouTubeBridge implements YouTubePlayer {
     #port: MessagePort | null = null;
     // The player of YouTube, after a fallback
     #player: YouTubePlayer | null = null;
+    // The same once it is ready: it has no method of its API before
+    #fallbackReady: YouTubePlayer | null = null;
     #readyTimer = 0;
     #ready = false;
     #destroyed = false;
@@ -136,23 +138,23 @@ class YouTubeBridge implements YouTubePlayer {
     }
 
     playVideo(): void {
-        if (this.#player) this.#player.playVideo();
+        if (this.#fallbackReady) this.#fallbackReady.playVideo();
         else this.#send('playVideo');
     }
 
     pauseVideo(): void {
-        if (this.#player) this.#player.pauseVideo();
+        if (this.#fallbackReady) this.#fallbackReady.pauseVideo();
         else this.#send('pauseVideo');
     }
 
     stopVideo(): void {
-        if (this.#player) this.#player.stopVideo();
+        if (this.#fallbackReady) this.#fallbackReady.stopVideo();
         else this.#send('stopVideo');
     }
 
     seekTo(seconds: number, allowSeekAhead?: boolean): void {
-        if (this.#player) {
-            this.#player.seekTo(seconds, allowSeekAhead);
+        if (this.#fallbackReady) {
+            this.#fallbackReady.seekTo(seconds, allowSeekAhead);
             return;
         }
         // At once: the plugin seeks again from it (a key held, or pressed several times)
@@ -163,8 +165,8 @@ class YouTubeBridge implements YouTubePlayer {
     }
 
     setVolume(volume: number): void {
-        if (this.#player) {
-            this.#player.setVolume(volume);
+        if (this.#fallbackReady) {
+            this.#fallbackReady.setVolume(volume);
             return;
         }
         this.#volume = volume;
@@ -172,8 +174,8 @@ class YouTubeBridge implements YouTubePlayer {
     }
 
     mute(): void {
-        if (this.#player) {
-            this.#player.mute();
+        if (this.#fallbackReady) {
+            this.#fallbackReady.mute();
             return;
         }
         this.#muted = true;
@@ -181,8 +183,8 @@ class YouTubeBridge implements YouTubePlayer {
     }
 
     unMute(): void {
-        if (this.#player) {
-            this.#player.unMute();
+        if (this.#fallbackReady) {
+            this.#fallbackReady.unMute();
             return;
         }
         this.#muted = false;
@@ -190,27 +192,27 @@ class YouTubeBridge implements YouTubePlayer {
     }
 
     getCurrentTime(): number {
-        return this.#player ? this.#player.getCurrentTime() : this.#time;
+        return this.#fallbackReady ? this.#fallbackReady.getCurrentTime() : this.#time;
     }
 
     getDuration(): number {
-        return this.#player ? this.#player.getDuration() : this.#duration;
+        return this.#fallbackReady ? this.#fallbackReady.getDuration() : this.#duration;
     }
 
     getPlayerState(): number {
-        return this.#player ? this.#player.getPlayerState() : this.#state;
+        return this.#fallbackReady ? this.#fallbackReady.getPlayerState() : this.#state;
     }
 
     getVolume(): number {
-        return this.#player ? this.#player.getVolume() : this.#volume;
+        return this.#fallbackReady ? this.#fallbackReady.getVolume() : this.#volume;
     }
 
     isMuted(): boolean {
-        return this.#player ? this.#player.isMuted() : this.#muted;
+        return this.#fallbackReady ? this.#fallbackReady.isMuted() : this.#muted;
     }
 
     setSize(width: number | string, height: number | string): void {
-        if (this.#player) this.#player.setSize(width, height);
+        if (this.#fallbackReady) this.#fallbackReady.setSize(width, height);
         else this.#resize(width, height);
     }
 
@@ -344,7 +346,6 @@ class YouTubeBridge implements YouTubePlayer {
         } else if (message.type === 'state' && typeof message.data === 'number') {
             this.#stateChanged(message.data);
         } else if (message.type === 'error') {
-            clearTimeout(this.#readyTimer);
             this.#error(message.data);
         } else if (message.type === 'unavailable' && !this.#ready) {
             // The iframe API did not load in the page
@@ -365,6 +366,7 @@ class YouTubeBridge implements YouTubePlayer {
     #fallback(): void {
         if (this.#destroyed) return;
         this.#restore();
+        this.#state = -1;
         const { events } = this.#options;
         try {
             if (!youtubeFallbackPlayer || !this.#placeholder) throw new Error('no player of YouTube or no element');
@@ -372,7 +374,10 @@ class YouTubeBridge implements YouTubePlayer {
             this.#player = new Player(this.#placeholder, {
                 ...this.#options,
                 events: {
-                    onReady: () => events?.onReady?.({ target: this }),
+                    onReady: () => {
+                        this.#fallbackReady = this.#player;
+                        events?.onReady?.({ target: this });
+                    },
                     onStateChange: (event) => this.#stateChanged(event.data ?? -1),
                     onError: (event) => this.#error(event.data)
                 }
@@ -393,6 +398,8 @@ class YouTubeBridge implements YouTubePlayer {
             code = YOUTUBE_PLAYBACK_ERROR;
             if (embed) code = YOUTUBE_DENIED;
         }
+        // Never started: the plugin gives up its player without its destroy()
+        if (!this.started) this.destroy();
         this.#options.events?.onError?.({ target: this, data: code });
     }
 

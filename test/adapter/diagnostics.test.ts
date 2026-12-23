@@ -394,3 +394,14 @@ test('a TV without long animation frames, without Event Timing, or whose observe
     assert.deepEqual(logged(failing, 'warn'), ['Cannot observe event', 'Cannot observe long-animation-frame']);
     assert.deepEqual(responsiveness(failing).map(([, value]) => value), ['—', '—', '—']);
 });
+
+test('no private data: the user and password of a URL, a password of several words without quotes', async () => {
+    const adapter = load();
+    const server = signIn(adapter);
+    adapter.evaluate(`console.warn('Cannot reach https://bob:${TOKEN}@media.example/web/?a=1 now'); console.warn('ws://${TOKEN}@thor:8096'); console.warn('Password: my long ${TOKEN}\\nnext line'); console.warn('Pw=a ${TOKEN}'); console.warn('mail bob@example.com http://thor/a@b')`);
+    const document = await send(adapter, server);
+    assert.ok(!document.includes(TOKEN) && !document.includes('bob:') && !document.includes('my long'), document);
+    assert.deepEqual(lines(document).map((line) => line.slice(25)), [
+        'warn Cannot reach https://…@media.example/web/?… now', 'warn ws://…@thor:8096', 'warn Password: …\nnext line', 'warn Pw=…', 'warn mail bob@example.com http://thor/a@b'
+    ]);
+});
